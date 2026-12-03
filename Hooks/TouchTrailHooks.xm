@@ -11,7 +11,6 @@ static NSString * const kTouchTrailColorBlueKey = @"com.wechat.tweak.touch.trail
 static NSString * const kTouchTrailColorAlphaKey = @"com.wechat.tweak.touch.trail.color.alpha";
 static NSString * const kTouchTrailSizeKey = @"com.wechat.tweak.touch.trail.size";
 static NSString * const kTouchTrailOnlyWhenRecordingKey = @"com.wechat.tweak.touch.trail.only.when.recording";
-static NSString * const kTouchTrailDisplayStateKey = @"com.wechat.tweak.touch.trail.display.state";
 // 触摸点边框相关设置
 static NSString * const kTouchTrailBorderEnabledKey = @"com.wechat.tweak.touch.trail.border.enabled";
 static NSString * const kTouchTrailBorderColorRedKey = @"com.wechat.tweak.touch.trail.border.color.red";

@@ -9,31 +9,32 @@ typedef NS_OPTIONS(uint64_t, CSClientGuardCapability) {
     CSClientGuardFrameworks = 1ULL << 1,
     CSClientGuardProvisionPath = 1ULL << 2,
     CSClientGuardProvisionRead = 1ULL << 3,
-    CSClientGuardBundleInfo = 1ULL << 4,
     CSClientGuardReceipt = 1ULL << 5,
     CSClientGuardCrashBlock = 1ULL << 6,
     CSClientGuardCrashMonitor = 1ULL << 7,
-    CSClientGuardVendorID = 1ULL << 8,
     CSClientGuardChecks = 1ULL << 9,
     CSClientGuardImages = 1ULL << 10,
     CSClientGuardSafeMode = 1ULL << 11,
     CSClientGuardFriendScope = 1ULL << 12,
     CSClientGuardDeviceChecks = 1ULL << 13,
-    CSClientGuardDeviceReport = 1ULL << 14,
-    CSClientGuardFingerprintData = 1ULL << 15,
     CSClientGuardBasicData = 1ULL << 16,
-    CSClientGuardRiskResults = 1ULL << 17,
-    CSClientGuardPolicyCompletion = 1ULL << 18,
     CSClientGuardCCData = 1ULL << 19,
-    CSClientGuardDeviceReports = 1ULL << 20,
-    CSClientGuardSafetyReports = 1ULL << 21,
-    CSClientGuardBehaviorReports = 1ULL << 22,
     CSClientGuardDetectionResults = 1ULL << 23,
-    CSClientGuardDetectionReports = 1ULL << 24,
     CSClientGuardExperimentReports = 1ULL << 25,
-    CSClientGuardTLSTrust = 1ULL << 26,
-    CSClientGuardTLSPinning = 1ULL << 27,
+    CSClientGuardJailbreakPaths = 1ULL << 28,
+    CSClientGuardURLSchemes = 1ULL << 29,
+    CSClientGuardSecurityCollection = 1ULL << 30,
+    CSClientGuardClientReports = 1ULL << 31,
+    CSClientGuardCrashReports = 1ULL << 32,
+    CSClientGuardExtendedMonitoring = 1ULL << 33,
+    CSClientGuardExtendedIdentity = 1ULL << 34,
+    CSClientGuardDeviceSummaries = 1ULL << 35,
+    CSClientGuardSystemVendorID = 1ULL << 36,
 };
+// Retired positions remain vacant so stored and in-process masks never shift.
+// Slots 4, 8, 14, 15, 17, 18, 20, 21, 22, 24, 26 and 27 are retired.
+// Bits 62 and 63 remain policy metadata.
+enum { CSClientGuardCapabilitySlotCount = 37, CSClientGuardActiveCapabilityCount = 25 };
 
 typedef NS_ENUM(NSUInteger, CSClientGuardCallOutcome) {
     CSClientGuardCallApplied = 0,
@@ -54,12 +55,15 @@ extern "C" {
 FOUNDATION_EXPORT NSString *const CSClientGuardEnabledKey;
 FOUNDATION_EXPORT NSString *const CSClientGuardScopedKey;
 FOUNDATION_EXPORT NSString *const CSClientGuardChangedNotification;
-/// Rows also contain section, sectionOrder, order, scopedQuery, dependencies
+/// Rows also contain section, sectionOrder, order, scopedQuery, strictScope, dependencies
 /// (any matching query identifier), resource, restartRequired and interfaces.
 NSArray<NSDictionary *> *CSClientGuardOptions(void);
 /// Main-thread UI snapshots add configured, published, installation, observed,
 /// applied, fallback, lastOutcome, resourceReady, resourceStatus and restartPending.
-/// Interface records distinguish classFound/methodFound/oppositeMethodAvailable,
+/// totalInterfaces includes diagnostic-only entries; installableInterfaces and
+/// diagnosticInterfaces separate Hook candidates from intentional passthrough.
+/// fullyInstalled compares only installable entries. Interface records distinguish
+/// classFound/methodFound/oppositeMethodAvailable, diagnosticOnly,
 /// availabilityCode and installationCode; observing an opposite method never installs it.
 NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void);
 /// Session version/build and aggregate refresh/resource counters; no persistent log.
@@ -79,10 +83,10 @@ void CSClientGuardRecordOutcome(CSClientGuardCapability capability, CSClientGuar
 void CSClientGuardWithCheckScope(void (NS_NOESCAPE ^work)(void));
 void CSClientGuardWithoutOverrides(void (NS_NOESCAPE ^work)(void));
 NSString *CSClientGuardHostBundlePath(void);
-NSString * _Nullable CSClientGuardReplacementInfoPath(void);
-NSDictionary * _Nullable CSClientGuardReplacementInfo(void);
 NSURL * _Nullable CSClientGuardReceiptURL(void);
-NSUUID * _Nullable CSClientGuardVendorUUID(void);
+/// Stable device-local UUID resources. kind is vendor, advertising or device.
+/// Extra resources are prepared only for ExtendedIdentity, never backed up.
+NSUUID * _Nullable CSClientGuardIdentityUUID(NSString *kind);
 NSSet<NSString *> *CSClientGuardImageNames(void);
 void CSClientGuardRecordStatus(NSString *name, NSString *status);
 NSString *CSClientGuardDiagnosticSummary(void);

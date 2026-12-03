@@ -155,8 +155,34 @@ static void (^tabSelectionMutation)(void);
 @end
 @interface WCTabBarController : UIViewController
 @property(nonatomic,strong) UIViewController *selectedViewController;
+@property(nonatomic,copy) NSArray<UIViewController *> *viewControllers;
+@property(nonatomic) NSUInteger selectedIndex;
+@property(nonatomic) BOOL selectedGetterThrows;
 @end
-@implementation WCTabBarController @end
+@implementation WCTabBarController
+@synthesize selectedViewController=_selectedViewController;
+- (BOOL)isKindOfClass:(Class)cls { return cls==UITabBarController.class || [super isKindOfClass:cls]; }
+- (UIViewController *)selectedViewController {
+    if (self.selectedGetterThrows) [NSException raise:NSInternalInconsistencyException format:@"native selected getter unavailable during teardown"];
+    return _selectedViewController;
+}
+- (void)setSelectedViewController:(UIViewController *)selected {
+    if ([_selectedViewController isKindOfClass:UINavigationController.class])
+        for (UIViewController *page in [(UINavigationController *)_selectedViewController viewControllers]) page.view.window=nil;
+    _selectedViewController=selected;
+    if ([selected isKindOfClass:UINavigationController.class])
+        for (UIViewController *page in [(UINavigationController *)selected viewControllers]) page.view.window=self.view.window;
+    if (tabSelectionMutation) tabSelectionMutation();
+}
+- (NSUInteger)selectedIndex { return [self.viewControllers indexOfObjectIdenticalTo:self.selectedViewController]; }
+- (void)setSelectedIndex:(NSUInteger)index { if (index<self.viewControllers.count) self.selectedViewController=self.viewControllers[index]; }
+@end
+// Some compatibility objects claim a UIKit class but do not implement its
+// selectors. A real UIKit superclass check must reject that claim.
+@interface QuickTabCompatibilityPretender : UIViewController @end
+@implementation QuickTabCompatibilityPretender
+- (BOOL)isKindOfClass:(Class)cls { return cls==UITabBarController.class || [super isKindOfClass:cls]; }
+@end
 @interface NewMainFrameViewController : NSObject
 @property(nonatomic,weak) UIViewController *curViewController;
 @property(nonatomic) NSUInteger createCalls;
@@ -756,6 +782,18 @@ static UIViewController *CrossTabSource(UIWindow *window, NewMainFrameViewContro
     if (outTab) *outTab=tab;
     return source;
 }
+static UIViewController *ModernCrossTabSource(UIWindow *window, NewMainFrameViewController *main, WCTabBarController **outTab) {
+    UIViewController *home=FileSource(window,main);
+    UINavigationController *homeNavigation=home.navigationController;
+    UIViewController *source=RouteSource(window);
+    WCTabBarController *tab=[WCTabBarController new]; tab.view.window=window;
+    tab.viewControllers=@[homeNavigation,source.navigationController];
+    homeNavigation.parentViewController=tab; source.navigationController.parentViewController=tab;
+    tab.selectedViewController=source.navigationController;
+    home.view.window=nil; window.rootViewController=tab;
+    if (outTab) *outTab=tab;
+    return source;
+}
 static id WrongMainAction(id receiver, SEL selector, id contact, id wrap) { return nil; }
 static id WrongReceiveAction(id receiver, SEL selector) { return nil; }
 static id WrongDarkModeAction(id receiver, SEL selector, long long type) { return nil; }
@@ -1166,6 +1204,54 @@ static void VerifyFileTransferRoutes(void) {
     source=CrossTabSource(window,main,&tab); tab.view.window=otherWindow; calls=main.messageCalls; request=CSQuickBeginRequest(source);
     Check(!CSQuickOpenFileTransfer(request) && main.messageCalls==calls && tab.selectedIndex==1,"a tab host from another window cannot be selected for filehelper");
     [request finish]; quickAppManager=nil; quickContext=nil;
+}
+static void VerifyModernCrossTabRoutes(void) {
+    UIWindow *window=[UIWindow new]; window.windowScene=[UIWindowScene new];
+    NewMainFrameViewController *main=[NewMainFrameViewController new];
+    CAppViewControllerManager *manager=[CAppViewControllerManager new];
+    manager.mainWindow=window; manager.mainFrame=main; quickAppManager=manager;
+    CContactMgr *contacts=[CContactMgr new]; contacts.fileContact=Contact(@"filehelper");
+    QuickServiceCenter *center=[QuickServiceCenter new]; center.services=@{@"CContactMgr":contacts}; quickContext=center;
+    NSArray *identifiers=@[@"global_search",@"receive_code",@"my_moments",@"file_transfer"];
+    WCTabBarController *tab=nil;
+    for (NSString *identifier in identifiers) {
+        UIViewController *source=ModernCrossTabSource(window,main,&tab);
+        NSUInteger calls=main.searchCalls+main.receiveCalls+main.myMomentsCalls+main.messageCalls;
+        quickFailureMessage=nil;
+        Check([CSQuickPanelActionRouter performActionWithIdentifier:identifier fromViewController:tab] &&
+            tab.selectedIndex==0 && !source.view.window &&
+            main.searchCalls+main.receiveCalls+main.myMomentsCalls+main.messageCalls==calls+1 &&
+            !quickFailureMessage && !objc_getAssociatedObject(window,&CSQuickRouteRequestKey),
+            "a modern native host resolves its selected source and preserves each existing cross-tab shortcut");
+        if ([identifier isEqual:@"file_transfer"])
+            Check(CSQuickChatIsFileHelper([(UINavigationController *)tab.selectedViewController topViewController]),
+                "modern cross-tab filehelper routing verifies the real destination conversation");
+
+        ModernCrossTabSource(window,main,&tab);
+        calls=main.searchCalls+main.receiveCalls+main.myMomentsCalls+main.messageCalls;
+        tabSelectionMutation=^{ quickEpoch++; };
+        Check(![CSQuickPanelActionRouter performActionWithIdentifier:identifier fromViewController:tab] &&
+            main.searchCalls+main.receiveCalls+main.myMomentsCalls+main.messageCalls==calls &&
+            !objc_getAssociatedObject(window,&CSQuickRouteRequestKey),
+            "an account change during modern tab selection cancels each route before native submission");
+        tabSelectionMutation=nil;
+    }
+    UIViewController *source=ModernCrossTabSource(window,main,&tab);
+    UIWindow *otherWindow=[UIWindow new]; tab.view.window=otherWindow;
+    NSUInteger calls=main.searchCalls;
+    Check(![CSQuickPanelActionRouter performActionWithIdentifier:@"global_search" fromViewController:source] &&
+        main.searchCalls==calls && tab.selectedIndex==1,
+        "modern cross-tab routing rejects a native container attached to another window");
+
+    ModernCrossTabSource(window,main,&tab); main.messageDeferred=YES; quickFailureMessage=nil;
+    Check([CSQuickPanelActionRouter performActionWithIdentifier:@"file_transfer" fromViewController:tab] &&
+        tab.selectedIndex==0 && objc_getAssociatedObject(window,&CSQuickRouteRequestKey),
+        "a modern cross-tab asynchronous filehelper route retains its pending request after native submission");
+    DrainMainQueue();
+    Check(!objc_getAssociatedObject(window,&CSQuickRouteRequestKey) && !quickFailureMessage &&
+        CSQuickChatIsFileHelper([(UINavigationController *)tab.selectedViewController topViewController]),
+        "modern asynchronous filehelper completion verifies the destination and releases its request");
+    main.messageDeferred=NO; quickAppManager=nil; quickContext=nil; quickFailureMessage=nil;
 }
 static void VerifyChatBackgroundRoutes(void) {
     UIWindow *window=[UIWindow new]; window.windowScene=[UIWindowScene new];
@@ -1731,15 +1817,24 @@ static void VerifyPublicDispatch(void) {
     center.services=@{@"CContactMgr":contacts,@"MMMsgLogicManager":messages,@"DarkModeManager":dark}; quickContext=center;
     CAppViewControllerManager *manager=[CAppViewControllerManager new]; manager.mainWindow=window; quickAppManager=manager;
     quickFavoritesProtected=NO;
-    for (NSString *identifier in QuickPreferenceIDs()) {
+    for (NSNumber *modernSource in @[@NO,@YES]) for (NSString *identifier in QuickPreferenceIDs()) {
         UIViewController *source=RouteSource(window); quickFailureMessage=nil;
+        WCTabBarController *modern=nil;
+        UIViewController *invocationSource=source;
+        if (modernSource.boolValue) {
+            modern=[WCTabBarController new]; modern.view.window=window;
+            modern.viewControllers=@[source.navigationController]; modern.childViewControllers=modern.viewControllers;
+            source.navigationController.parentViewController=modern;
+            modern.selectedViewController=source.navigationController;
+            window.rootViewController=modern; invocationSource=modern;
+        }
         NewMainFrameViewController *home=[NewMainFrameViewController new]; home.curViewController=source;
         manager.mainFrame=home;
         if ([identifier isEqual:@"create_group"]) source.navigationController.childViewControllers=@[home];
         NSUInteger oldFinderPushes=finderPushes, oldPaymentCalls=manager.paymentCalls, oldMessages=home.messageCalls, oldReceiveCalls=home.receiveCalls, oldMyMomentsCalls=home.myMomentsCalls;
         NSUInteger oldNoteCalls=manager.noteCalls, oldSettingGotoCalls=quickSettingGotoCalls, oldSettingShowCalls=quickSettingShowCalls;
         NSUInteger oldDarkChanges=dark.changes; BOOL wasDark=quickEffectiveDarkMode;
-        Check([CSQuickPanelActionRouter performActionWithIdentifier:identifier fromViewController:source],[[NSString stringWithFormat:@"the actual public performAction accepts configured identifier %@",identifier] UTF8String]);
+        Check([CSQuickPanelActionRouter performActionWithIdentifier:identifier fromViewController:invocationSource],[[NSString stringWithFormat:@"the actual public performAction accepts configured identifier %@ from %@",identifier,modernSource.boolValue ? @"modern function-key host" : @"leaf"] UTF8String]);
         if ([identifier isEqual:@"switch_account"]) SettleDelayedNavigation();
         BOOL routed=NO;
         if (pages[identifier]) routed=[source.navigationController.topViewController isKindOfClass:NSClassFromString(pages[identifier])];
@@ -1898,6 +1993,19 @@ int main(void) { @autoreleasepool {
     Check(CSQuickSourcePage(legacy)==source,"resolve the legacy selected tab without selecting another tab");
     WCTabBarController *modern=[WCTabBarController new]; modern.selectedViewController=navigation;
     Check(CSQuickSourcePage(modern)==source,"resolve the modern UIViewController tab host");
+    QuickTabCompatibilityPretender *pretender=[QuickTabCompatibilityPretender new];
+    Check([pretender isKindOfClass:UITabBarController.class] && ![pretender respondsToSelector:@selector(selectedViewController)],"fixture reproduces a UIKit compatibility claim without its selector");
+    Check(CSQuickSourcePage(pretender)==pretender,"compatibility claims cannot trigger unchecked UIKit selected-view reads");
+    UIWindow *compatibilityWindow=[UIWindow new]; compatibilityWindow.windowScene=[UIWindowScene new];
+    modern.view.window=compatibilityWindow; modern.selectedGetterThrows=YES;
+    quickFailureMessage=nil;
+    Check(![CSQuickPanelActionRouter performActionWithIdentifier:@"scan" fromViewController:modern] && quickFailureMessage.length && !objc_getAssociatedObject(compatibilityWindow,&CSQuickRouteRequestKey),"function-key source getter failure is handled before opening a route and leaves no pending lock");
+    modern.selectedGetterThrows=NO;
+    Check(CSQuickIsClass(modern,@"WCTabBarController") && !CSQuickIsClass(modern,@"UITabBarController"),"modern source resolution uses its actual native class, never its compatibility claim");
+    Check(CSQuickIsTabContainer(legacy) && CSQuickIsTabContainer(modern) && !CSQuickIsTabContainer(pretender),
+        "cross-tab handoff requires a real UIKit container or the checked modern native tab contract");
+    compatibilityWindow.rootViewController=modern;
+    Check(CSQuickSwitchVisiblePage(compatibilityWindow)==source,"switch-account visible traversal follows the checked modern selected page");
     UIViewController *content=[UIViewController new]; content.parentViewController=source; content.navigationController=navigation;
     Check(CSQuickSourcePage(content)==source,"resolve contained settings content to the native navigation host");
     Check([CSQuickCreatePage(@"NativeWallet") isKindOfClass:NativeWallet.class],"allow inherited init after checking the actual native UIKit class");
@@ -1907,6 +2015,7 @@ int main(void) { @autoreleasepool {
     VerifyRequestLifecycle();
     VerifyNewNativeRoutes();
     VerifyFileTransferRoutes();
+    VerifyModernCrossTabRoutes();
     VerifyReceiveCodeRoutes();
     VerifyMyMomentsRoutes();
     VerifyChatBackgroundRoutes();

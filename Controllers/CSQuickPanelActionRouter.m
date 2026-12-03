@@ -46,21 +46,35 @@ static id CSQuickRead(id object, NSString *name) {
 }
 static BOOL CSQuickIsClass(id object, NSString *name) {
     Class cls=NSClassFromString(name);
-    return cls && [object isKindOfClass:cls];
+    // Modern WeChat containers advertise UIKit compatibility without inheriting
+    // UIKit's container implementation. Only the actual class chain proves ABI.
+    return CSQuickClassDescendsFrom(object_getClass(object),cls);
+}
+static BOOL CSQuickIsTabContainer(id object) {
+    if (CSQuickIsClass(object,@"UITabBarController")) return YES;
+    // WCTabBarController is a UIViewController, but this native build exposes
+    // the tab-selection contract below. Check that contract before borrowing
+    // those selectors for an existing same-window tab handoff.
+    return CSQuickIsClass(object,@"WCTabBarController") &&
+        CSQuickMatches(object,@"selectedViewController","@@:") &&
+        CSQuickMatches(object,@"viewControllers","@@:") &&
+        CSQuickMatches(object,@"selectedIndex","Q@:") &&
+        CSQuickMatches(object,@"setSelectedIndex:","v@:Q") &&
+        CSQuickMatches(object,@"setSelectedViewController:","v@:@");
 }
 static UIViewController *CSQuickNativePage(id object) {
-    if ([object isKindOfClass:UIViewController.class]) return object;
+    if (CSQuickIsClass(object,@"UIViewController")) return object;
     id page=CSQuickRead(object,@"curViewController") ?: CSQuickRead(object,@"associateViewController");
-    return [page isKindOfClass:UIViewController.class] ? page : nil;
+    return CSQuickIsClass(page,@"UIViewController") ? page : nil;
 }
 static UIViewController *CSQuickSourcePage(UIViewController *source) {
     for (NSUInteger depth=0; source && depth<20; depth++) {
         UIViewController *child=nil;
-        if ([source isKindOfClass:UINavigationController.class]) child=[(UINavigationController *)source topViewController];
-        else if ([source isKindOfClass:UITabBarController.class]) child=[(UITabBarController *)source selectedViewController];
+        if (CSQuickIsClass(source,@"UINavigationController")) child=[(UINavigationController *)source topViewController];
+        else if (CSQuickIsClass(source,@"UITabBarController")) child=[(UITabBarController *)source selectedViewController];
         else if (CSQuickIsClass(source,@"WCTabBarController")) {
             id selected=CSQuickRead(source,@"selectedViewController");
-            if ([selected isKindOfClass:UIViewController.class]) child=selected;
+            if (CSQuickIsClass(selected,@"UIViewController")) child=selected;
         }
         if (!child || child==source) break;
         source=child;
@@ -117,7 +131,7 @@ static NSArray<id> *CSQuickOwners(UIViewController *source) {
         id object=queue[index];
         if ([visited containsObject:object]) continue;
         [visited addObject:object]; [owners addObject:object];
-        if ([object isKindOfClass:UIViewController.class]) {
+        if (CSQuickIsClass(object,@"UIViewController")) {
             UIViewController *controller=object;
             if (controller.parentViewController) [queue addObject:controller.parentViewController];
             [queue addObjectsFromArray:controller.childViewControllers];
@@ -436,7 +450,7 @@ static BOOL CSQuickOpenMainFrameAction(CSQuickRouteRequest *request, NSString *s
         if (!navigation || navigation==request.source.navigationController || ![navigation.viewControllers containsObject:page]) continue;
         UITabBarController *tab=nil;
         for (id owner in owners) {
-            if (![owner isKindOfClass:UITabBarController.class]) continue;
+            if (!CSQuickIsTabContainer(owner)) continue;
             UITabBarController *container=owner;
             if (container.isViewLoaded && container.view.window==request.window &&
                 container.selectedViewController==request.source.navigationController &&
@@ -554,7 +568,7 @@ static BOOL CSQuickOpenFileTransfer(CSQuickRouteRequest *request) {
         // Neo explicitly selects the first (WeChat) tab before invoking this
         // owner. Permit that handoff only inside the request's exact tab/window.
         for (id candidate in owners) {
-            if (![candidate isKindOfClass:UITabBarController.class]) continue;
+            if (!CSQuickIsTabContainer(candidate)) continue;
             UITabBarController *container=candidate;
             if (container.isViewLoaded && container.view.window==request.window &&
                 container.selectedViewController==request.source.navigationController &&
@@ -603,11 +617,11 @@ static UIViewController *CSQuickSwitchVisiblePage(UIWindow *window) {
     for (NSUInteger depth=0; page && depth<32; depth++) {
         if (page.isBeingDismissed || page.isMovingFromParentViewController) return nil;
         UIViewController *next=page.presentedViewController;
-        if (!next && [page isKindOfClass:UINavigationController.class]) next=[(UINavigationController *)page topViewController];
-        else if (!next && [page isKindOfClass:UITabBarController.class]) next=[(UITabBarController *)page selectedViewController];
+        if (!next && CSQuickIsClass(page,@"UINavigationController")) next=[(UINavigationController *)page topViewController];
+        else if (!next && CSQuickIsClass(page,@"UITabBarController")) next=[(UITabBarController *)page selectedViewController];
         else if (!next && CSQuickIsClass(page,@"WCTabBarController")) {
             id selected=CSQuickRead(page,@"selectedViewController");
-            if ([selected isKindOfClass:UIViewController.class]) next=selected;
+            if (CSQuickIsClass(selected,@"UIViewController")) next=selected;
         }
         if (!next || next==page) return page;
         page=next;
@@ -702,15 +716,19 @@ static BOOL CSQuickOpenSwitchAccount(CSQuickRouteRequest *request) {
 }
 @implementation CSQuickPanelActionRouter
 + (BOOL)performActionWithIdentifier:(NSString *)identifier fromViewController:(UIViewController *)source {
-    if (!NSThread.isMainThread || ![source isKindOfClass:UIViewController.class]) return NO;
-    source=CSQuickSourcePage(source);
-    CSQuickRouteRequest *pending=objc_getAssociatedObject(source.view.window,&CSQuickRouteRequestKey);
-    // A second tap must not place a competing failure alert over the native
-    // page that an accepted shortcut is still preparing or observing.
-    if (pending.awaitingNavigation && [pending windowIdentityIsCurrent]) return NO;
-    CSQuickRouteRequest *request=CSQuickBeginRequest(source);
-    if (!request) return CSQuickFailure(source,@"当前页面正在切换、验证或恢复数据，请稍后再打开快捷入口。");
+    if (!NSThread.isMainThread || !CSQuickIsClass(source,@"UIViewController")) return NO;
+    CSQuickRouteRequest *request=nil;
     @try {
+        // Source resolution calls host-owned getters too. Keep it inside the
+        // same failure boundary as the action instead of allowing a function
+        // key to crash before native routing has even started.
+        source=CSQuickSourcePage(source);
+        CSQuickRouteRequest *pending=objc_getAssociatedObject(source.view.window,&CSQuickRouteRequestKey);
+        // A second tap must not place a competing failure alert over the native
+        // page that an accepted shortcut is still preparing or observing.
+        if (pending.awaitingNavigation && [pending windowIdentityIsCurrent]) return NO;
+        request=CSQuickBeginRequest(source);
+        if (!request) return CSQuickFailure(source,@"当前页面正在切换、验证或恢复数据，请稍后再打开快捷入口。");
         if ([identifier isEqual:@"plugin_home"]) return CSQuickOpenPlugin(request,NO);
         if ([identifier isEqual:@"panel_settings"]) return CSQuickOpenPlugin(request,YES);
         if ([identifier isEqual:@"create_note"]) return CSQuickOpenFavoriteContent(request,YES);

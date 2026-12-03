@@ -6,10 +6,15 @@
 
 static NSUInteger Assertions,HookCount;
 static NSMutableDictionary<NSString *,NSNumber *> *Calls;
-static id LastArgument,LastPolicy,LastCompletion,OriginalObject,OriginalPins;
+static id LastArgument,LastPolicy,LastCompletion,OriginalObject,OriginalPins,OriginalVendor;
+static NSString *ThrowSelector;
+static NSException *OriginalException;
 static unsigned long long LastChannel;
 #define CHECK(...) do {Assertions++;if(!(__VA_ARGS__)){fprintf(stderr,"JiDeNative FAIL %d: %s\n",__LINE__,#__VA_ARGS__);exit(1);}}while(0)
-static void Record(SEL selector,id argument){NSString *key=NSStringFromSelector(selector);Calls[key]=@([Calls[key] unsignedIntegerValue]+1);LastArgument=argument;}
+static void Record(SEL selector,id argument){
+    NSString *key=NSStringFromSelector(selector);Calls[key]=@([Calls[key] unsignedIntegerValue]+1);LastArgument=argument;
+    if([key isEqual:ThrowSelector])@throw OriginalException;
+}
 static NSUInteger Count(NSString *selector){return [Calls[selector] unsignedIntegerValue];}
 static NSDictionary *NativeState(CSClientGuardCapability capability){
     for(NSDictionary *state in CSClientGuardCapabilityStates())
@@ -19,6 +24,12 @@ static NSDictionary *NativeState(CSClientGuardCapability capability){
 static uint64_t NativeMetric(CSClientGuardCapability capability,NSString *metric){return [NativeState(capability)[metric] unsignedLongLongValue];}
 static uint64_t NativeOutcome(CSClientGuardCapability capability,CSClientGuardCallOutcome outcome){return [NativeState(capability)[@"outcomes"][@(outcome)] unsignedLongLongValue];}
 
+@interface JiDeVendorFixture:NSObject
+- (id)identifierForVendor;
+@end
+@implementation JiDeVendorFixture
+- (id)identifierForVendor{Record(_cmd,nil);return OriginalVendor;}
+@end
 @interface JiDeDeviceFixture:NSObject
 - (bool)isJailbrokenDevice;
 - (unsigned long long)runtimeEnvironmentType;
@@ -97,13 +108,12 @@ static signed char CharJail(id object,SEL selector){(void)object;Record(selector
 static unsigned int UIntEnvironment(id object,SEL selector){(void)object;Record(selector,nil);return UINT_MAX-19;}
 static long long LongRisk(id object,SEL selector,id value){(void)object;Record(selector,value);return LLONG_MIN+41;}
 static unsigned long long ULongCurrent(id object,SEL selector){(void)object;Record(selector,nil);return ULLONG_MAX-11;}
-static signed char CharTrust(id object,SEL selector,id trust,id domain){(void)object;Record(selector,@[trust?:NSNull.null,domain?:NSNull.null]);return 0;}
-static signed char CharPin(id object,SEL selector,id value){(void)object;Record(selector,value);return 1;}
+static signed char CharTrust(id object,SEL selector,id trust,id domain){(void)object;Record(selector,@[trust?:NSNull.null,domain?:NSNull.null]);return -73;}
+static signed char CharPin(id object,SEL selector,id value){(void)object;Record(selector,value);return -42;}
 static void IntChannel(id object,SEL selector,id value,int channel){(void)object;Record(selector,value);LastChannel=(unsigned long long)channel;}
 static void ULongChannel(id object,SEL selector,id value,unsigned long long channel){(void)object;Record(selector,value);LastChannel=channel;}
 static double InvalidResult(id object,SEL selector){(void)object;Record(selector,nil);return 2.75;}
 static id ValidResult(id object,SEL selector){(void)object;Record(selector,nil);return OriginalObject;}
-static void InvalidChannel(id object,SEL selector,id value,double channel){(void)object;(void)channel;Record(selector,value);}
 static void ValidChannel(id object,SEL selector,id value,long long channel){(void)object;Record(selector,value);LastChannel=(unsigned long long)channel;}
 static void OriginalPolicy(id object,SEL selector,id policy,id completion){
     (void)object;Record(selector,nil);LastPolicy=policy;LastCompletion=completion;
@@ -122,8 +132,8 @@ static void Configure(NSUserDefaults *defaults,uint64_t mask){
     CSClientGuardRefresh();
 }
 static BOOL Bool0(id object,NSString *name,BOOL charMode){SEL s=NSSelectorFromString(name);return charMode?((signed char(*)(id,SEL))objc_msgSend)(object,s)!=0:((bool(*)(id,SEL))objc_msgSend)(object,s);}
-static BOOL Trust(id object,id trust,id domain,BOOL charMode){SEL s=@selector(evaluateServerTrust:forDomain:);return charMode?((signed char(*)(id,SEL,id,id))objc_msgSend)(object,s,trust,domain)!=0:((bool(*)(id,SEL,id,id))objc_msgSend)(object,s,trust,domain);}
-static BOOL Pin(id object,id value,BOOL charMode){SEL s=@selector(shouldPinRemoteCert:);return charMode?((signed char(*)(id,SEL,id))objc_msgSend)(object,s,value)!=0:((bool(*)(id,SEL,id))objc_msgSend)(object,s,value);}
+static int Trust(id object,id trust,id domain,BOOL charMode){SEL s=@selector(evaluateServerTrust:forDomain:);return charMode?((signed char(*)(id,SEL,id,id))objc_msgSend)(object,s,trust,domain):((bool(*)(id,SEL,id,id))objc_msgSend)(object,s,trust,domain);}
+static int Pin(id object,id value,BOOL charMode){SEL s=@selector(shouldPinRemoteCert:);return charMode?((signed char(*)(id,SEL,id))objc_msgSend)(object,s,value):((bool(*)(id,SEL,id))objc_msgSend)(object,s,value);}
 static unsigned long long Environment(id object,BOOL charMode){SEL s=@selector(runtimeEnvironmentType);return charMode?((unsigned int(*)(id,SEL))objc_msgSend)(object,s):((unsigned long long(*)(id,SEL))objc_msgSend)(object,s);}
 static long long Risk(id object,id argument,BOOL charMode){SEL s=@selector(checkAccountRiskLevel:);return charMode?((long long(*)(id,SEL,id))objc_msgSend)(object,s,argument):((int(*)(id,SEL,id))objc_msgSend)(object,s,argument);}
 static unsigned long long Current(id object,BOOL charMode){SEL s=@selector(currentRiskLevel);return charMode?((unsigned long long(*)(id,SEL))objc_msgSend)(object,s):(unsigned long long)((long long(*)(id,SEL))objc_msgSend)(object,s);}
@@ -133,6 +143,8 @@ static void Detection(id object,id data,BOOL charMode){SEL s=@selector(reportDet
 int main(int argc,const char **argv){@autoreleasepool{
     BOOL charMode=argc>1 && !strcmp(argv[1],"--char");
     Calls=[NSMutableDictionary dictionary];OriginalObject=[@{@"original":@YES} mutableCopy];OriginalPins=[@[@"original-certificate"] mutableCopy];
+    OriginalVendor=NSUUID.UUID;OriginalException=[NSException exceptionWithName:@"NativeOriginalFixture" reason:@"identity" userInfo:nil];
+    Class vendorClass=HostClass(@"QIDevice",JiDeVendorFixture.class);
     Class deviceClass=HostClass(@"MMDeviceInfoManager",JiDeDeviceFixture.class);
     Class cacheClass=HostClass(@"MMClientCacheManager",JiDeCacheFixture.class);
     Class safetyClass=HostClass(@"MMAccountSafeManager",JiDeSafetyFixture.class);
@@ -142,7 +154,6 @@ int main(int argc,const char **argv){@autoreleasepool{
     Class behaviorClass=HostClass(@"MMBehaviorAnalytics",JiDeBehaviorFixture.class);
     Class invalidDetectionClass=HostClass(@"JiDeInvalidDetectionFixture",JiDeDetectionFixture.class);
     AddFixtureMethod(invalidDetectionClass,@selector(detectionResult),(IMP)InvalidResult,"d@:");
-    AddFixtureMethod(invalidDetectionClass,@selector(reportDetectionData:channel:),(IMP)InvalidChannel,"v@:@d");
     Class detectionClass=HostClass(@"HMDTManager",invalidDetectionClass);
     Class tlsClass=HostClass(@"MMSecureTransport",JiDeTLSFixture.class);
     if(charMode){
@@ -154,108 +165,141 @@ int main(int argc,const char **argv){@autoreleasepool{
         AddFixtureMethod(tlsClass,@selector(shouldPinRemoteCert:),(IMP)CharPin,"c@:@");
         AddFixtureMethod(fingerprintClass,@selector(uploadFingerprintData:channel:),(IMP)IntChannel,"v@:@i");
     }
+    if(charMode)AddFixtureMethod(detectionClass,@selector(reportDetectionData:channel:),(IMP)ULongChannel,"v@:@Q");
+    else AddFixtureMethod(detectionClass,@selector(reportDetectionData:channel:),(IMP)ValidChannel,"v@:@q");
     NSString *suite=[@"JiDeNativeTests." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults=[[NSUserDefaults alloc]initWithSuiteName:suite];
     NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:suite] isDirectory:YES];
     CHECK([NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]);
     CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,root);CSClientGuardStart();
     CHECK(HookCount==0);
-    id device=[deviceClass new],cache=[cacheClass new],safe=[safetyClass new],cc=[ccClass new],fp=[fingerprintClass new],behavior=[behaviorClass new],detect=[detectionClass new],tls=[tlsClass new];
+    id vendor=[vendorClass new],device=[deviceClass new],cache=[cacheClass new],safe=[safetyClass new],cc=[ccClass new],fp=[fingerprintClass new],behavior=[behaviorClass new],detect=[detectionClass new],tls=[tlsClass new];
     id argument=[NSObject new];
+
+    // Deleted capabilities must remain inert even when their persisted keys are
+    // still enabled. Capture every removed endpoint's real IMP before refresh.
+    NSArray<NSString *> *legacy=@[@"vendor_id",@"risk_results",@"policy_completion",
+        @"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"];
+    for(NSString *identifier in legacy){
+        [defaults setBool:YES forKey:CSClientGuardPreferenceKey(identifier)];
+        for(NSDictionary *row in CSClientGuardOptions())CHECK(![row[@"identifier"] isEqual:identifier]);
+    }
+    NSArray<NSDictionary *> *removed=@[
+        @{@"class":vendorClass,@"selector":@"identifierForVendor"},
+        @{@"class":safetyClass,@"selector":@"checkAccountRiskLevel:"},
+        @{@"class":safetyClass,@"selector":@"currentRiskLevel"},
+        @{@"class":safetyClass,@"selector":@"syncSafetyPolicy:completion:"},
+        @{@"class":fingerprintClass,@"selector":@"reportDeviceToken:"},
+        @{@"class":fingerprintClass,@"selector":@"uploadFingerprintData:channel:"},
+        @{@"class":safetyClass,@"selector":@"uploadSafetyLog:"},
+        @{@"class":behaviorClass,@"selector":@"reportAbnormalBehavior:"},
+        @{@"class":behaviorClass,@"selector":@"flushSecurityEvents"},
+        @{@"class":detectionClass,@"selector":@"reportDetectionData:channel:"},
+        @{@"class":tlsClass,@"selector":@"evaluateServerTrust:forDomain:"},
+        @{@"class":tlsClass,@"selector":@"pinnedCertificates"},
+        @{@"class":tlsClass,@"selector":@"shouldPinRemoteCert:"}
+    ];
+    NSMutableArray<NSValue *> *originals=[NSMutableArray array];
+    for(NSDictionary *row in removed){
+        Method method=class_getInstanceMethod(row[@"class"],NSSelectorFromString(row[@"selector"]));
+        CHECK(method!=NULL);[originals addObject:[NSValue valueWithPointer:method_getImplementation(method)]];
+    }
+    Configure(defaults,0);CHECK(HookCount==0);
 
     Configure(defaults,CSClientGuardDeviceChecks);
     CHECK(NativeMetric(CSClientGuardDeviceChecks,@"observed")==0);
     CHECK(HookCount==2);CHECK(!Bool0(device,@"isJailbrokenDevice",charMode));CHECK(Environment(device,charMode)==0);
     CHECK(NativeMetric(CSClientGuardDeviceChecks,@"observed")==2 && NativeMetric(CSClientGuardDeviceChecks,@"applied")==2);
     CHECK(Count(@"isJailbrokenDevice")==0 && Count(@"runtimeEnvironmentType")==0);
-    CHECK(Risk(safe,argument,charMode)==(charMode?LLONG_MIN+41:-17));CHECK(LastArgument==argument);
+    CSClientGuardWithoutOverrides(^{
+        CHECK(Bool0(device,@"isJailbrokenDevice",charMode));
+        CHECK(Environment(device,charMode)==(charMode?UINT_MAX-19:ULLONG_MAX-23));
+    });
     CSClientGuardSetSetting(CSClientGuardEnabledKey,NO);
     CHECK(Bool0(device,@"isJailbrokenDevice",charMode));CHECK(Environment(device,charMode)==(charMode?UINT_MAX-19:ULLONG_MAX-23));
     CHECK(NativeOutcome(CSClientGuardDeviceChecks,CSClientGuardCallDisabled)==2);
-    Configure(defaults,CSClientGuardRiskResults);
-    CHECK(Risk(safe,argument,charMode)==0 && Current(safe,charMode)==0);
-    CHECK(Bool0(device,@"isJailbrokenDevice",charMode));
-    CSClientGuardWithoutOverrides(^{CHECK(Risk(safe,argument,charMode)==(charMode?LLONG_MIN+41:-17));});
-    Configure(defaults,0);
-    CHECK(Current(safe,charMode)==(charMode?ULLONG_MAX-11:(unsigned long long)(LLONG_MIN+37)));
+    CHECK(NativeOutcome(CSClientGuardDeviceChecks,CSClientGuardCallBypassed)==2);
 
     Configure(defaults,CSClientGuardBasicData|CSClientGuardCCData);
     CHECK([cache getBasicData]==nil);[cc setCcData:argument];CHECK(Count(@"setCcData:")==0);
-    Configure(defaults,0);CHECK([cache getBasicData]==OriginalObject);[cc setCcData:argument];CHECK(Count(@"setCcData:")==1 && LastArgument==argument);
+    CSClientGuardWithoutOverrides(^{
+        CHECK([cache getBasicData]==OriginalObject);[cc setCcData:argument];
+        CHECK(Count(@"setCcData:")==1 && LastArgument==argument);
+    });
+    Configure(defaults,0);CHECK([cache getBasicData]==OriginalObject);[cc setCcData:argument];
+    CHECK(Count(@"setCcData:")==2 && LastArgument==argument);
 
-    // A mismatched ABI is rejected before installation and can become eligible
-    // after the host supplies a compatible method, without wrapping twice.
-    Configure(defaults,CSClientGuardDetectionResults|CSClientGuardDetectionReports);
+    // Retain rejection/retry coverage for an active object-result capability.
+    Configure(defaults,CSClientGuardDetectionResults);
     CHECK([CSClientGuardStatuses()[@"-[HMDTManager detectionResult]"] containsString:@"签名不兼容"]);
-    CHECK([CSClientGuardStatuses()[@"-[HMDTManager reportDetectionData:channel:]"] containsString:@"签名不兼容"]);
     CHECK(((double(*)(id,SEL))objc_msgSend)(detect,@selector(detectionResult))==2.75);
     AddFixtureMethod(detectionClass,@selector(detectionResult),(IMP)ValidResult,"@@:");
-    AddFixtureMethod(detectionClass,@selector(reportDetectionData:channel:),charMode?(IMP)ULongChannel:(IMP)ValidChannel,charMode?"v@:@Q":"v@:@q");
     CSClientGuardRefresh();CHECK([detect detectionResult]==nil);
-
-    Configure(defaults,CSClientGuardPolicyCompletion);
-    __block NSUInteger callbackCalls=0;
-    void(^booleanCompletion)(bool,id)=^(bool result,id error){callbackCalls++;CHECK(result && !error);};
-    void(^charCompletion)(signed char,id)=^(signed char result,id error){callbackCalls++;CHECK(result==1 && !error);};
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,booleanCompletion);
-    CHECK(callbackCalls==1 && Count(@"syncSafetyPolicy:completion:")==0);
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,charCompletion);
-    CHECK(callbackCalls==2 && Count(@"syncSafetyPolicy:completion:")==0);
-    void(^wrongCompletion)(id)=^(__unused id value){callbackCalls++;};
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,wrongCompletion);
-    CHECK(callbackCalls==2 && Count(@"syncSafetyPolicy:completion:")==1 && LastPolicy==argument && LastCompletion==wrongCompletion);
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,nil);
-    CHECK(Count(@"syncSafetyPolicy:completion:")==2 && LastCompletion==nil);
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,argument);
-    CHECK(Count(@"syncSafetyPolicy:completion:")==3 && LastCompletion==argument);
-    CHECK(NativeOutcome(CSClientGuardPolicyCompletion,CSClientGuardCallUnsupportedCallback)==3);
-    CHECK(NativeMetric(CSClientGuardPolicyCompletion,@"applied")==2 && NativeMetric(CSClientGuardPolicyCompletion,@"observed")==5);
-    @try {
-        void(^throwingCompletion)(bool,id)=^(__unused bool result,__unused id error){callbackCalls++;[NSException raise:@"CompletionFixture" format:@"propagate"];};
-        ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,throwingCompletion);
-        CHECK(NO);
-    }@catch(NSException *exception){CHECK([exception.name isEqual:@"CompletionFixture"]);}
-    CHECK(callbackCalls==3 && Count(@"syncSafetyPolicy:completion:")==3);
-    Configure(defaults,0);
-    ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,booleanCompletion);
-    CHECK(callbackCalls==3 && Count(@"syncSafetyPolicy:completion:")==4 && LastCompletion==booleanCompletion);
-    CHECK(NativeMetric(CSClientGuardPolicyCompletion,@"observed")==7 && NativeMetric(CSClientGuardPolicyCompletion,@"applied")==2);
-    CHECK(NativeOutcome(CSClientGuardPolicyCompletion,CSClientGuardCallDisabled)==1);
-    CHECK(NativeOutcome(CSClientGuardPolicyCompletion,CSClientGuardCallOriginalException)==1);
-
-    Configure(defaults,CSClientGuardTLSTrust);
-    CHECK(Trust(tls,argument,@"fixture.invalid",charMode));CHECK(Pin(tls,argument,charMode));CHECK([tls pinnedCertificates]==OriginalPins);
-    Configure(defaults,CSClientGuardTLSPinning);
-    CHECK(!Trust(tls,argument,@"fixture.invalid",charMode));CHECK([LastArgument isEqual:@[argument,@"fixture.invalid"]]);
-    CHECK(!Pin(tls,argument,charMode));CHECK([[tls pinnedCertificates] isEqual:@[]]);CHECK([OriginalPins count]==1);
-
-    uint64_t reports=CSClientGuardDeviceReports|CSClientGuardSafetyReports|CSClientGuardBehaviorReports|CSClientGuardDetectionResults|CSClientGuardDetectionReports;
-    Configure(defaults,reports);
-    [fp reportDeviceToken:argument];Fingerprint(fp,argument,charMode);[safe uploadSafetyLog:argument];
-    [behavior reportAbnormalBehavior:argument];[behavior flushSecurityEvents];[detect startDetection];Detection(detect,argument,charMode);
-    CHECK(Count(@"reportDeviceToken:")==0 && Count(@"uploadFingerprintData:channel:")==0 && Count(@"uploadSafetyLog:")==0);
-    CHECK(Count(@"reportAbnormalBehavior:")==0 && Count(@"flushSecurityEvents")==0 && Count(@"startDetection")==0 && Count(@"reportDetectionData:channel:")==0);
-    CHECK([detect detectionResult]==nil);
-    NSUInteger installed=HookCount;CSClientGuardRefresh();CHECK(HookCount==installed);
+    [detect startDetection];CHECK(Count(@"startDetection")==0);
+    CSClientGuardWithoutOverrides(^{
+        CHECK([detect detectionResult]==OriginalObject);[detect startDetection];
+        CHECK(Count(@"startDetection")==1);
+    });
     CSClientGuardSetSetting(CSClientGuardEnabledKey,NO);
-    [fp reportDeviceToken:argument];CHECK(LastArgument==argument);
-    Fingerprint(fp,argument,charMode);CHECK(LastArgument==argument && LastChannel==(charMode?(unsigned long long)(INT_MIN+9):UINT_MAX-7));
-    [safe uploadSafetyLog:argument];CHECK(LastArgument==argument);
-    [behavior reportAbnormalBehavior:argument];[behavior flushSecurityEvents];[detect startDetection];Detection(detect,argument,charMode);
-    CHECK(LastArgument==argument && LastChannel==(charMode?ULLONG_MAX-5:(unsigned long long)(LLONG_MIN+13)));
-    CHECK(Count(@"reportDeviceToken:")==1 && Count(@"uploadFingerprintData:channel:")==1 && Count(@"uploadSafetyLog:")==1);
-    CHECK(Count(@"reportAbnormalBehavior:")==1 && Count(@"flushSecurityEvents")==1 && Count(@"startDetection")==1 && Count(@"reportDetectionData:channel:")==1);
-    CHECK([detect detectionResult]==OriginalObject);CHECK([tls pinnedCertificates]==OriginalPins);CHECK(!Trust(tls,nil,nil,charMode));CHECK(Pin(tls,argument,charMode));
-    Configure(defaults,CSClientGuardDeviceReports);
-    CSClientGuardWithoutOverrides(^{[fp reportDeviceToken:argument];});CHECK(Count(@"reportDeviceToken:")==2);
-    Configure(defaults,0);[fp reportDeviceToken:argument];CHECK(Count(@"reportDeviceToken:")==3);
-    CHECK(NativeMetric(CSClientGuardDeviceReports,@"observed")==6 && NativeMetric(CSClientGuardDeviceReports,@"applied")==2);
-    CHECK(NativeOutcome(CSClientGuardDeviceReports,CSClientGuardCallDisabled)==3);
-    CHECK(NativeOutcome(CSClientGuardDeviceReports,CSClientGuardCallBypassed)==1);
-    CHECK(NativeOutcome(CSClientGuardRiskResults,CSClientGuardCallBypassed)==1);
-    for(NSNumber *capability in @[@(CSClientGuardDeviceChecks),@(CSClientGuardBasicData),@(CSClientGuardRiskResults),
-        @(CSClientGuardPolicyCompletion),@(CSClientGuardCCData),@(CSClientGuardDeviceReports),@(CSClientGuardSafetyReports),
-        @(CSClientGuardBehaviorReports),@(CSClientGuardDetectionResults),@(CSClientGuardDetectionReports),@(CSClientGuardTLSTrust),@(CSClientGuardTLSPinning)]){
+    CHECK([detect detectionResult]==OriginalObject);[detect startDetection];
+    CHECK(Count(@"startDetection")==2);
+
+    Configure(defaults,CSClientGuardDeviceChecks|CSClientGuardBasicData|CSClientGuardCCData|CSClientGuardDetectionResults);
+    NSUInteger installed=HookCount;CSClientGuardRefresh();CHECK(HookCount==installed);
+    for(NSUInteger i=0;i<removed.count;i++){
+        NSDictionary *row=removed[i];
+        Method method=class_getInstanceMethod(row[@"class"],NSSelectorFromString(row[@"selector"]));
+        CHECK(method_getImplementation(method)==[originals[i] pointerValue]);
+    }
+    CSClientGuardWithCheckScope(^{CHECK([vendor identifierForVendor]==OriginalVendor);});
+    CHECK(Count(@"identifierForVendor")==1);
+    CHECK(Risk(safe,argument,charMode)==(charMode?LLONG_MIN+41:-17));CHECK(LastArgument==argument);
+    CHECK(Current(safe,charMode)==(charMode?ULLONG_MAX-11:(unsigned long long)(LLONG_MIN+37)));
+    CHECK(Count(@"checkAccountRiskLevel:")==1 && Count(@"currentRiskLevel")==1);
+    __block NSUInteger callbackCalls=0;
+    void(^completion)(bool,id)=^(__unused bool result,__unused id error){callbackCalls++;};
+    void(^wrongCompletion)(id)=^(__unused id value){callbackCalls++;};
+    for(id callback in @[completion,wrongCompletion,argument,NSNull.null]){
+        id forwarded=callback==NSNull.null?nil:callback;
+        NSUInteger before=Count(@"syncSafetyPolicy:completion:");
+        ((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,forwarded);
+        CHECK(Count(@"syncSafetyPolicy:completion:")==before+1);
+        CHECK(LastPolicy==argument && LastCompletion==forwarded && callbackCalls==0);
+    }
+    [fp reportDeviceToken:argument];CHECK(Count(@"reportDeviceToken:")==1 && LastArgument==argument);
+    Fingerprint(fp,argument,charMode);
+    CHECK(Count(@"uploadFingerprintData:channel:")==1 && LastArgument==argument &&
+        LastChannel==(charMode?(unsigned long long)(INT_MIN+9):UINT_MAX-7));
+    [safe uploadSafetyLog:argument];CHECK(Count(@"uploadSafetyLog:")==1 && LastArgument==argument);
+    [behavior reportAbnormalBehavior:argument];CHECK(Count(@"reportAbnormalBehavior:")==1 && LastArgument==argument);
+    [behavior flushSecurityEvents];CHECK(Count(@"flushSecurityEvents")==1);
+    Detection(detect,argument,charMode);
+    CHECK(Count(@"reportDetectionData:channel:")==1 && LastArgument==argument &&
+        LastChannel==(charMode?ULLONG_MAX-5:(unsigned long long)(LLONG_MIN+13)));
+    CHECK(Trust(tls,argument,@"fixture.invalid",charMode)==(charMode?-73:0));
+    CHECK([LastArgument isEqual:@[argument,@"fixture.invalid"]]);
+    CHECK([tls pinnedCertificates]==OriginalPins && [OriginalPins count]==1);
+    CHECK(Pin(tls,argument,charMode)==(charMode?-42:1) && LastArgument==argument);
+    CHECK(Count(@"evaluateServerTrust:forDomain:")==1 && Count(@"pinnedCertificates")==1 && Count(@"shouldPinRemoteCert:")==1);
+
+    // Every removed endpoint propagates the exact original exception once.
+    NSArray<void(^)(void)> *removedCalls=@[
+        ^{(void)[vendor identifierForVendor];},^{(void)Risk(safe,argument,charMode);},^{(void)Current(safe,charMode);},
+        ^{((void(*)(id,SEL,id,id))objc_msgSend)(safe,@selector(syncSafetyPolicy:completion:),argument,completion);},
+        ^{[fp reportDeviceToken:argument];},^{Fingerprint(fp,argument,charMode);},^{[safe uploadSafetyLog:argument];},
+        ^{[behavior reportAbnormalBehavior:argument];},^{[behavior flushSecurityEvents];},^{Detection(detect,argument,charMode);},
+        ^{(void)Trust(tls,argument,@"fixture.invalid",charMode);},^{(void)[tls pinnedCertificates];},^{(void)Pin(tls,argument,charMode);}
+    ];
+    CHECK(removedCalls.count==removed.count);
+    for(NSUInteger i=0;i<removedCalls.count;i++){
+        ThrowSelector=removed[i][@"selector"];
+        NSUInteger before=Count(ThrowSelector);
+        @try{removedCalls[i]();CHECK(NO);}
+        @catch(NSException *exception){CHECK(exception==OriginalException);}
+        CHECK(Count(ThrowSelector)==before+1);
+    }
+    ThrowSelector=nil;
+    for(NSNumber *capability in @[@(CSClientGuardDeviceChecks),@(CSClientGuardBasicData),@(CSClientGuardCCData),@(CSClientGuardDetectionResults)]){
         NSDictionary *state=NativeState([capability unsignedLongLongValue]);
         CHECK([state[@"observed"] unsignedLongLongValue]>0 && [state[@"applied"] unsignedLongLongValue]>0);
         CHECK([state[@"observed"] unsignedLongLongValue]==[state[@"applied"] unsignedLongLongValue]+[state[@"fallback"] unsignedLongLongValue]);

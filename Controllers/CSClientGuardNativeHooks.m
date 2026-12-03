@@ -83,23 +83,6 @@ static void CSClientGuardInstallMonitoringHook(void) {
     }
 }
 
-static void CSClientGuardInstallVendorIDHook(void) {
-    SEL selector = NSSelectorFromString(@"identifierForVendor");
-    __block IMP original = NULL;
-    IMP replacement = imp_implementationWithBlock(^id(id object) {
-        if (CSClientGuardEvaluateCall(CSClientGuardVendorID, YES)) {
-            NSUUID *identifier = CSClientGuardVendorUUID();
-            if (identifier) { CSClientGuardRecordOutcome(CSClientGuardVendorID, CSClientGuardCallApplied); return identifier; }
-            CSClientGuardRecordOutcome(CSClientGuardVendorID, CSClientGuardCallResourceUnavailable);
-        }
-        return ((id (*)(id, SEL))original)(object, selector);
-    });
-    // Only the observed QIDevice entry is supported. Do not widen this to the
-    // system UIDevice class when QIDevice or its method is absent.
-    CSClientGuardInstallHook(@"QIDevice", @"identifierForVendor", NO, "@@:",
-        replacement, &original);
-}
-
 void CSClientGuardInstallNativeHooks(void) {
     // This function is called by the shared controller after startup readiness.
     // Capabilities are independent and installed lazily; refreshes are safe
@@ -113,9 +96,6 @@ void CSClientGuardInstallNativeHooks(void) {
             CSClientGuardCrashMonitor, true);
         CSClientGuardInstallMonitoringHook();
     }
-
-    if (CSClientGuardShouldApply(CSClientGuardVendorID, NO))
-        CSClientGuardInstallVendorIDHook();
 
     if (CSClientGuardShouldApply(CSClientGuardSafeMode, NO))
         CSClientGuardInstallBooleanResultHook(@"MMSafeModeMgr", @"shouldEnterSafeMode",

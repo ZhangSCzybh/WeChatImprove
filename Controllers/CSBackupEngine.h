@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
 #import "CSBackupStore.h"
 NS_ASSUME_NONNULL_BEGIN
 @interface CSBackupEngine : NSObject
@@ -9,8 +10,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// A completed recovery may release startup while still reporting a cancelled plan.
 @property(nonatomic,readonly,nullable) NSError *recoveryNotice;
 @property(nonatomic,copy) NSDictionary *(^context)(void);
+#if !TARGET_OS_IPHONE
 /// Test-only failure/crash seam. Called after persistent transaction boundaries.
 @property(nonatomic,copy,nullable) void (^checkpoint)(NSString *point);
+#endif
 - (instancetype)initWithDefaults:(NSDictionary<NSString *,NSUserDefaults *> *)defaults domains:(NSDictionary<NSString *,NSString *> *)domains store:(CSBackupStore *)store resources:(NSURL *)resources;
 - (nullable NSDictionary *)capture:(NSString *)name kind:(NSString *)kind error:(NSError **)error;
 /// Only an explicit manual action publishes a new local backup.

@@ -24,15 +24,19 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 @property (nonatomic, strong) CSSettingItem *hideTextItem;
 @property (nonatomic, strong) CSSettingItem *swipeSwitchItem;
 @property (nonatomic, strong) CSSettingItem *previewItem, *structureItem, *functionActionItem;
+@property (nonatomic, strong) CSSettingItem *materialItem;
 @property (nonatomic, strong) CSSettingItem *functionGapItem, *functionSizeItem, *centerButtonScaleItem;
 @property (nonatomic, strong) CSSettingItem *functionBackgroundColorItem, *functionIconColorItem;
+@property (nonatomic, strong) CSSettingItem *functionBorderWidthItem;
 @property (nonatomic, strong) CSSettingItem *resetItem, *descriptionItem;
 @property (nonatomic, strong) CSTabBarPreviewView *previewView;
 @property (nonatomic, strong) UISegmentedControl *structureControl;
 @property (nonatomic, strong) UILabel *previewCaption;
 @property (nonatomic) CSTabBarStructure structure;
+@property (nonatomic) CSTabBarMaterial material;
 @property (nonatomic, copy) NSString *functionAction;
 @property (nonatomic) CGFloat functionGap, functionSize, centerButtonScale;
+@property (nonatomic) CGFloat functionBorderWidth;
 
 @property (nonatomic, strong) CSSettingItem *chatIconItem;
 @property (nonatomic, strong) CSSettingItem *contactsIconItem;
@@ -114,8 +118,9 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     CSTabBarPreferences *p=CSTabBarPreferences.current;
     self.tabBarStyleEnabled=p.enabled; self.hideText=p.hideText;
     self.swipeSwitch=p.swipeSwitch;
-    self.structure=p.structure; self.functionAction=p.functionAction;
+    self.structure=p.structure; self.material=p.material; self.functionAction=p.functionAction;
     self.functionGap=p.functionGap; self.functionSize=p.functionSize; self.centerButtonScale=p.centerButtonScale;
+    self.functionBorderWidth=p.functionBorderWidth;
     self.cornerRadius=p.cornerRadius; self.positionOffset=p.lift; self.scale=p.scale;
     self.contentWidth=p.contentWidth; self.contentHeight=p.contentHeight; self.borderWidth=p.borderWidth;
     self.borderStyle=p.borderStyle; self.hapticFeedback=p.haptic; self.borderAnimation=p.animation;
@@ -146,6 +151,15 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [self synchronizeSettings];
     [[NSNotificationCenter defaultCenter] postNotificationName:CSTabBarPreferencesDidChange object:nil];
     [self refreshStylePreview];
+    [self refreshFunctionBorderWidthItem];
+}
+
+- (void)refreshFunctionBorderWidthItem {
+    self.functionBorderWidth=CSTabBarPreferences.current.functionBorderWidth;
+    if (!self.functionBorderWidthItem) return;
+    self.functionBorderWidthItem.inputValue=[NSString stringWithFormat:@"%g",self.functionBorderWidth];
+    self.functionBorderWidthItem.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
+    [self refreshVisibleItems:@[self.functionBorderWidthItem]];
 }
 
 - (void)saveColorSetting:(BOOL)border {
@@ -168,10 +182,15 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)applyIndicatorAvailabilityToCell:(CSSettingTableViewCell *)cell item:(CSSettingItem *)item {
-    BOOL unavailable=item==self.indicatorColorItem && self.clickEffect==CSTabBarClickEffectNone;
+    BOOL unavailable=[self isItemUnavailable:item];
     cell.contentView.alpha=unavailable ? .45 : 1;
     cell.userInteractionEnabled=!unavailable;
     if (unavailable) cell.selectionStyle=UITableViewCellSelectionStyleNone;
+}
+
+- (BOOL)isItemUnavailable:(CSSettingItem *)item {
+    return (item==self.indicatorColorItem && self.clickEffect==CSTabBarClickEffectNone) ||
+        (self.material==CSTabBarMaterialLiquidGlass && (item==self.bgColorItem || item==self.functionBackgroundColorItem));
 }
 
 - (void)saveIndicatorColorSetting {
@@ -217,7 +236,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         UIColor *color=background.boolValue ? self.functionBackgroundColor : self.functionIconColor;
         CSSettingItem *item=background.boolValue ? self.functionBackgroundColorItem : self.functionIconColorItem;
         CGFloat red=0,green=0,blue=0,alpha=0;
-        item.detail=color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
+        item.detail=background.boolValue && self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原颜色已保留" :
+            color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
             [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f",red*255,green*255,blue*255,alpha*100] : @"原生默认";
     }
 }
@@ -234,6 +254,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)showFunctionColorOptions:(BOOL)background {
+    if (background && self.material==CSTabBarMaterialLiquidGlass) return;
     NSString *title=background ? @"功能键背景颜色" : @"功能键图标颜色";
     NSString *message=background ? @"默认使用微信原生底栏背景与材质。自定义后只改变功能键背景，可单独恢复原生默认。" :
         @"默认随微信浅色和深色外观适配。自定义后只改变功能键图标，可单独恢复原生默认。";
@@ -277,6 +298,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     else if (item==self.borderWidthItem) item.inputValue=[NSString stringWithFormat:@"%.1f",self.borderWidth];
     else if (item==self.functionGapItem) item.inputValue=[NSString stringWithFormat:@"%.0f",self.functionGap];
     else if (item==self.functionSizeItem) item.inputValue=[NSString stringWithFormat:@"%.0f",self.functionSize];
+    else if (item==self.functionBorderWidthItem) item.inputValue=[NSString stringWithFormat:@"%g",self.functionBorderWidth];
     else if (item==self.centerButtonScaleItem) item.inputValue=[NSString stringWithFormat:@"%.0f",self.centerButtonScale*100];
     else if (item==self.chatTextItem) item.inputValue=self.chatText ?: @"";
     else if (item==self.contactsTextItem) item.inputValue=self.contactsText ?: @"";
@@ -284,6 +306,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     else if (item==self.meTextItem) item.inputValue=self.meText ?: @"";
     if (item==self.contentWidthItem) item.detail=[item.inputValue stringByAppendingString:@"%"];
     else if (item==self.contentHeightItem) item.detail=[NSString stringWithFormat:@"%g pt",self.contentHeight];
+    else if (item==self.functionBorderWidthItem) item.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
     else item.detail=item.inputValue;
     [self refreshVisibleItems:@[item]];
 }
@@ -292,7 +315,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     UIColor *color=border ? self.borderColor : self.bgColor;
     CSSettingItem *item=border ? self.borderColorItem : self.bgColorItem;
     CGFloat red=0,green=0,blue=0,alpha=0;
-    item.detail=color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
+    item.detail=!border && self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原颜色已保留" :
+        color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
         [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f",red*255,green*255,blue*255,alpha*100] :
         (border ? @"点击选择" : @"跟随原生");
     [self refreshVisibleItems:@[item]];
@@ -509,12 +533,14 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [self.bgColor getRed:&red green:&green blue:&blue alpha:&alpha];
         bgColorDetail = [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f", red * 255, green * 255, blue * 255, alpha * 100];
     }
+    if (self.material==CSTabBarMaterialLiquidGlass) bgColorDetail=@"玻璃模式暂不应用，原颜色已保留";
     
     self.bgColorItem = [CSSettingItem itemWithTitle:@"选择背景颜色"
                                          iconName:@"paintpalette.fill"
                                         iconColor:[UIColor systemPinkColor]
                                            detail:bgColorDetail];
     self.bgColorItem.actionBlock = ^{
+        if (weakSelf.material==CSTabBarMaterialLiquidGlass) return;
         UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景颜色" message:nil preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"自定义颜色" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [weakSelf showColorPicker]; }]];
         [alert addAction:[UIAlertAction actionWithTitle:@"跟随原生" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -566,7 +592,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
                                                detail:clickOptions[currentClickOption==NSNotFound ? 0 : currentClickOption]];
     self.clickEffectItem.actionBlock = ^{
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"切换点击特效"
-            message:@"下划线和胶囊均在按下时响应，拖动时同向跟随手指并轻微形变；按下和拖动只作预览，不切换中间页面。开启左右滑动切换后，松手时只切到抬手处的有效项目一次；取消或结束位置无效时不切换。松手后指示器弹性归位。与切换触感独立设置；开启系统“减弱动态效果”时直接落位。"
+            message:@"选择液态玻璃与胶囊后，iOS 26 及以上且系统能力可用时使用原生底栏，按压、拖拽与选页由系统处理，透镜形状、颜色和动画遵循系统。指示器颜色用于其他样式。现有材质、下划线及兼容呈现沿用原交互：按下和拖动只预览，开启左右滑动切换后，松手只切到最终有效项目一次，取消或位置无效时不切换，再弹性归位；减弱动态效果时直接落位。切换触感独立设置。"
             preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSUInteger i = 0; i < clickOptions.count; i++) {
             [alert addAction:[UIAlertAction actionWithTitle:clickOptions[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -718,6 +744,9 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
     self.previewItem=[CSSettingItem itemWithTitle:@"样式预览" iconName:nil iconColor:nil detail:nil];
     self.structureItem=[CSSettingItem itemWithTitle:@"底栏结构" iconName:nil iconColor:nil detail:nil];
+    self.materialItem=[CSSettingItem itemWithTitle:@"背景材质" iconName:@"square.stack.3d.up.fill"
+        iconColor:UIColor.systemTealColor detail:self.material==CSTabBarMaterialLiquidGlass ? @"液态玻璃" : @"现有材质"];
+    self.materialItem.actionBlock=^{ [weakSelf showMaterialPicker]; };
     self.functionActionItem=[CSSettingItem itemWithTitle:@"功能键入口"
         iconName:[CSQuickPanelPreferences symbolNameForActionIdentifier:self.functionAction]
         iconColor:UIColor.systemOrangeColor detail:[CSQuickPanelPreferences titleForActionIdentifier:self.functionAction]];
@@ -729,6 +758,26 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         iconName:@"paintpalette.fill" iconColor:UIColor.systemOrangeColor detail:nil];
     self.functionIconColorItem.actionBlock=^{ [weakSelf showFunctionColorOptions:NO]; };
     [self updateFunctionColorDetails];
+    self.functionBorderWidthItem=[CSSettingItem inputItemWithTitle:@"功能键边框粗细"
+        iconName:@"circle" iconColor:UIColor.systemOrangeColor
+        inputValue:[NSString stringWithFormat:@"%g",self.functionBorderWidth]
+        inputPlaceholder:@"0–6 pt，0 关闭描边，留空恢复默认" valueChangedBlock:^(NSString *value) {
+            __strong typeof(weakSelf) strongSelf=weakSelf;
+            if (!strongSelf) return;
+            NSString *text=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!text.length) {
+                [strongSelf saveValue:nil forKey:kTabBarFunctionBorderWidthKey];
+                return;
+            }
+            double width=0;
+            NSScanner *scanner=[NSScanner scannerWithString:text];
+            if (![scanner scanDouble:&width] || !scanner.isAtEnd || !isfinite(width)) {
+                [strongSelf refreshFunctionBorderWidthItem];
+                return;
+            }
+            [strongSelf saveValue:@(CSTabBarClamp(width,0,6,.5)) forKey:kTabBarFunctionBorderWidthKey];
+        }];
+    self.functionBorderWidthItem.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
     self.functionGapItem=[CSSettingItem inputItemWithTitle:@"功能键与主底栏间距"
         iconName:@"arrow.left.and.right" iconColor:UIColor.systemOrangeColor
         inputValue:[NSString stringWithFormat:@"%.0f",self.functionGap]
@@ -750,7 +799,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
             weakSelf.centerButtonScale=CSTabBarClamp(value.doubleValue/100,.75,1.8,1);
             [weakSelf saveValue:@(weakSelf.centerButtonScale) forKey:kTabBarCenterButtonScaleKey];
         }];
-    for (CSSettingItem *item in @[self.functionGapItem,self.functionSizeItem,self.centerButtonScaleItem])
+    for (CSSettingItem *item in @[self.functionGapItem,self.functionSizeItem,self.centerButtonScaleItem,self.functionBorderWidthItem])
         item.inputKeyboardType=UIKeyboardTypeDecimalPad;
     self.resetItem=[CSSettingItem actionItemWithTitle:@"恢复默认设置" iconName:@"arrow.counterclockwise" iconColor:UIColor.systemRedColor];
     self.resetItem.actionBlock=^{ [weakSelf resetToDefault]; };
@@ -807,6 +856,33 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)showMaterialPicker {
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景材质"
+        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽与选页交由系统处理。其他交互样式沿用相应路径；旧系统或能力不可用时使用兼容呈现。功能键同步切换材质。原有背景颜色保留，切回现有材质后恢复。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    NSArray<NSString *> *titles=@[@"现有材质",@"液态玻璃"];
+    for (NSUInteger index=0;index<titles.count;index++) {
+        [alert addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            typeof(self) strongSelf=weakSelf;
+            if (!strongSelf) return;
+            strongSelf.material=(CSTabBarMaterial)index;
+            strongSelf.materialItem.detail=titles[index];
+            [strongSelf saveValue:@(index) forKey:kTabBarMaterialKey];
+            [strongSelf refreshColorItem:NO];
+            [strongSelf updateFunctionColorDetails];
+            [strongSelf refreshVisibleItems:@[strongSelf.materialItem,strongSelf.functionBackgroundColorItem,strongSelf.functionIconColorItem]];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (alert.popoverPresentationController) {
+        alert.popoverPresentationController.sourceView=self.view;
+        alert.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);
+        alert.popoverPresentationController.permittedArrowDirections=0;
+    }
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)showTabBarDescription {
     NSMutableArray<NSString *> *presets=[NSMutableArray array];
     NSArray<NSString *> *names=self.quickStyleNames;
@@ -816,6 +892,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     }
     NSString *message=[NSString stringWithFormat:@"设置即时生效，关闭总开关后仍可配置与预览。红点与未读数字沿用微信原生显示，功能键入口独立于快捷面板。\n\n快速风格\n%@\n只有主动选择风格时才同时应用宽度比例和默认高度。\n\n自定义尺寸\n底栏宽度按可用宽度的百分比输入，支持 60–100%%，例如输入 80 表示 80%%；留空或输入 0 恢复 90%%，窄屏保留必要的最小宽度。高度支持 44–80 pt。旧版 pt 宽度继续生效，调整比例或选择风格后切换为比例设置。分离功能键大小支持 44–80 pt。手动修改即时保存，不匹配预设时显示“自定义”；再次进入本页保留当前设置。",[presets componentsJoinedByString:@"\n"]];
     message=[message stringByAppendingString:@"\n\n功能键配色\n背景和图标颜色可分别设置。默认背景使用微信原生底栏材质，默认图标随浅色和深色外观适配；两项均可单独恢复原生默认。配色即时保存并同步预览，支持备份与重置。"];
+    message=[message stringByAppendingString:@"\n\n功能键边框\n粗细支持 0–6 pt，0 关闭附加描边，留空恢复默认。未自定义时沿用已有边框配色与宽度；没有自定义边框颜色时，居中功能键默认使用 0.5 pt 细边，分离功能键默认不添加描边。玻璃自带的折射高光由系统呈现。设置即时保存并同步预览，支持备份与重置。"];
+    message=[message stringByAppendingString:@"\n\n液态玻璃\n在背景与边框中选择液态玻璃，再将切换点击特效设为胶囊。iOS 26 及以上且系统能力可用时，主栏使用原生底栏，静止透镜、按压、拖拽、选页及内部布局由系统呈现；透镜形状、颜色和动画遵循系统，指示器自定义颜色用于其他样式。功能键保留独立玻璃材质和边框设置。其他交互样式沿用相应路径，旧系统或能力不可用时使用兼容呈现。现有材质与兼容路径继续使用原按下预览、拖动跟随及松手确认规则。辅助功能跟随系统，兼容材质在降低透明度时使用更实的背景。玻璃模式保留已有背景颜色，切回现有材质后恢复。"];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"功能说明" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -828,13 +906,13 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [CSSettingSection sectionWithHeader:@"底栏结构" items:@[self.structureItem,self.quickStyleItem]]]];
     if (self.structure!=CSTabBarStructureClassic) {
         NSArray *items=self.structure==CSTabBarStructureSeparated ?
-            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.functionGapItem,self.functionSizeItem] :
-            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.centerButtonScaleItem];
+            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.functionBorderWidthItem,self.functionGapItem,self.functionSizeItem] :
+            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.functionBorderWidthItem,self.centerButtonScaleItem];
         [sections addObject:[CSSettingSection sectionWithHeader:@"功能键" items:items]];
     }
     [sections addObjectsFromArray:@[
         [CSSettingSection sectionWithHeader:@"尺寸与位置" items:@[self.contentWidthItem,self.contentHeightItem,self.positionOffsetItem]],
-        [CSSettingSection sectionWithHeader:@"背景与边框" items:@[self.bgColorItem,self.borderStyleItem,self.cornerRadiusItem,self.borderColorItem,self.borderWidthItem,self.borderAnimationItem]],
+        [CSSettingSection sectionWithHeader:@"背景与边框" items:@[self.materialItem,self.bgColorItem,self.borderStyleItem,self.cornerRadiusItem,self.borderColorItem,self.borderWidthItem,self.borderAnimationItem]],
         [CSSettingSection sectionWithHeader:@"切换与交互" items:@[self.swipeSwitchItem,self.hapticFeedbackItem,self.clickEffectItem,self.indicatorColorItem]],
         [CSSettingSection sectionWithHeader:@"图标自定义" items:@[self.chatIconItem,self.contactsIconItem,self.discoverIconItem,self.meIconItem,self.selectedIconColorItem]],
         [CSSettingSection sectionWithHeader:@"标签与文字" items:@[self.hideTextItem,self.chatTextItem,self.contactsTextItem,self.discoverTextItem,self.meTextItem]],
@@ -1255,7 +1333,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [defaults setBool:NO forKey:kTabBarStyleEnabledKey];
         [defaults setBool:NO forKey:kTabBarHideTextKey];
         [defaults removeObjectForKey:kTabBarSwipeSwitchKey];
-        for (NSString *key in @[kTabBarStructureKey,kTabBarFunctionActionKey,kTabBarFunctionGapKey,kTabBarFunctionSizeKey,kTabBarCenterButtonScaleKey])
+        for (NSString *key in @[kTabBarStructureKey,kTabBarMaterialKey,kTabBarFunctionActionKey,kTabBarFunctionGapKey,kTabBarFunctionSizeKey,kTabBarCenterButtonScaleKey,kTabBarFunctionBorderWidthKey])
             [defaults removeObjectForKey:key];
         
         [defaults removeObjectForKey:kTabBarIconChatKey];
@@ -1419,6 +1497,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     
     CSSettingItem *item = self.sections[indexPath.section].items[indexPath.row];
+    if ([self isItemUnavailable:item]) return;
     
     // 处理inputItem的点击
     if (item.itemType == CSSettingItemTypeInput) {
@@ -1536,6 +1615,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     NSString *header=self.sections[section].header;
     if ([header isEqualToString:@"主设置"]) return @"设置即时生效；关闭后仍可配置与预览。";
+    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃支持三种结构。配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽、选页及透镜形状、颜色和动画由系统呈现；旧系统或能力不可用时使用兼容效果。功能键保留独立边框，已有背景颜色保留，切回现有材质后恢复。";
     if ([self.sections[section].items containsObject:self.structureItem]) {
         if (self.structure==CSTabBarStructureSeparated) return @"四个页面入口与功能键分离排列。";
         if (self.structure==CSTabBarStructureCentered) return @"功能键居中，两侧各保留两个页面入口。";

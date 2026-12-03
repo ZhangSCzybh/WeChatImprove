@@ -91,7 +91,11 @@ static NSUserDefaults *TestDefaults(id self,SEL selector) { return isolated; }
     [self.selectionRequests addObject:@(index)];self.selectedIndex=index;CSTabBarSelectionDidChange(self);
 }
 @end
-@implementation WCTabBarView @end
+@implementation WCTabBarView
+// Modern native navigation queries this on its retained transition bar. Keep
+// this contract on the host double, never on the generic UIView double.
+- (BOOL)_isTranslucent { return YES; }
+@end
 @implementation WCTabBarItemView @end
 @interface MMMainTabBarItemView ()
 @property(nonatomic,strong) MMTabBarItemView *itemView;
@@ -136,6 +140,8 @@ static NSProcessInfoThermalState testThermalState=NSProcessInfoThermalStateNomin
 #import "TabBarSelectedIconColorTests.h"
 #import "TabBarStructureTests.h"
 #import "TabBarFunctionColorTests.h"
+#import "TabBarMaterialTests.h"
+#import "TabBarSystemGlassTests.h"
 int main(int argc,const char *argv[]) { @autoreleasepool {
     NSString *suite=[@"com.wechatimprove.test.tabbar." stringByAppendingString:NSUUID.UUID.UUIDString];
     isolated=[[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -318,6 +324,8 @@ int main(int argc,const char *argv[]) { @autoreleasepool {
         TestModernTouchHierarchy(suite);
         TestTabBarStructures(controller,bar,items,buttons,suite);
         TestTabBarFunctionColors(suite);
+        TestTabBarMaterials(suite);
+        TestTabBarSystemGlass(suite);
         // Border pulses must never tint a transparent bar interior or animate its background.
         [isolated setDouble:0 forKey:kTabBarBgColorAlphaKey];
         [isolated setDouble:1 forKey:kTabBarBorderColorAlphaKey];

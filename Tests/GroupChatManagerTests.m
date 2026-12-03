@@ -111,8 +111,7 @@ id CSMessageActionNativeObject(id object,NSString *selector){return [object isKi
 BOOL CSMessageNativeSupports(id object,NSString *selector,NSString *type,NSArray *arguments){(void)type;(void)arguments;return object==roomData && [@[@"hasJoinInfoForUsername:",@"getJoinTimeForUsername:",@"chatRoomVersion"] containsObject:selector];}
 id CSMessageNativeInvoke(id object,NSString *selector,NSArray *arguments){(void)arguments;if(object!=roomData)return nil;if([selector isEqual:@"hasJoinInfoForUsername:"])return @([roomData[@"joinTime"] unsignedLongLongValue]>0);if([selector isEqual:@"getJoinTimeForUsername:"])return roomData[@"joinTime"];return roomData[selector];}
 unsigned long long CSMessageNativeUnsigned(id object,NSString *selector){return [CSMessageNativeInvoke(object,selector,@[]) unsignedLongLongValue];}
-// Persistence is fully in-memory. The Manager's diagnostic .members path is
-// redirected to the test directory before any member snapshot can be processed.
+// The fixture stores configuration in memory.
 NSString *const CSGroupChatBackupDomain=@"group_chat_tools";
 NSURL *CSGroupChatFileURL(NSURL *root,NSString *owner){(void)root;(void)owner;return [NSURL fileURLWithPath:@"/nonexistent/group-manager-fixture/config.plist"];}
 NSDictionary *CSGroupChatReadState(NSURL *url,NSString *owner,NSError **error){(void)url;(void)owner;if(error)*error=nil;return storedState;}

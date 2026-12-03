@@ -59,10 +59,6 @@ static NSString * const kWCMenuWallet = @"卡包";       // 新版名称
 static NSString * const kWCMenuWalletAndOrder = @"订单与卡包"; // 新增卡包的另一种称呼
 static NSString * const kWCMenuService = @"服务";      // 新版名称
 static NSString * const kWCMenuServiceAndPay = @"支付与服务"; // 服务的另一种称呼
-static NSString * const kWCMenuFavorite = @"收藏";
-static NSString * const kWCMenuMoments = @"朋友圈";
-static NSString * const kWCMenuEmoticon = @"表情";
-static NSString * const kWCMenuSetting = @"设置";
 static NSString * const kWCMenuPlugin = @"插件";  // 添加插件菜单常量
 
 // 从NSUserDefaults读取设置

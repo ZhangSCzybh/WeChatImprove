@@ -3,6 +3,7 @@
 #import "CSGroupChatStore.h"
 #import "CSAutomationStore.h"
 #import "CSAIReplyStore.h"
+#import <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 
 static NSString *const CSSelectionPrefix = @"com.wechat.enhance.chat_group.selection.";
@@ -60,6 +61,30 @@ static BOOL CSContacts(id value) {
 }
 
 @implementation CSBackupRegistry
++ (BOOL)isRetiredClientGuardDomain:(id)domain key:(id)key {
+    if (![domain isKindOfClass:NSString.class] || ![domain isEqual:@"standard"] || ![key isKindOfClass:NSString.class]) return NO;
+    static NSSet *keys; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *identifiers=@[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",
+            @"policy_completion",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"];
+        NSMutableArray *exact=[NSMutableArray arrayWithCapacity:identifiers.count];
+        for(NSString *identifier in identifiers)[exact addObject:[@"com.wechat.enhance.client_guard." stringByAppendingString:identifier]];
+        keys=[NSSet setWithArray:exact];
+    });
+    return [keys containsObject:key];
+}
++ (BOOL)validateRetiredClientGuardField:(NSDictionary *)field error:(NSError **)error {
+    BOOL valid=[field isKindOfClass:NSDictionary.class] && CSOnlyKeys(field,@[@"domain",@"key",@"present",@"value"]) &&
+        [self isRetiredClientGuardDomain:field[@"domain"] key:field[@"key"]] &&
+        [field[@"present"] isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)field[@"present"])==CFBooleanGetTypeID();
+    if(valid)valid=[field[@"present"] boolValue]?CSBoolean(field[@"value"]):field[@"value"]==nil;
+    // Match the previous bool value contract (NSNumber 0/1); presence remains
+    // an actual plist Boolean. Resource references and extra metadata are denied.
+    if(!valid && error)*error=[NSError errorWithDomain:@"CSBackupRegistry" code:2
+        userInfo:@{NSLocalizedDescriptionKey:@"已撤销的反检测配置记录无效；只允许原标准域布尔配置，不允许资源引用。"}];
+    return valid;
+}
 + (NSArray<NSDictionary *> *)entries {
     static NSArray *entries; static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -82,30 +107,27 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.client_guard.frameworks",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.provision_path",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.provision_read",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.bundle_info",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.receipt",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.crash_block",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.crash_monitor",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.vendor_id",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.checks",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.images",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.safe_mode",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.friend_scope",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.device_checks",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.device_report",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.fingerprint_data",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.basic_data",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.risk_results",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.policy_completion",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.cc_data",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.device_reports",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.safety_reports",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.behavior_reports",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.detection_results",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.detection_reports",@"client_guard",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.client_guard.experiment_reports",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.tls_trust",@"client_guard",@"bool",@"global",@""],
-            @[@"standard",@"com.wechat.enhance.client_guard.tls_pinning",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.jailbreak_paths",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.url_schemes",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.security_collection",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.client_reports",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.crash_reports",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.extended_monitoring",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.extended_identity",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.device_summaries",@"client_guard",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.client_guard.system_vendor_id",@"client_guard",@"bool",@"global",@""],
             // Preserve the legacy backup value without treating it as the new check cadence.
             @[@"legacy",@"BackgroundInterval",@"background",@"number",@"global",@""],
             @[@"legacy",@"BackgroundRunEnabled",@"background",@"bool",@"global",@""],
@@ -275,9 +297,11 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.tabbar_style.corner_radius",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.enabled",@"tabbar",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.structure",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.material",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_action",@"tabbar",@"string",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_gap",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_size",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.function_border_width",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.center_button_scale",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_background_color.red",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_background_color.green",@"tabbar",@"number",@"global",@""],
@@ -516,8 +540,13 @@ static BOOL CSContacts(id value) {
                           [key hasPrefix:@"com.wechat.enhance.tabbar_style.function_icon_color."]))
                 valid=[value doubleValue]>=0 && [value doubleValue]<=1;
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.structure"]) valid=[value doubleValue]>=0 && [value doubleValue]<=2 && floor([value doubleValue])==[value doubleValue];
+            if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.material"])
+                valid=CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID() &&
+                    [value doubleValue]>=0 && [value doubleValue]<=1 && floor([value doubleValue])==[value doubleValue];
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.function_gap"]) valid=[value doubleValue]>=0 && [value doubleValue]<=32;
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.function_size"]) valid=[value doubleValue]>=44 && [value doubleValue]<=80;
+            if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.function_border_width"])
+                valid=CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID() && [value doubleValue]>=0 && [value doubleValue]<=6;
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.center_button_scale"]) valid=[value doubleValue]>=0.75 && [value doubleValue]<=1.8;
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.content_width"]) valid=[value doubleValue]==0 || ([value doubleValue]>=176 && [value doubleValue]<=1024);
             if (valid && [registered[@"domain"] isEqual:@"legacy"] && [key isEqual:@"BackgroundRunCheckInterval"])

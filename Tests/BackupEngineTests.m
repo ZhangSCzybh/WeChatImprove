@@ -8,6 +8,125 @@ static NSDictionary *StandardField(NSDictionary *snapshot,NSString *key){
  for(NSDictionary *field in snapshot[@"fields"])if([field[@"domain"] isEqual:@"standard"]&&[field[@"key"] isEqual:key])return field;
  return nil;
 }
+static NSArray *RetiredGuardKeys(void){
+ NSMutableArray *keys=[NSMutableArray array];
+ for(NSString *identifier in @[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",@"policy_completion",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"])
+  [keys addObject:[@"com.wechat.enhance.client_guard." stringByAppendingString:identifier]];
+ return keys;
+}
+static NSArray *HistoricalGuardFields(BOOL present){
+ NSMutableArray *fields=[NSMutableArray array];
+ for(NSString *key in RetiredGuardKeys()){
+  NSMutableDictionary *field=[@{@"domain":@"standard",@"key":key,@"present":present?@YES:@NO} mutableCopy];
+  if(present)field[@"value"]=@NO;[fields addObject:field];
+ }
+ return fields;
+}
+static void GuardValuesPreserved(NSUserDefaults *defaults,NSDictionary *values){
+ for(NSString *key in values)Check([[defaults objectForKey:key] isEqual:values[key]],@"retired local value is never overwritten or deleted");
+}
+static void CheckRetiredGuardCompatibility(CSBackupEngine *engine,NSUserDefaults *standard,NSString *textKey){
+ NSError *error=nil;NSSet *accounts=[NSSet setWithObject:@"alice"];
+ NSSet *modules=[NSSet setWithArray:@[@"navigation",@"client_guard"]];
+ NSMutableDictionary *localRetired=[NSMutableDictionary dictionary];
+ for(NSString *key in RetiredGuardKeys()){localRetired[key]=@YES;[standard setObject:localRetired[key] forKey:key];}
+ // A local retired value need not satisfy an obsolete type contract: capture
+ // and reset no longer inspect it, and recovery must preserve its exact value.
+ localRetired[RetiredGuardKeys()[0]]=@"preserve obsolete local data";
+ [standard setObject:localRetired[RetiredGuardKeys()[0]] forKey:RetiredGuardKeys()[0]];
+ NSString *active=@"com.wechat.enhance.client_guard.environment";
+ [standard setBool:YES forKey:active];[standard setObject:@"historical-wanted" forKey:textKey];
+ NSDictionary *current=[engine capture:@"beta02 guard capture" kind:@"manual" error:&error];
+ Check(current!=nil,error.description?:@"capture current guard schema");
+ NSUInteger guardCount=0;
+ for(NSDictionary *field in current[@"fields"]){
+  Check(![RetiredGuardKeys() containsObject:field[@"key"]],@"new capture never exports retired identities");
+  if([field[@"key"] hasPrefix:@"com.wechat.enhance.client_guard."])guardCount++;
+ }
+ Check(guardCount==27,@"capture contains twenty-five choices plus master and scope");
+ GuardValuesPreserved(standard,localRetired);
+ NSMutableDictionary *historical=[current mutableCopy];historical[@"id"]=NSUUID.UUID.UUIDString;
+ historical[@"fields"]=[current[@"fields"] arrayByAddingObjectsFromArray:HistoricalGuardFields(YES)];
+ NSMutableDictionary *source=[current[@"source"] mutableCopy];source[@"pluginVersion"]=@"3.0-4-beta01";historical[@"source"]=source;
+ NSData *bytes=[CSBackupCodec encode:historical error:&error];NSDictionary *decoded=bytes?[CSBackupCodec decode:bytes error:&error]:nil;
+ Check(decoded!=nil&&[engine.store importSnapshot:decoded error:&error],error.description?:@"old beta01 snapshot remains importable");
+ [standard setBool:NO forKey:active];[standard setObject:@"before-compatible-restore" forKey:textKey];
+ NSDictionary *preview=[engine preview:decoded modules:modules accounts:accounts error:&error];
+ Check(preview!=nil&&[[preview[@"warnings"] componentsJoinedByString:@" "] containsString:@"已跳过 12 项已撤销"],@"preview explicitly explains retired choices were skipped");
+ for(NSDictionary *field in preview[@"fields"])Check(![RetiredGuardKeys() containsObject:field[@"key"]],@"no retired field becomes a new restore target");
+ Check([engine prepare:preview error:&error]&&[engine applyPending:&error],error.description?:@"apply active portion of historical snapshot");
+ Check([standard boolForKey:active]&&[[standard objectForKey:textKey] isEqual:@"historical-wanted"],@"old snapshot still restores selected active settings");
+ GuardValuesPreserved(standard,localRetired);
+ Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"historical import completes durable handoff");
+ NSDictionary *reset=[engine resetSnapshot:&error];
+ for(NSDictionary *field in reset[@"fields"])Check(![RetiredGuardKeys() containsObject:field[@"key"]],@"new reset never covers retired identities");
+ preview=[engine preview:reset modules:[NSSet setWithObject:@"client_guard"] accounts:accounts error:&error];
+ Check([engine prepare:preview error:&error]&&[engine applyPending:&error],@"reset active guard settings");
+ Check([standard objectForKey:active]==nil,@"active guard reset still removes its explicit covered preference");
+ GuardValuesPreserved(standard,localRetired);
+ Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"guard reset completes handoff");
+ // Old global revisions included all twelve fields even for a navigation-only
+ // plan. Reproduce that hash without adding retired fields to its write lists.
+ [standard setObject:@"prepared-before" forKey:textKey];
+ preview=[engine preview:decoded modules:[NSSet setWithObject:@"navigation"] accounts:accounts error:&error];
+ Check([engine prepare:preview error:&error],@"prepare old global revision fixture");
+ NSMutableDictionary *journal=[[engine.store journal:NULL] mutableCopy];
+ [journal removeObjectForKey:@"guardRegistryRevision"];
+ NSDictionary *revisionCapture=[engine capture:@"old revision fixture" kind:@"protection" error:&error];
+ NSMutableArray *legacyRevisionFields=[revisionCapture[@"fields"] mutableCopy];
+ // Historical revision data was bool-shaped; its changed current obsolete
+ // values are irrelevant because this unstarted plan will never authorize writes.
+ [legacyRevisionFields addObjectsFromArray:HistoricalGuardFields(YES)];
+ [legacyRevisionFields sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [[NSString stringWithFormat:@"%@/%@",a[@"domain"],a[@"key"]] compare:[NSString stringWithFormat:@"%@/%@",b[@"domain"],b[@"key"]]];}];
+ journal[@"revision"]=[CSBackupCodec digest:@[legacyRevisionFields,revisionCapture[@"assets"]]];
+ Check([engine.store writeJournal:journal error:&error]&&[engine applyPending:&error],@"legacy registry revision retires safely instead of authorizing stale writes");
+ Check([engine.store journal:NULL]==nil&&[engine.recoveryNotice.localizedDescription containsString:@"重新打开恢复预览"],@"legacy prepared plan is archived with a re-preview notice");
+ Check([[standard objectForKey:textKey] isEqual:@"prepared-before"]&&[engine.store snapshot:decoded[@"id"] error:NULL]!=nil,@"retiring a prepared plan preserves live state and original backup");
+ GuardValuesPreserved(standard,localRetired);
+ preview=[engine preview:decoded modules:[NSSet setWithObject:@"navigation"] accounts:accounts error:&error];
+ Check([engine prepare:preview error:&error],@"retired legacy plan does not block preparing a fresh plan");
+ journal=[[engine.store journal:NULL] mutableCopy];
+ Check([journal[@"guardRegistryRevision"] isEqual:@1],@"new plans explicitly identify the reduced registry");
+ [standard setObject:@"new user edit" forKey:textKey];
+ Check(![engine applyPending:&error]&&[[engine.store journal:NULL][@"state"] isEqual:@"prepared"],@"a new plan keeps the normal revision conflict check");
+ Check([[standard objectForKey:textKey] isEqual:@"new user edit"]&&[engine cancelPending:&error],@"new revision conflict never overwrites the later edit");
+ // Interrupted old journals roll back active before-images, while retired
+ // present and absent records are both inert even when local values differ.
+ for(NSString *state in @[@"prepared",@"applying",@"rollingBack",@"committed"]){
+  [standard setObject:@"journal-before" forKey:textKey];
+  preview=[engine preview:decoded modules:[NSSet setWithObject:@"navigation"] accounts:accounts error:&error];
+  Check([engine prepare:preview error:&error],@"prepare historical state fixture");
+  journal=[[engine.store journal:NULL] mutableCopy];[journal removeObjectForKey:@"guardRegistryRevision"];
+  journal[@"before"]=[journal[@"before"] arrayByAddingObjectsFromArray:HistoricalGuardFields(NO)];
+  journal[@"after"]=[journal[@"after"] arrayByAddingObjectsFromArray:HistoricalGuardFields(YES)];
+  journal[@"state"]=state;
+  if([state isEqual:@"committed"])[standard setObject:@"historical-wanted" forKey:textKey];
+  else if(![state isEqual:@"prepared"])[standard setObject:@"partially-applied" forKey:textKey];
+  Check([engine.store writeJournal:journal error:&error]&&[engine applyPending:&error],error.description?:@"recover historical journal");
+  GuardValuesPreserved(standard,localRetired);
+  if([state isEqual:@"committed"]){
+   Check([[standard objectForKey:textKey] isEqual:@"historical-wanted"],@"unhanded committed old journal verifies only active covered fields");
+   Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"historical committed plan can finish handoff");
+  }else{
+   Check([[standard objectForKey:textKey] isEqual:@"journal-before"],@"prepared retirement or interrupted rollback preserves the active before-image");
+   Check([engine applyPending:&error]&&[engine.store journal:NULL]==nil,@"historical recovery releases the journal");
+  }
+ }
+ // The compatibility allowlist does not bless arbitrary journal fields or
+ // asset fallbacks; validation must reject them before any live mutation.
+ for(NSDictionary *mutation in @[@{@"value":@2},@{@"fallbackAsset":@"csbackup:fake"},@{@"present":@NO},@{@"domain":@"legacy"},@{@"key":@"host.account"}]){
+  [standard setObject:@"validation-before" forKey:textKey];
+  preview=[engine preview:decoded modules:[NSSet setWithObject:@"navigation"] accounts:accounts error:&error];
+  Check([engine prepare:preview error:&error],@"prepare rejected journal fixture");
+  journal=[[engine.store journal:NULL] mutableCopy];journal[@"state"]=@"applying";
+  NSMutableDictionary *invalid=[HistoricalGuardFields(YES)[0] mutableCopy];[invalid addEntriesFromDictionary:mutation];
+  journal[@"after"]=[journal[@"after"] arrayByAddingObject:invalid];
+  Check([engine.store writeJournal:journal error:&error]&&![engine applyPending:&error],@"malformed retired or unknown journal record is still rejected");
+  Check([[standard objectForKey:textKey] isEqual:@"validation-before"],@"rejected journal performs no active writes");
+  GuardValuesPreserved(standard,localRetired);
+  Check([engine.store archiveJournal:&error],@"archive test-only rejected journal");
+ }
+}
 int main(void){@autoreleasepool{
  NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
  NSMutableDictionary *defaults=[NSMutableDictionary dictionary],*domains=[NSMutableDictionary dictionary];
@@ -82,6 +201,8 @@ int main(void){@autoreleasepool{
  Check([engine applyPending:&error],error.description?:@"apply function color reset");
  for(NSString *colorKey in functionColorKeys)Check([standard objectForKey:colorKey]==nil,@"tabbar reset removes custom colors without persisting defaults");
  Check([[standard objectForKey:@"host.account"] isEqual:@"host-secret"]&&[standard integerForKey:@"kReceiveTransferTotalCountKey"]==99,@"function color reset preserves host identity and payment history");
+ Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish color reset before retired guard compatibility cases");
+ CheckRetiredGuardCompatibility(engine,standard,key);
  for(NSString *alias in defaults)[defaults[alias] removePersistentDomainForName:domains[alias]];
  [NSFileManager.defaultManager removeItemAtURL:root error:NULL];printf("Backup engine: %lu checks passed\n",(unsigned long)checks);
 }return 0;}

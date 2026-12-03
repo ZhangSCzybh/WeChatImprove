@@ -1,0 +1,23 @@
+#import <UIKit/UIKit.h>
+#import "CSTabBarPreferences.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Shared, non-interactive material for the live bar, selection, and preview.
+/// The caller owns its frame, visibility, and legacy solid background color.
+@interface CSTabBarMaterialView : UIVisualEffectView
+@property(nonatomic, readonly) BOOL usingNativeGlass;
+/// Width of the added highlight; native glass keeps its system optical edge.
+@property(nonatomic) CGFloat edgeHighlightWidth;
+- (void)applyMaterial:(CSTabBarMaterial)material
+         cornerRadius:(CGFloat)radius
+      traitCollection:(UITraitCollection *)traits;
+/// Selection glass keeps its rim and light tint visible at rest and in motion.
+/// Standard material renders the existing solid indicator without a blur.
+- (void)applySelectionMaterial:(CSTabBarMaterial)material
+                cornerRadius:(CGFloat)radius
+             traitCollection:(UITraitCollection *)traits
+                       color:(nullable UIColor *)color;
+@end
+
+NS_ASSUME_NONNULL_END

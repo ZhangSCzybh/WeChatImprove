@@ -7,7 +7,9 @@
 #include <mach-o/loader.h>
 
 static const NSUInteger AuditEventLimit=96,AuditByteLimit=512*1024;
+#if !TARGET_OS_IPHONE
 static void *AuditQueueKey=&AuditQueueKey;
+#endif
 static NSDictionary *Identity(NSString *path) {
     struct stat st;
     if(lstat(path.fileSystemRepresentation,&st))return @{@"exists":@NO};
@@ -39,7 +41,9 @@ static NSString *MainImageUUID(void) {
         _root=[root copy];_auditURL=[auditURL copy];
         _queue=dispatch_queue_create("com.wechat.improve.backup-audit",DISPATCH_QUEUE_SERIAL);
         dispatch_set_target_queue(_queue,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+#if !TARGET_OS_IPHONE
         dispatch_queue_set_specific(_queue,AuditQueueKey,(__bridge void *)self,NULL);
+#endif
         _state=[@{@"events":[NSMutableArray array]} mutableCopy];
         dispatch_async(_queue,^{@autoreleasepool{@try{
             struct stat st;NSData *data=nil;
@@ -131,10 +135,12 @@ static NSString *MainImageUUID(void) {
 - (void)storeEvent:(NSString *)event details:(NSDictionary *)details {
     [self enqueue:event details:details stack:[event hasPrefix:@"remove"] store:YES];
 }
+#if !TARGET_OS_IPHONE
 - (void)flush {
     if(dispatch_get_specific(AuditQueueKey)==(__bridge void *)self){[self persist];return;}
     dispatch_sync(self.queue,^{[self persist];});
 }
+#endif
 @end
 
 CSBackupAudit *CSBackupDefaultAudit(void) {

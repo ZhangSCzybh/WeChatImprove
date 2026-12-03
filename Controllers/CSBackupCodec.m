@@ -64,9 +64,14 @@ static BOOL Validate(NSDictionary *s,NSError **error) {
         for(NSString *key in f)if(![@[@"domain",@"key",@"present",@"value",@"fallbackAsset"] containsObject:key])return Fail(error,@"配置记录包含不支持的字段");
         if(!Text(f[@"domain"],32)||!Text(f[@"key"],512)||!CSIsBoolean(f[@"present"]))return Fail(error,@"配置记录缺少类型或存在性");
         NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];
-        if(!entry)return Fail(error,@"备份包含未登记或受保护的配置");
+        BOOL retired=[CSBackupRegistry isRetiredClientGuardDomain:f[@"domain"] key:f[@"key"]];
+        if(!entry&&!retired)return Fail(error,@"备份包含未登记或受保护的配置");
         NSString *identity=[NSString stringWithFormat:@"%@/%@",f[@"domain"],f[@"key"]];
         if([seen containsObject:identity])return Fail(error,@"备份中存在重复配置");[seen addObject:identity];
+        // Retain these validated historical fields in the sealed payload. Decode
+        // verifies integrity over the original bytes' meaning before the engine
+        // ignores their restore targets; never filter before integrity checking.
+        if(retired){if(![CSBackupRegistry validateRetiredClientGuardField:f error:error])return NO;continue;}
         if([f[@"present"] boolValue]) { if(![CSBackupRegistry validateValue:f[@"value"] entry:entry error:error])return NO; }
         else if(f[@"value"])return Fail(error,@"不存在的配置不能附带值");
     }

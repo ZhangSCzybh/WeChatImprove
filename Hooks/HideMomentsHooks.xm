@@ -109,9 +109,7 @@ static void removeCellAt(id section, unsigned long long index) {
         [invocation setSelector:selector];
         [invocation setArgument:&index atIndex:2];
         [invocation invoke];
-    } @catch (NSException *e) {
-        NSLog(@"[HideMyPage] Exception in removeCellAt: %@", e);
-    }
+    } @catch (__unused NSException *exception) {}
 }
 
 static void hideCellsInSection(id tableViewMgr) {
@@ -167,9 +165,7 @@ static void hideCellsInSection(id tableViewMgr) {
             [tableView reloadData];
         }
         
-    } @catch (NSException *e) {
-        NSLog(@"[HideMyPage] CRASH in hideCellsInSection: %@", e);
-    }
+    } @catch (__unused NSException *exception) {}
 }
 
 @interface MoreViewController : NSObject

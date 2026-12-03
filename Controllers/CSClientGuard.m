@@ -1,4 +1,5 @@
 #import "CSClientGuard.h"
+#import "CSClientGuardInterfaceRegistry.h"
 #import "CSCloseFriendSignatures.h"
 #include <stdatomic.h>
 #include <dlfcn.h>
@@ -12,7 +13,35 @@ NSString *const CSClientGuardEnabledKey=@"com.wechat.enhance.client_guard.enable
 NSString *const CSClientGuardScopedKey=@"com.wechat.enhance.client_guard.scoped_queries";
 NSString *const CSClientGuardChangedNotification=@"CSClientGuardChangedNotification";
 static NSString *const VendorUUIDKey=@"com.wechat.enhance.client_guard.local_vendor_uuid";
+static NSString *const AdvertisingUUIDKey=@"com.wechat.enhance.client_guard.local_advertising_uuid";
+static NSString *const DeviceUUIDKey=@"com.wechat.enhance.client_guard.local_device_uuid";
 static const uint64_t MasterBit=1ULL<<63, ScopedBit=1ULL<<62;
+static const uint64_t ActiveCapabilityBits=
+    CSClientGuardEnvironment|
+    CSClientGuardFrameworks|
+    CSClientGuardProvisionPath|
+    CSClientGuardProvisionRead|
+    CSClientGuardReceipt|
+    CSClientGuardCrashBlock|
+    CSClientGuardCrashMonitor|
+    CSClientGuardChecks|
+    CSClientGuardImages|
+    CSClientGuardSafeMode|
+    CSClientGuardFriendScope|
+    CSClientGuardDeviceChecks|
+    CSClientGuardBasicData|
+    CSClientGuardCCData|
+    CSClientGuardDetectionResults|
+    CSClientGuardExperimentReports|
+    CSClientGuardJailbreakPaths|
+    CSClientGuardURLSchemes|
+    CSClientGuardSecurityCollection|
+    CSClientGuardClientReports|
+    CSClientGuardCrashReports|
+    CSClientGuardExtendedMonitoring|
+    CSClientGuardExtendedIdentity|
+    CSClientGuardDeviceSummaries|
+    CSClientGuardSystemVendorID;
 static atomic_uint_fast64_t CurrentPolicy;
 static atomic_bool Started, RefreshQueued, ForceRefreshQueued;
 static atomic_uint_fast64_t RestartChanges, Refreshes, SkippedRefreshes, ResourcePreparations;
@@ -22,23 +51,23 @@ typedef struct {
     // Zero means no completed call; recorded outcomes use enum value + 1.
     atomic_uint lastOutcome;
 } CSGuardObservation;
-static CSGuardObservation Observations[28];
+_Static_assert(CSClientGuardCapabilitySlotCount <= 62, "Capability bits must not overlap policy metadata");
+static CSGuardObservation Observations[CSClientGuardCapabilitySlotCount];
 static uint64_t PolicyRevision, LastPublishedRevision;
 static uint64_t PreparedResourcePolicy;
 static _Thread_local unsigned ScopeDepth, BypassDepth, DiagnosticDepth;
 static _Thread_local uint64_t ScopePolicy;
 static NSUserDefaults *GuardDefaults;
-static NSString *HostPath, *InfoPath;
+static NSString *HostPath;
 static NSURL *LibraryURL, *ReceiptURL;
-static NSDictionary *InfoView;
-static NSUUID *VendorUUID;
+static NSUUID *VendorUUID, *AdvertisingUUID, *DeviceUUID;
 static NSSet<NSString *> *ImageNames;
 static NSMutableDictionary<NSString *,NSString *> *Statuses;
 static NSMutableDictionary<NSString *,NSString *> *AttemptedEncodings;
 static NSMutableSet<NSString *> *Installed;
 static NSDictionary *LastSettings;
 static NSString *PreparedHost, *PreparedLibrary;
-static id VendorSourceValue;
+static id VendorSourceValue, AdvertisingSourceValue, DeviceSourceValue;
 static NSDate *LastCheckedAt;
 #ifdef CS_CLIENT_GUARD_TESTING
 static void (^BeforeRefreshResources)(void);
@@ -46,6 +75,7 @@ static NSString *TestHostVersion,*TestHostBuild;
 #endif
 static NSObject *GuardLock(void) { static NSObject *lock;static dispatch_once_t once;dispatch_once(&once,^{lock=[NSObject new];});return lock; }
 static void RefreshPolicy(BOOL force);
+static BOOL RequiresCheckScope(CSClientGuardCapability capability);
 static NSDictionary *HostIdentity(void) {
     DiagnosticDepth++;BypassDepth++;
     @try {
@@ -72,29 +102,6 @@ static NSDictionary *InterfaceIdentity(NSString *name) {
         @"selector":[name substringWithRange:NSMakeRange(space.location+1,name.length-space.location-2)],
         @"classMethod":@([name hasPrefix:@"+["])};
 }
-static NSArray<NSString *> *ExpectedSignatures(NSString *identity) {
-    NSString *selector=InterfaceIdentity(identity)[@"selector"];if(!selector)return @[];
-    NSDictionary *fixed=@{@"environment":@[@"@@:"],@"contentsOfDirectoryAtPath:error:":@[@"@@:@^@"],
-        @"pathForResource:ofType:":@[@"@@:@@"],@"stringWithContentsOfFile:encoding:error:":@[@"@@:@Q^@"],
-        @"dictionaryWithContentsOfFile:":@[@"@@:@"],@"appStoreReceiptURL":@[@"@@:"],
-        @"checkHook:":@[@"v@:@"],@"checkConsistency:":@[@"v@:@"],@"checkHookWithSeq:":@[@"v@:I"],
-        @"registerAddImageCallBack":@[@"v@:"],@"setMonitoring:":@[@"v@:i",@"v@:B"],
-        @"syncSafetyPolicy:completion:":@[@"v@:@@?"],@"getStringExpt:":@[@"@@:@"],
-        @"JailBroken":@[@"B@:"],@"IsJailBreak":@[@"B@:"],@"isHmdtEnable":@[@"B@:"],
-        @"startTask:behaviorID:config:":@[@"v@:I@^{TaskConfig=I}"]};
-    if(fixed[selector])return fixed[selector];
-    if([@[@"getImageList",@"identifierForVendor",@"deviceEnvironmentReport",@"generateFingerprint",@"getBasicData",@"pinnedCertificates",@"detectionResult"] containsObject:selector])return @[@"@@:"];
-    if([@[@"start",@"install",@"shouldEnterSafeMode",@"isJailbrokenDevice"] containsObject:selector])return @[@"B@:",@"c@:"];
-    if([@[@"sendVerifyUserRequest:",@"shouldPinRemoteCert:"] containsObject:selector])return @[@"B@:@",@"c@:@"];
-    if([selector isEqual:@"evaluateServerTrust:forDomain:"])return @[@"B@:@@",@"c@:@@"];
-    if([@[@"runtimeEnvironmentType",@"currentRiskLevel"] containsObject:selector])return @[@"i@:",@"I@:",@"q@:",@"Q@:"];
-    if([selector isEqual:@"checkAccountRiskLevel:"])return @[@"i@:@",@"I@:@",@"q@:@",@"Q@:@"];
-    if([selector isEqual:@"startVerifyContact:opcode:verifyMsg:"])return @[@"B@:@i@",@"B@:@I@",@"B@:@q@",@"B@:@Q@",@"c@:@i@",@"c@:@I@",@"c@:@q@",@"c@:@Q@"];
-    if([@[@"uploadFingerprintData:channel:",@"reportDetectionData:channel:"] containsObject:selector])return @[@"v@:@i",@"v@:@I",@"v@:@q",@"v@:@Q"];
-    if([@[@"setCcData:",@"reportDeviceToken:",@"uploadSafetyLog:",@"reportAbnormalBehavior:"] containsObject:selector])return @[@"v@:@"];
-    if([@[@"flushSecurityEvents",@"startDetection"] containsObject:selector])return @[@"v@:"];
-    return @[];
-}
 static NSDictionary *ReadInterface(NSString *identity,NSString *status) {
     @synchronized(GuardLock()) {
     NSDictionary *parts=InterfaceIdentity(identity);if(!parts)return nil;
@@ -107,8 +114,10 @@ static NSDictionary *ReadInterface(NSString *identity,NSString *status) {
     const char *actual=method?method_getTypeEncoding(method):NULL;
     const char *oppositeEncoding=opposite?method_getTypeEncoding(opposite):NULL;
     NSString *attemptedEncoding=AttemptedEncodings[identity];
-    NSArray<NSString *> *expected=ExpectedSignatures(identity);
-    if(!expected.count && attemptedEncoding.length)expected=@[attemptedEncoding];
+    NSDictionary *registration=CSClientGuardInterfaceForIdentity(identity);
+    NSArray<NSString *> *expected=registration[@"encodings"]?:@[];
+    if(!registration && !expected.count && attemptedEncoding.length)expected=@[attemptedEncoding];
+    BOOL diagnosticOnly=[registration[@"kind"] isEqual:@"diagnostic-only"];
     BOOL compatible=NO;
     for(NSString *encoding in expected)if(CSCloseFriendMethodMatches(method,encoding.UTF8String)){compatible=YES;break;}
     NSString *availabilityCode,*availabilityReason;
@@ -118,13 +127,14 @@ static NSDictionary *ReadInterface(NSString *identity,NSString *status) {
         availabilityReason=classMethod?@"未找到目标类方法，仅发现同名实例方法":@"未找到目标实例方法，仅发现同名类方法";
     }
     else if(!method){availabilityCode=@"method-missing";availabilityReason=classMethod?@"类存在，未找到目标类方法":@"类存在，未找到目标实例方法";}
-    else if(expected.count && !compatible){availabilityCode=@"signature-unsupported";availabilityReason=@"目标接口存在，签名不兼容";}
+    else if(!expected.count){availabilityCode=@"signature-unverified";availabilityReason=@"目标接口存在，ABI 签名尚未核实";}
+    else if(!compatible){availabilityCode=@"signature-unsupported";availabilityReason=@"目标接口存在，签名不兼容";}
     else {availabilityCode=@"available";availabilityReason=@"目标接口存在";}
     BOOL installed=[Installed containsObject:identity];
-    NSString *installationCode=installed?@"installed":!status?@"not-attempted":
+    NSString *installationCode=diagnosticOnly?@"diagnostic-only":installed?@"installed":!status?@"not-attempted":
         ![availabilityCode isEqual:@"available"]?availabilityCode:@"available-not-installed";
-    NSString *displayStatus=status?:@"尚未尝试安装";
-    if(!installed && status && ([status containsString:@"无此接口"] || [status containsString:@"签名不兼容"]))
+    NSString *displayStatus=diagnosticOnly?(registration[@"contract"]?:@"仅供诊断，保留原调用；未安装"):(status?:@"尚未尝试安装");
+    if(!diagnosticOnly && !installed && status && ([status containsString:@"无此接口"] || [status containsString:@"签名不兼容"]))
         displayStatus=[availabilityCode isEqual:@"available"]?@"当前接口已可用，尚未安装；请刷新重检":
             [availabilityReason stringByAppendingString:@"，未安装"];
     NSMutableDictionary *record=[@{@"identity":identity,@"actualEncoding":actual?[NSString stringWithUTF8String:actual]:@"未找到接口",
@@ -134,62 +144,29 @@ static NSDictionary *ReadInterface(NSString *identity,NSString *status) {
         @"oppositeMethodAvailable":@(opposite!=NULL),
         @"oppositeEncoding":oppositeEncoding?[NSString stringWithUTF8String:oppositeEncoding]:@"",
         @"availabilityCode":availabilityCode,@"availabilityReason":availabilityReason,
-        @"installationCode":installationCode,@"installed":@(installed)} mutableCopy];
-    BOOL verifiedJailbreak=[parts[@"class"] isEqual:@"JailBreakHelper"] &&
-        [@[@"JailBroken",@"IsJailBreak"] containsObject:parts[@"selector"]];
-    BOOL verifiedDetection=[parts[@"class"] isEqual:@"WCSHmdtMgr"] &&
-        [@[@"isHmdtEnable",@"startTask:behaviorID:config:"] containsObject:parts[@"selector"]];
-    if(verifiedJailbreak || verifiedDetection){
-        record[@"supportedHostVersion"]=@"8.0.80";record[@"supportedHostBuild"]=@"8.0.80.34";
-        record[@"hostMatched"]=@(CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
+        @"installationCode":installationCode,@"installed":@(installed),@"diagnosticOnly":@(diagnosticOnly)} mutableCopy];
+    NSString *hostVersion=registration[@"hostVersion"],*hostBuild=registration[@"hostBuild"];
+    if(hostVersion || hostBuild) {
+        record[@"supportedHostVersion"]=hostVersion?:@"";record[@"supportedHostBuild"]=hostBuild?:@"";
+        record[@"hostMatched"]=@(CSClientGuardHostMatches(hostVersion?:@"",hostBuild?:@""));
     }
+    for(NSString *key in @[@"evidence",@"verification",@"contract",@"kind"])
+        if(registration[key])record[key]=registration[key];
     return [record copy];
     }
 }
 
 static NSArray<NSDictionary *> *EnrichOptions(NSArray<NSDictionary *> *options) {
     NSArray *groups=@[
-        @[@"环境与资源查询",@[@"environment",@"frameworks",@"provision_path",@"provision_read",@"bundle_info",@"receipt"]],
+        @[@"环境与资源查询",@[@"environment",@"frameworks",@"provision_path",@"provision_read",@"receipt",@"jailbreak_paths",@"url_schemes"]],
         @[@"客户端检查",@[@"checks",@"images"]],@[@"好友验证范围",@[@"friend_scope"]],
-        @[@"设备与检测数据",@[@"vendor_id",@"device_checks",@"device_report",@"fingerprint_data",@"basic_data",@"cc_data"]],
-        @[@"本地风险与策略",@[@"risk_results",@"policy_completion",@"detection_results"]],
-        @[@"检测与日志上报（实验）",@[@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"experiment_reports"]],
-        @[@"监控与安全模式",@[@"crash_block",@"crash_monitor",@"safe_mode"]],
-        @[@"证书校验（实验）",@[@"tls_trust",@"tls_pinning"]]
+        @[@"设备与检测数据",@[@"device_checks",@"basic_data",@"cc_data",@"extended_identity",@"device_summaries",@"system_vendor_id"]],
+        @[@"本地检测结果",@[@"detection_results"]],
+        @[@"检测与日志上报（实验）",@[@"experiment_reports",@"security_collection",@"client_reports",@"crash_reports"]],
+        @[@"监控与安全模式",@[@"crash_block",@"crash_monitor",@"safe_mode",@"extended_monitoring"]]
     ];
-    NSDictionary *interfaces=@{
-        @"environment":@[@"-[NSProcessInfo environment]"],
-        @"frameworks":@[@"-[NSFileManager contentsOfDirectoryAtPath:error:]"],
-        @"provision_path":@[@"-[NSBundle pathForResource:ofType:]"],
-        @"provision_read":@[@"+[NSString stringWithContentsOfFile:encoding:error:]"],
-        @"bundle_info":@[@"-[NSBundle pathForResource:ofType:]",@"+[NSDictionary dictionaryWithContentsOfFile:]"],
-        @"receipt":@[@"-[NSBundle appStoreReceiptURL]"],
-        @"checks":@[@"-[ClientCheckMgr checkHook:]",@"-[ClientCheckMgr checkConsistency:]",@"-[ClientCheckMgr checkHookWithSeq:]",@"-[ClientCheckMgr registerAddImageCallBack]"],
-        @"images":@[@"-[ClientCheckMgr getImageList]"],@"vendor_id":@[@"-[QIDevice identifierForVendor]"],
-        @"crash_block":@[@"-[WCCrashBlockMonitorPlugin start]"],
-        @"crash_monitor":@[@"-[KSCrash install]",@"-[KSCrash setMonitoring:]"],
-        @"safe_mode":@[@"-[MMSafeModeMgr shouldEnterSafeMode]"],
-        @"friend_scope":@[@"-[NormalContactVerifyLogic sendVerifyUserRequest:]",@"-[NormalContactVerifyLogic startVerifyContact:opcode:verifyMsg:]"],
-        @"device_checks":@[@"-[MMDeviceInfoManager isJailbrokenDevice]",@"-[MMDeviceInfoManager runtimeEnvironmentType]",
-            @"+[JailBreakHelper JailBroken]",@"-[JailBreakHelper IsJailBreak]"],
-        @"device_report":@[@"-[MMDeviceInfoManager deviceEnvironmentReport]"],
-        @"fingerprint_data":@[@"-[MMFPManager generateFingerprint]"],
-        @"basic_data":@[@"-[MMClientCacheManager getBasicData]"],
-        @"risk_results":@[@"-[MMAccountSafeManager checkAccountRiskLevel:]",@"-[MMAccountSafeManager currentRiskLevel]"],
-        @"policy_completion":@[@"-[MMAccountSafeManager syncSafetyPolicy:completion:]"],
-        @"cc_data":@[@"-[WCExtInfo setCcData:]"],
-        @"device_reports":@[@"-[MMFPManager reportDeviceToken:]",@"-[MMFPManager uploadFingerprintData:channel:]"],
-        @"safety_reports":@[@"-[MMAccountSafeManager uploadSafetyLog:]"],
-        @"behavior_reports":@[@"-[MMBehaviorAnalytics reportAbnormalBehavior:]",@"-[MMBehaviorAnalytics flushSecurityEvents]"],
-        @"detection_results":@[@"-[HMDTManager startDetection]",@"-[HMDTManager detectionResult]",
-            @"-[WCSHmdtMgr isHmdtEnable]",@"-[WCSHmdtMgr startTask:behaviorID:config:]"],
-        @"detection_reports":@[@"-[HMDTManager reportDetectionData:channel:]"],
-        @"experiment_reports":@[@"-[ExptService getStringExpt:]"],
-        @"tls_trust":@[@"-[MMSecureTransport evaluateServerTrust:forDomain:]"],
-        @"tls_pinning":@[@"-[MMSecureTransport pinnedCertificates]",@"-[MMSecureTransport shouldPinRemoteCert:]"]
-    };
-    NSSet *scoped=[NSSet setWithArray:@[@"environment",@"frameworks",@"provision_path",@"provision_read",@"bundle_info",@"receipt",@"vendor_id"]];
-    NSSet *restart=[NSSet setWithArray:@[@"crash_block",@"crash_monitor",@"safe_mode",@"detection_results"]];
+    NSSet *scoped=[NSSet setWithArray:@[@"environment",@"frameworks",@"provision_path",@"provision_read",@"receipt",@"jailbreak_paths",@"url_schemes",@"extended_identity",@"device_summaries",@"system_vendor_id"]];
+    NSSet *restart=[NSSet setWithArray:@[@"crash_block",@"crash_monitor",@"safe_mode",@"detection_results",@"extended_monitoring"]];
     NSMutableArray *result=[NSMutableArray arrayWithCapacity:options.count];
     for(NSDictionary *option in options) {
         NSMutableDictionary *row=[option mutableCopy];NSString *identifier=row[@"identifier"];
@@ -198,10 +175,14 @@ static NSArray<NSDictionary *> *EnrichOptions(NSArray<NSDictionary *> *options) 
             if(order!=NSNotFound){row[@"section"]=groups[section][0];row[@"sectionOrder"]=@(section+1);row[@"order"]=@(order);break;}
         }
         row[@"scopedQuery"]=@([scoped containsObject:identifier]);
+        row[@"strictScope"]=@(RequiresCheckScope([row[@"capability"] unsignedLongLongValue]));
         row[@"dependencies"]=[identifier isEqual:@"friend_scope"]?scoped.allObjects:@[];
-        row[@"resource"]=[identifier isEqual:@"bundle_info"]?@"siri":([identifier isEqual:@"vendor_id"]?@"vendor":([identifier isEqual:@"receipt"]?@"receipt":@"none"));
+        row[@"resource"]=[identifier isEqual:@"system_vendor_id"]?@"vendor":([identifier isEqual:@"extended_identity"]?@"identity":([identifier isEqual:@"receipt"]?@"receipt":@"none"));
         row[@"restartRequired"]=@([restart containsObject:identifier]);
-        row[@"interfaces"]=interfaces[identifier]?:@[];
+        NSMutableArray *interfaces=[NSMutableArray array];
+        for(NSDictionary *entry in CSClientGuardInterfacesForCapability([row[@"capability"] unsignedLongLongValue]))
+            [interfaces addObject:entry[@"identity"]];
+        row[@"interfaces"]=[interfaces copy];
         [result addObject:[row copy]];
     }
     return [result copy];
@@ -215,30 +196,27 @@ NSArray<NSDictionary *> *CSClientGuardOptions(void) {
             @{@"identifier":@"frameworks",@"title":@"隐藏 Frameworks 枚举",@"detail":@"主包 Frameworks 目录查询返回空列表，不删除文件。",@"capability":@(CSClientGuardFrameworks),@"experimental":@NO},
             @{@"identifier":@"provision_path",@"title":@"隐藏描述文件路径",@"detail":@"主包资源查询不返回 embedded.mobileprovision。",@"capability":@(CSClientGuardProvisionPath),@"experimental":@NO},
             @{@"identifier":@"provision_read",@"title":@"拦截描述文件文本读取",@"detail":@"NSString 读取主包描述文件时返回不存在；不拦截 NSData。",@"capability":@(CSClientGuardProvisionRead),@"experimental":@NO},
-            @{@"identifier":@"bundle_info",@"title":@"替换包信息文件查询",@"detail":@"使用可用的 siri.plist；缺失或无效时保留原查询。",@"capability":@(CSClientGuardBundleInfo),@"experimental":@NO},
             @{@"identifier":@"receipt",@"title":@"替换收据查询路径",@"detail":@"返回 Library/StoreKit/receipt 路径，不生成或验证收据。",@"capability":@(CSClientGuardReceipt),@"experimental":@NO},
             @{@"identifier":@"checks",@"title":@"跳过客户端检查",@"detail":@"跳过四个签名匹配的检查入口；关闭时保留检查并限定下游查询。",@"capability":@(CSClientGuardChecks),@"experimental":@NO},
-            @{@"identifier":@"images",@"title":@"过滤检查模块列表",@"detail":@"仅过滤 ClientCheckMgr.getImageList 返回值中的指定模块名。",@"capability":@(CSClientGuardImages),@"experimental":@NO},
-            @{@"identifier":@"vendor_id",@"title":@"替换检查用 IDFV",@"detail":@"仅作用于 QIDevice；使用本机持久 UUID，不随切号或重置轮换。",@"capability":@(CSClientGuardVendorID),@"experimental":@YES},
+            @{@"identifier":@"images",@"title":@"过滤检查模块列表",@"detail":@"过滤已核实 ClientCheckMgr、SecModuleManager 与 TSEnvironment 模块列表中的指定模块名；其他类型保留原结果。",@"capability":@(CSClientGuardImages),@"experimental":@NO},
             @{@"identifier":@"crash_block",@"title":@"跳过卡顿监控启动",@"detail":@"跳过后不会补放启动；关闭此项后需重启微信恢复初始化。",@"capability":@(CSClientGuardCrashBlock),@"experimental":@YES},
             @{@"identifier":@"crash_monitor",@"title":@"跳过崩溃监控安装",@"detail":@"跳过 KSCrash 安装及监控设置；保留已有报告，恢复需重启。",@"capability":@(CSClientGuardCrashMonitor),@"experimental":@YES},
             @{@"identifier":@"safe_mode",@"title":@"阻止进入安全模式",@"detail":@"将安全模式判断改为否，可能影响故障恢复；关闭后需重启。",@"capability":@(CSClientGuardSafeMode),@"experimental":@YES},
             @{@"identifier":@"friend_scope",@"title":@"好友验证查询范围",@"detail":@"保留原好友请求和参数，将同步验证过程纳入已开启的查询范围。",@"capability":@(CSClientGuardFriendScope),@"experimental":@NO},
             @{@"identifier":@"device_checks",@"title":@"替换本地环境检测结果",@"detail":@"8.0.80.34 接入本地越狱判断并保留原检查副作用；其他环境接口按兼容接入，不更改系统环境。",@"capability":@(CSClientGuardDeviceChecks),@"experimental":@YES},
-            @{@"identifier":@"device_report",@"title":@"过滤设备环境字段",@"detail":@"复制检测字典并移除三项已知环境字段；其他类型保留原结果。",@"capability":@(CSClientGuardDeviceReport),@"experimental":@NO},
-            @{@"identifier":@"fingerprint_data",@"title":@"过滤指纹异常字段",@"detail":@"仅在字典结果的副本中移除 jb_indicator，保留其他字段。",@"capability":@(CSClientGuardFingerprintData),@"experimental":@NO},
             @{@"identifier":@"basic_data",@"title":@"屏蔽基础检测数据",@"detail":@"仅对 MMClientCacheManager.getBasicData 返回空值。",@"capability":@(CSClientGuardBasicData),@"experimental":@YES},
-            @{@"identifier":@"risk_results",@"title":@"替换本地风险结果",@"detail":@"只替换两个已匹配接口的本地结果，不改变服务器风险状态。",@"capability":@(CSClientGuardRiskResults),@"experimental":@YES},
-            @{@"identifier":@"policy_completion",@"title":@"替代安全策略完成回调",@"detail":@"校验完成回调签名后返回成功；不执行原同步，不能代表服务端成功。",@"capability":@(CSClientGuardPolicyCompletion),@"experimental":@YES},
             @{@"identifier":@"cc_data",@"title":@"拦截扩展检测数据",@"detail":@"跳过 WCExtInfo.setCcData:；不修改好友请求中的扩展反垃圾字段。",@"capability":@(CSClientGuardCCData),@"experimental":@YES},
-            @{@"identifier":@"device_reports",@"title":@"拦截设备与指纹上报",@"detail":@"跳过已匹配的令牌与指纹上报入口，关闭后恢复未来调用。",@"capability":@(CSClientGuardDeviceReports),@"experimental":@YES},
-            @{@"identifier":@"safety_reports",@"title":@"拦截安全日志上报",@"detail":@"跳过 MMAccountSafeManager.uploadSafetyLog:。",@"capability":@(CSClientGuardSafetyReports),@"experimental":@YES},
-            @{@"identifier":@"behavior_reports",@"title":@"拦截异常行为上报",@"detail":@"跳过异常行为报告和安全事件刷新入口。",@"capability":@(CSClientGuardBehaviorReports),@"experimental":@YES},
             @{@"identifier":@"detection_results",@"title":@"屏蔽本地检测结果",@"detail":@"8.0.80.34 拦截 WCS 新任务（含直播采样）；已运行任务不撤销，旧结果接口按兼容接入。",@"capability":@(CSClientGuardDetectionResults),@"experimental":@YES},
-            @{@"identifier":@"detection_reports",@"title":@"拦截检测数据上报",@"detail":@"跳过 HMDTManager 已匹配的数据上报入口。",@"capability":@(CSClientGuardDetectionReports),@"experimental":@YES},
             @{@"identifier":@"experiment_reports",@"title":@"关闭运行时上报配置",@"detail":@"仅替换已核实的两项字符串配置；其他配置查询保留原方法。",@"capability":@(CSClientGuardExperimentReports),@"experimental":@YES},
-            @{@"identifier":@"tls_trust",@"title":@"放宽证书信任判断",@"detail":@"对目标接口返回信任，会降低证书验证约束；默认关闭。",@"capability":@(CSClientGuardTLSTrust),@"experimental":@YES},
-            @{@"identifier":@"tls_pinning",@"title":@"停用证书固定校验",@"detail":@"目标接口返回空固定证书列表并停用 pin 判断；默认关闭。",@"capability":@(CSClientGuardTLSPinning),@"experimental":@YES}
+            @{@"identifier":@"jailbreak_paths",@"title":@"过滤检查用越狱路径",@"detail":@"仅在检测范围内过滤已知越狱路径查询；其他文件与目录保持原查询。",@"capability":@(CSClientGuardJailbreakPaths),@"experimental":@YES},
+            @{@"identifier":@"url_schemes",@"title":@"过滤检查用 URL Scheme",@"detail":@"仅在检测范围内拒绝已知越狱工具 Scheme；正常跳转保持原判断。",@"capability":@(CSClientGuardURLSchemes),@"experimental":@YES},
+            @{@"identifier":@"security_collection",@"title":@"过滤安全模块报告",@"detail":@"保留采集与缓存，按指定模块名过滤已核实 JSON 字段；异常格式保留原结果。",@"capability":@(CSClientGuardSecurityCollection),@"experimental":@YES},
+            @{@"identifier":@"client_reports",@"title":@"限制客户端安全上报",@"detail":@"跳过已匹配的客户端安全报告入口，不修改好友申请与支付流程。",@"capability":@(CSClientGuardClientReports),@"experimental":@YES},
+            @{@"identifier":@"crash_reports",@"title":@"限制崩溃报告上报",@"detail":@"仅对 MMSafeModeMgr 的 crash/lag 报告复用无文件完成分支；KSCrash 独立发送与完成块入口保留原调用。",@"capability":@(CSClientGuardCrashReports),@"experimental":@YES},
+            @{@"identifier":@"extended_monitoring",@"title":@"限制扩展监控启动",@"detail":@"接入签名核实的性能与卡顿监控入口；恢复完整初始化需重启。",@"capability":@(CSClientGuardExtendedMonitoring),@"experimental":@YES},
+            @{@"identifier":@"extended_identity",@"title":@"替换扩展检查标识",@"detail":@"仅在检测范围内替换已核实私有入口的有效 UUID；本机持久保存，空值与广告权限限制保持原结果。",@"capability":@(CSClientGuardExtendedIdentity),@"experimental":@YES},
+            @{@"identifier":@"device_summaries",@"title":@"过滤设备摘要环境字段",@"detail":@"仅在检测范围内过滤字典中的已知环境字段；未知字符串或 XML 保留原结果。",@"capability":@(CSClientGuardDeviceSummaries),@"experimental":@YES},
+            @{@"identifier":@"system_vendor_id",@"title":@"替换系统检查用 IDFV",@"detail":@"独立开关，仅在检测范围内替换 UIDevice 标识；使用本机持久 UUID。",@"capability":@(CSClientGuardSystemVendorID),@"experimental":@YES}
         ]);
     });return rows;
 }
@@ -258,7 +236,8 @@ static NSDictionary *RelevantSettings(void) {
     for(NSDictionary *row in CSClientGuardOptions()) {
         NSString *key=CSClientGuardPreferenceKey(row[@"identifier"]);values[key]=@(CSClientGuardSetting(key));
     }
-    values[VendorUUIDKey]=[Defaults() objectForKey:VendorUUIDKey]?:NSNull.null;
+    for(NSString *key in @[VendorUUIDKey,AdvertisingUUIDKey,DeviceUUIDKey])
+        values[key]=[Defaults() objectForKey:key]?:NSNull.null;
     return [values copy];
 }
 static void RequestRefresh(BOOL force) {
@@ -302,18 +281,23 @@ void CSClientGuardWithCheckScope(void (NS_NOESCAPE ^work)(void)) {
 void CSClientGuardWithoutOverrides(void (NS_NOESCAPE ^work)(void)) {
     if(!work)return;BypassDepth++;@try {work();}@finally {BypassDepth--;}
 }
+static BOOL RequiresCheckScope(CSClientGuardCapability capability) {
+    return (capability&(CSClientGuardJailbreakPaths|CSClientGuardURLSchemes|CSClientGuardExtendedIdentity|
+        CSClientGuardDeviceSummaries|CSClientGuardSystemVendorID))!=0;
+}
 BOOL CSClientGuardShouldApply(CSClientGuardCapability capability,BOOL scopedQuery) {
     uint64_t current=atomic_load_explicit(&CurrentPolicy,memory_order_acquire);
-    if(BypassDepth || !(current&MasterBit))return NO;
+    if(!((uint64_t)capability&ActiveCapabilityBits) || ((uint64_t)capability&~ActiveCapabilityBits) || BypassDepth || !(current&MasterBit))return NO;
     uint64_t policy=ScopeDepth?ScopePolicy:current;
     // A scope cannot gain newly enabled capabilities mid-call; current policy
     // can still revoke an individual capability when its setting is disabled.
-    return (current&capability)!=0 && (policy&capability)!=0 && (!scopedQuery || !(policy&ScopedBit) || ScopeDepth>0);
+    return (current&capability)!=0 && (policy&capability)!=0 &&
+        (!scopedQuery || !RequiresCheckScope(capability) || ScopeDepth>0) && (!scopedQuery || !(policy&ScopedBit) || ScopeDepth>0);
 }
 static int ObservationIndex(CSClientGuardCapability capability) {
     uint64_t value=(uint64_t)capability;
-    if(!value || (value&(value-1)) || value>=(1ULL<<28))return -1;
-    return __builtin_ctzll(value);
+    if(!value || (value&(value-1)) || !(value&ActiveCapabilityBits))return -1;
+    int index=__builtin_ctzll(value);return index<CSClientGuardCapabilitySlotCount?index:-1;
 }
 static void StoreOutcome(CSGuardObservation *state,CSClientGuardCallOutcome outcome) {
     if(outcome>=CSClientGuardCallOutcomeCount)return;
@@ -331,17 +315,22 @@ BOOL CSClientGuardEvaluateCall(CSClientGuardCapability capability,BOOL scopedQue
     if(!(current&MasterBit) || !(current&capability) || !(policy&capability)){
         StoreOutcome(state,CSClientGuardCallDisabled);return NO;
     }
-    if(scopedQuery && (policy&ScopedBit) && !ScopeDepth){StoreOutcome(state,CSClientGuardCallOutOfScope);return NO;}
+    if(scopedQuery && (RequiresCheckScope(capability) || (policy&ScopedBit)) && !ScopeDepth){StoreOutcome(state,CSClientGuardCallOutOfScope);return NO;}
     return YES;
 }
 void CSClientGuardRecordOutcome(CSClientGuardCapability capability,CSClientGuardCallOutcome outcome) {
     int index=ObservationIndex(capability);if(index>=0)StoreOutcome(&Observations[index],outcome);
 }
 NSString *CSClientGuardHostBundlePath(void) { @synchronized(GuardLock()){return HostPath?:@"";} }
-NSString *CSClientGuardReplacementInfoPath(void) { @synchronized(GuardLock()){return InfoPath;} }
-NSDictionary *CSClientGuardReplacementInfo(void) { @synchronized(GuardLock()){return InfoView;} }
 NSURL *CSClientGuardReceiptURL(void) { @synchronized(GuardLock()){return ReceiptURL;} }
-NSUUID *CSClientGuardVendorUUID(void) { @synchronized(GuardLock()){return VendorUUID;} }
+NSUUID *CSClientGuardIdentityUUID(NSString *kind) {
+    @synchronized(GuardLock()) {
+        if([kind isEqual:@"vendor"])return VendorUUID;
+        if([kind isEqual:@"advertising"])return AdvertisingUUID;
+        if([kind isEqual:@"device"])return DeviceUUID;
+        return nil;
+    }
+}
 NSSet<NSString *> *CSClientGuardImageNames(void) { @synchronized(GuardLock()){return ImageNames?:[NSSet set];} }
 void CSClientGuardRecordStatus(NSString *name,NSString *status) {
     @synchronized(GuardLock()){
@@ -377,6 +366,13 @@ BOOL CSClientGuardInstallHook(NSString *className,NSString *name,BOOL classMetho
         CSClientGuardRecordStatus(identity,@"已安装；仅已开启策略改变行为");return YES;
     }
 }
+static NSUUID *PrepareLocalUUID(NSString *key) {
+    id value=[Defaults() objectForKey:key];
+    NSUUID *uuid=[value isKindOfClass:NSString.class]?[[NSUUID alloc]initWithUUIDString:value]:nil;
+    if(!value){uuid=NSUUID.UUID;[Defaults() setObject:uuid.UUIDString forKey:key];}
+    // Invalid existing values are deliberately preserved for passthrough.
+    return uuid;
+}
 static void PrepareResources(uint64_t policy,BOOL force) {
 #ifdef CS_CLIENT_GUARD_TESTING
     void (^probe)(void)=BeforeRefreshResources;BeforeRefreshResources=nil;if(probe)probe();
@@ -384,36 +380,31 @@ static void PrepareResources(uint64_t policy,BOOL force) {
     CSClientGuardWithoutOverrides(^{
         NSString *libraryPath=LibraryURL.path?:@"";
         BOOL contextChanged=![PreparedHost isEqual:HostPath] || ![PreparedLibrary isEqual:libraryPath];
-        uint64_t resourceBits=CSClientGuardBundleInfo|CSClientGuardVendorID|CSClientGuardReceipt;
+        uint64_t vendorCapabilities=CSClientGuardExtendedIdentity|CSClientGuardSystemVendorID;
+        uint64_t resourceBits=vendorCapabilities|CSClientGuardReceipt;
         uint64_t requested=policy&resourceBits;
         id vendorSource=[Defaults() objectForKey:VendorUUIDKey]?:NSNull.null;
-        BOOL infoCheck=(requested&CSClientGuardBundleInfo) && (force || contextChanged || !(PreparedResourcePolicy&CSClientGuardBundleInfo));
-        BOOL vendorCheck=(requested&CSClientGuardVendorID) && (force || contextChanged || !(PreparedResourcePolicy&CSClientGuardVendorID) || ![vendorSource isEqual:VendorSourceValue]);
-        if(force || contextChanged || requested!=PreparedResourcePolicy || vendorCheck || !ImageNames)
+        id advertisingSource=[Defaults() objectForKey:AdvertisingUUIDKey]?:NSNull.null;
+        id deviceSource=[Defaults() objectForKey:DeviceUUIDKey]?:NSNull.null;
+        BOOL vendorCheck=(requested&vendorCapabilities) && (force || contextChanged || !(PreparedResourcePolicy&vendorCapabilities) || ![vendorSource isEqual:VendorSourceValue]);
+        BOOL identityCheck=(requested&CSClientGuardExtendedIdentity) && (force || contextChanged || !(PreparedResourcePolicy&CSClientGuardExtendedIdentity) ||
+            ![advertisingSource isEqual:AdvertisingSourceValue] || ![deviceSource isEqual:DeviceSourceValue]);
+        if(force || contextChanged || requested!=PreparedResourcePolicy || vendorCheck || identityCheck || !ImageNames)
             atomic_fetch_add_explicit(&ResourcePreparations,1,memory_order_relaxed);
-        NSString *infoPath=(requested&CSClientGuardBundleInfo)?InfoPath:nil;
-        NSDictionary *info=(requested&CSClientGuardBundleInfo)?InfoView:nil;
-        if(infoCheck) {
-            infoPath=nil;info=nil;
-            NSArray *paths=@[[HostPath stringByAppendingPathComponent:@"siri.plist"],
-                [[LibraryURL URLByAppendingPathComponent:@"Preferences/WeChatImprove/ClientGuard/siri.plist"] path]?:@""];
-            for(NSString *path in paths) {
-                NSData *data=[NSData dataWithContentsOfFile:path];
-                id value=data?[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL]:nil;
-                if([value isKindOfClass:NSDictionary.class] && [value count]){infoPath=path;info=[value copy];break;}
-            }
-        }
-        if(requested&CSClientGuardBundleInfo)
-            CSClientGuardRecordStatus(@"包信息替换资源",info?@"已读取 siri.plist；仅替换指定文件查询":@"未找到有效 siri.plist，保留原查询");
-        else CSClientGuardRecordStatus(@"包信息替换资源",@"能力未开启，未使用备用包信息");
-        NSUUID *vendor=(requested&CSClientGuardVendorID)?VendorUUID:nil;
+        NSUUID *vendor=(requested&vendorCapabilities)?VendorUUID:nil;
         if(vendorCheck) {
-            vendor=nil;id value=[Defaults() objectForKey:VendorUUIDKey];
-            if([value isKindOfClass:NSString.class])vendor=[[NSUUID alloc]initWithUUIDString:value];
-            if(!value){vendor=NSUUID.UUID;[Defaults() setObject:vendor.UUIDString forKey:VendorUUIDKey];}
+            vendor=PrepareLocalUUID(VendorUUIDKey);
             VendorSourceValue=[Defaults() objectForKey:VendorUUIDKey]?:NSNull.null;
-            if(!vendor)CSClientGuardRecordStatus(@"本机 IDFV",@"本机值格式无效，保留原 IDFV");
-            else CSClientGuardRecordStatus(@"本机 IDFV",@"本机标识已准备，不随备份迁移");
+            CSClientGuardRecordStatus(@"本机 IDFV",vendor?@"本机标识已准备，不随备份迁移":@"本机值格式无效，保留原 IDFV");
+        }
+        NSUUID *advertising=(requested&CSClientGuardExtendedIdentity)?AdvertisingUUID:nil;
+        NSUUID *device=(requested&CSClientGuardExtendedIdentity)?DeviceUUID:nil;
+        if(identityCheck) {
+            advertising=PrepareLocalUUID(AdvertisingUUIDKey);device=PrepareLocalUUID(DeviceUUIDKey);
+            AdvertisingSourceValue=[Defaults() objectForKey:AdvertisingUUIDKey]?:NSNull.null;
+            DeviceSourceValue=[Defaults() objectForKey:DeviceUUIDKey]?:NSNull.null;
+            CSClientGuardRecordStatus(@"本机扩展标识",vendor && advertising && device?
+                @"三类本机标识已准备，不随备份迁移":@"部分本机值格式无效，对应接口保留原标识");
         }
         NSSet *names=ImageNames;
         if(!names) {
@@ -425,7 +416,7 @@ static void PrepareResources(uint64_t policy,BOOL force) {
         }
         NSURL *receipt=LibraryURL.isFileURL?[LibraryURL URLByAppendingPathComponent:@"StoreKit/receipt"]:nil;
         @synchronized(GuardLock()) {
-            InfoPath=[infoPath copy];InfoView=info;ReceiptURL=receipt;VendorUUID=vendor;ImageNames=names;
+            ReceiptURL=receipt;VendorUUID=vendor;AdvertisingUUID=advertising;DeviceUUID=device;ImageNames=names;
             PreparedResourcePolicy=requested;PreparedHost=[HostPath copy];PreparedLibrary=[libraryPath copy];
         }
     });
@@ -468,11 +459,14 @@ static void RefreshPolicy(BOOL force) {
     PrepareResources(policy,force);
     @synchronized(GuardLock()) {
         if(revision!=PolicyRevision){RequestRefresh(NO);return;}
-        // The UUID may have been initialized by resource preparation. Capture
-        // that one owned write without hiding a concurrent user-choice change.
+        // Local UUIDs may have been initialized by resource preparation.
+        // Capture only those owned writes without hiding user-choice changes.
         NSMutableDictionary *current=[RelevantSettings() mutableCopy];
         NSMutableDictionary *expected=[settings mutableCopy];
-        expected[VendorUUIDKey]=(policy&CSClientGuardVendorID)?(VendorSourceValue?:settings[VendorUUIDKey]):settings[VendorUUIDKey];
+        uint64_t vendorCapabilities=CSClientGuardExtendedIdentity|CSClientGuardSystemVendorID;
+        expected[VendorUUIDKey]=(policy&vendorCapabilities)?(VendorSourceValue?:settings[VendorUUIDKey]):settings[VendorUUIDKey];
+        expected[AdvertisingUUIDKey]=(policy&CSClientGuardExtendedIdentity)?(AdvertisingSourceValue?:settings[AdvertisingUUIDKey]):settings[AdvertisingUUIDKey];
+        expected[DeviceUUIDKey]=(policy&CSClientGuardExtendedIdentity)?(DeviceSourceValue?:settings[DeviceUUIDKey]):settings[DeviceUUIDKey];
         if(![current isEqual:expected]){RequestRefresh(NO);return;}
         LastSettings=[current copy];LastCheckedAt=NSDate.date;LastPublishedRevision=revision;
         atomic_store_explicit(&CurrentPolicy,policy,memory_order_release);
@@ -480,6 +474,7 @@ static void RefreshPolicy(BOOL force) {
     if(policy&MasterBit){
         CSClientGuardInstallQueryHooks();CSClientGuardInstallNativeHooks();
         CSClientGuardInstallJiDeNativeHooks();CSClientGuardInstallJiDeQueryHooks();
+        CSClientGuardInstallFileHooks();CSClientGuardInstallSecurityHooks();CSClientGuardInstallIdentityHooks();
     }
     [NSNotificationCenter.defaultCenter postNotificationName:CSClientGuardChangedNotification object:nil];
 }
@@ -515,7 +510,7 @@ NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void) {
     @try {
     uint64_t policy=atomic_load_explicit(&CurrentPolicy,memory_order_acquire);
     uint64_t restart=atomic_load_explicit(&RestartChanges,memory_order_relaxed);
-    NSMutableArray *states=[NSMutableArray arrayWithCapacity:28];
+    NSMutableArray *states=[NSMutableArray arrayWithCapacity:CSClientGuardActiveCapabilityCount];
     @synchronized(GuardLock()) {
         for(NSDictionary *option in CSClientGuardOptions()) {
             NSMutableDictionary *state=[option mutableCopy];
@@ -535,8 +530,8 @@ NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void) {
             state[@"restartPending"]=@((restart&capability)!=0);
             BOOL ready=YES;NSString *resourceStatus=@"无需外部资源";
             NSString *resource=option[@"resource"];
-            if([resource isEqual:@"siri"]){ready=InfoView.count>0 && InfoPath.length>0;resourceStatus=ready?@"siri.plist 已就绪":@"缺少有效 siri.plist，保留原查询";}
-            else if([resource isEqual:@"vendor"]){ready=VendorUUID!=nil;resourceStatus=ready?@"本机替代标识已就绪":@"替代标识未就绪，保留原标识";}
+            if([resource isEqual:@"vendor"]){ready=VendorUUID!=nil;resourceStatus=ready?@"本机替代标识已就绪":@"替代标识未就绪，保留原标识";}
+            else if([resource isEqual:@"identity"]){ready=VendorUUID && AdvertisingUUID && DeviceUUID;resourceStatus=ready?@"本机三类替代标识已就绪":@"一项或多项替代标识未就绪，对应调用保留原标识";}
             else if([resource isEqual:@"receipt"]){ready=ReceiptURL.isFileURL;resourceStatus=ready?@"仅替换收据路径，不代表有效收据":@"本地收据路径未就绪";}
             NSArray *dependencies=option[@"dependencies"];
             if(dependencies.count) {
@@ -547,15 +542,18 @@ NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void) {
                 else resourceStatus=@"已有配套查询配置，实际应用以命中记录为准";
             } else state[@"dependencyReady"]=@YES;
             state[@"resourceReady"]=@(ready);state[@"resourceStatus"]=resourceStatus;
-            NSMutableArray *records=[NSMutableArray array];NSUInteger installed=0,attempted=0;
-            BOOL incompatible=NO,missingClass=NO,missingMethod=NO,oppositeOnly=NO;
+            NSMutableArray *records=[NSMutableArray array];NSUInteger installed=0,attempted=0,installable=0,diagnostic=0;
+            BOOL incompatible=NO,unverified=NO,missingClass=NO,missingMethod=NO,oppositeOnly=NO;
             for(NSString *identity in option[@"interfaces"]) {
                 NSDictionary *record=ReadInterface(identity,Statuses[identity]);
                 if(record)[records addObject:record];
+                if([record[@"diagnosticOnly"] boolValue]){diagnostic++;continue;}
+                installable++;
                 if([Installed containsObject:identity])installed++;
                 NSString *status=Statuses[identity];if(status)attempted++;
                 NSString *availability=record[@"availabilityCode"];
                 incompatible|=[availability isEqual:@"signature-unsupported"];
+                unverified|=[availability isEqual:@"signature-unverified"];
                 missingClass|=[availability isEqual:@"class-missing"];
                 missingMethod|=[availability isEqual:@"method-missing"];
                 oppositeOnly|=[availability isEqual:@"opposite-method-only"];
@@ -563,18 +561,23 @@ NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void) {
             state[@"interfaceStates"]=[records copy];
             NSUInteger total=[option[@"interfaces"] count];
             state[@"installedInterfaces"]=@(installed);state[@"totalInterfaces"]=@(total);
-            state[@"fullyInstalled"]=@(total>0 && installed==total);
-            NSString *installationCode=installed?(installed==total?@"installed":@"partial"):
-                !attempted?@"not-attempted":incompatible?@"signature-unsupported":oppositeOnly?@"opposite-method-only":
+            state[@"installableInterfaces"]=@(installable);state[@"diagnosticInterfaces"]=@(diagnostic);
+            state[@"fullyInstalled"]=@(installable>0 && installed==installable);
+            NSString *installationCode=!installable && diagnostic?@"diagnostic-only":
+                installed?(installed==installable?@"installed":@"partial"):
+                !attempted?@"not-attempted":unverified?@"signature-unverified":incompatible?@"signature-unsupported":oppositeOnly?@"opposite-method-only":
                 missingClass?@"class-missing":missingMethod?@"method-missing":@"available-not-installed";
             state[@"installationCode"]=installationCode;
-            if(installed)state[@"installation"]=[NSString stringWithFormat:installed==total?@"已安装 %lu/%lu 个接口":@"部分安装 %lu/%lu 个接口",(unsigned long)installed,(unsigned long)total];
+            if(!installable && diagnostic)state[@"installation"]=@"仅供诊断，保留原调用";
+            else if(installed)state[@"installation"]=[NSString stringWithFormat:installed==installable?@"已安装 %lu/%lu 个接口":@"部分安装 %lu/%lu 个接口",(unsigned long)installed,(unsigned long)installable];
             else if(!attempted)state[@"installation"]=@"尚未尝试安装";
+            else if(unverified)state[@"installation"]=@"ABI 签名尚未核实，未安装";
             else if(incompatible)state[@"installation"]=@"接口签名不兼容，未安装";
             else if(oppositeOnly)state[@"installation"]=@"目标方法缺失，仅发现相反方法类型；未安装";
             else if(missingClass)state[@"installation"]=@"未找到目标类，未安装";
             else if(missingMethod)state[@"installation"]=@"类存在，未找到目标方法；未安装";
             else state[@"installation"]=@"当前接口已可用，尚未安装；请刷新重检";
+            if(diagnostic)state[@"installation"]=[state[@"installation"] stringByAppendingFormat:@"；保留透传 %lu 个接口",(unsigned long)diagnostic];
             [states addObject:[state copy]];
         }
     }
@@ -613,7 +616,8 @@ NSString *CSClientGuardDiagnosticSummary(void) {
         else if([state[@"restartRequired"] boolValue])[lines addObject:@"依赖启动时机，已安装不代表本次初始化已被接管。"];
         for(NSDictionary *record in state[@"interfaceStates"]){
             [listedInterfaces addObject:record[@"identity"]];
-            [lines addObject:[NSString stringWithFormat:@"%@：%@；当前核对 %@；实际 %@；支持 %@",record[@"identity"],record[@"status"],record[@"availabilityReason"],record[@"actualEncoding"],[record[@"expectedEncodings"] componentsJoinedByString:@" / "]]];
+            [lines addObject:[NSString stringWithFormat:@"%@：%@；当前核对 %@；实际 %@；支持 %@",record[@"identity"],record[@"status"],record[@"availabilityReason"],record[@"actualEncoding"],[record[@"expectedEncodings"] count]?[record[@"expectedEncodings"] componentsJoinedByString:@" / "]:@"尚未核实"]];
+            if([record[@"contract"] length])[lines addObject:[NSString stringWithFormat:@"接口契约：%@",record[@"contract"]]];
             if(![record[@"methodFound"] boolValue] && [record[@"oppositeMethodAvailable"] boolValue])
                 [lines addObject:[NSString stringWithFormat:@"同名%@方法编码：%@；仅供核对，不自动接入",[record[@"classMethod"] boolValue]?@"实例":@"类",record[@"oppositeEncoding"]]];
             if(record[@"supportedHostBuild"])
@@ -628,7 +632,7 @@ NSString *CSClientGuardDiagnosticSummary(void) {
         [lines addObject:[NSString stringWithFormat:@"%@：%@",key,record[@"status"]?:states[key]]];
     }
     [lines addObject:@"签名匹配与安装状态不代表防封效果；异步检查及安装前查询不在覆盖范围。"];
-    [lines addObject:@"好友验证范围保留原申请；本地风险结果或成功回调不代表服务器已接受。证书实验会降低目标接口的验证约束。"];
+    [lines addObject:@"好友验证范围保留原申请；客户端检测结果不代表服务器已接受。"];
     [lines addObject:@"计数仅保存在当前进程内；匹配入口的调用、应用与回退分别统计，业务内容不进入记录。并发读取为即时快照，正在执行的调用可能尚未记录结果。宿主业务语义与效果仍未验证。"];
     return [lines componentsJoinedByString:@"\n"];
     } @finally {BypassDepth--;DiagnosticDepth--;}
@@ -638,7 +642,8 @@ NSDictionary<NSString *,NSString *> *CSClientGuardStatuses(void) {return StatusS
 void CSClientGuardUseTestDefaults(NSUserDefaults *defaults,NSString *bundlePath,NSURL *libraryURL) {
     @synchronized(GuardLock()){
         atomic_store(&CurrentPolicy,0);PolicyRevision++;GuardDefaults=defaults;HostPath=[bundlePath copy];LibraryURL=libraryURL;
-        LastSettings=nil;PreparedHost=nil;PreparedLibrary=nil;PreparedResourcePolicy=0;VendorSourceValue=nil;
+        LastSettings=nil;PreparedHost=nil;PreparedLibrary=nil;PreparedResourcePolicy=0;VendorSourceValue=nil;AdvertisingSourceValue=nil;DeviceSourceValue=nil;
+        VendorUUID=nil;AdvertisingUUID=nil;DeviceUUID=nil;
     }
 }
 void CSClientGuardBeforeRefreshResourcesForTesting(void (^callback)(void)) {BeforeRefreshResources=[callback copy];}

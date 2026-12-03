@@ -9,14 +9,6 @@ NSString *const UIScreenCapturedDidChangeNotification=@"screenCapture";
 @implementation UIEvent (TouchTest)
 - (UIEventType)type { return [objc_getAssociatedObject(self,@selector(type)) integerValue]; }
 - (void)setType:(UIEventType)value { objc_setAssociatedObject(self,@selector(type),@(value),OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-- (NSSet *)allTouches { return objc_getAssociatedObject(self,@selector(allTouches)); }
-- (void)setAllTouches:(NSSet *)value { objc_setAssociatedObject(self,@selector(allTouches),value,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-@end
-@implementation UITouch
-- (CGPoint)locationInView:(UIView *)view { (void)view; return _location; }
-@end
-@implementation UIScreen
-+ (instancetype)mainScreen { static UIScreen *screen; if (!screen) screen=[self new]; return screen; }
 @end
 @implementation UIColor (TouchTest)
 + (instancetype)redColor { return [self colorWithRed:1 green:0 blue:0 alpha:1]; }
@@ -49,14 +41,15 @@ int main(void) { @autoreleasepool {
     [testDefaults setBool:YES forKey:kTouchTrailCustomImageEnabledKey]; [testDefaults setObject:path forKey:kTouchTrailCustomImagePathKey];
     [testDefaults setFloat:100 forKey:kTouchTrailTailDensityKey];
     CSInstallTouchRuntime(); pump(); CHECK(isTrailEnabled && imageReads==1);
-    UIWindow *window=[[UIWindow alloc] initWithFrame:CGRectMake(0,0,390,844)]; UITouch *touch=[UITouch new]; touch.window=window;
+    UIWindow *window=[[UIWindow alloc] initWithFrame:CGRectMake(0,0,390,844)];
+    UITouch *touch=[UITouch new]; touch.window=window; touch.testView=window;
     UIEvent *event=[UIEvent new]; event.allTouches=[NSSet setWithObject:touch];
     testTime=1; touch.phase=UITouchPhaseBegan; [UIApplication.sharedApplication sendEvent:event];
     CHECK(touchViews.count==1 && window.subviews.count==1);
     NSUInteger reads=testDefaults.reads;
     touch.phase=UITouchPhaseMoved;
     for (NSUInteger i=0;i<10000;i++) { @autoreleasepool {
-        testTime+=.04; touch.location=CGPointMake(i*2,100); [UIApplication.sharedApplication sendEvent:event];
+        testTime+=.04; touch.testLocation=CGPointMake(i*2,100); [UIApplication.sharedApplication sendEvent:event];
         CHECK(window.subviews.count<=CSTouchTrailMaximumDots+1);
         if (i%100==0) { for (UIView *v in [window.subviews copy]) if ([v isKindOfClass:WBTouchTrailDotView.class]) [v removeFromSuperview]; }
     } }

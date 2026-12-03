@@ -1,6 +1,7 @@
 #import "CSTabBarPreferences.h"
 #import "CSTabBarGeometry.h"
 #import "CSQuickPanelPreferences.h"
+#import <CoreFoundation/CoreFoundation.h>
 #include <sys/stat.h>
 static CSTabBarPreferences *CSCurrentTabBarPreferences;
 static NSMutableDictionary<NSString *, NSDictionary *> *CSIconCache;
@@ -41,6 +42,12 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
     p.structure=isfinite(structureValue) && structureValue>=CSTabBarStructureClassic &&
         structureValue<=CSTabBarStructureCentered && floor(structureValue)==structureValue ?
         (CSTabBarStructure)structureValue : CSTabBarStructureClassic;
+    id material=[d objectForKey:kTabBarMaterialKey];
+    double materialValue=[material isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)material)!=CFBooleanGetTypeID() ? [material doubleValue] : 0;
+    p.material=isfinite(materialValue) && materialValue>=CSTabBarMaterialStandard &&
+        materialValue<=CSTabBarMaterialLiquidGlass && floor(materialValue)==materialValue ?
+        (CSTabBarMaterial)materialValue : CSTabBarMaterialStandard;
     id functionAction=[d objectForKey:kTabBarFunctionActionKey];
     p.functionAction=[functionAction isKindOfClass:NSString.class] &&
         [CSQuickPanelPreferences.allActionIdentifiers containsObject:functionAction] ? functionAction : @"scan";
@@ -69,6 +76,12 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
     p.animation=(NSInteger)CSNumber(d,kTabBarBorderAnimationKey,0,0,CSTabBarBorderAnimationClassicHeartbeat);
     p.backgroundColor=[self colorInDefaults:d prefix:@"com.wechat.enhance.tabbar_style.bg_color"];
     p.borderColor=[self colorInDefaults:d prefix:@"com.wechat.enhance.tabbar_style.border_color"];
+    id functionBorderWidth=[d objectForKey:kTabBarFunctionBorderWidthKey];
+    CGFloat defaultFunctionBorder=p.borderColor ? p.borderWidth : (p.structure==CSTabBarStructureCentered ? .5 : 0);
+    double functionBorderValue=[functionBorderWidth isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)functionBorderWidth)!=CFBooleanGetTypeID() ? [functionBorderWidth doubleValue] : NAN;
+    p.functionBorderWidth=isfinite(functionBorderValue) && functionBorderValue>=0 && functionBorderValue<=6 ?
+        functionBorderValue : defaultFunctionBorder;
     p.indicatorColor=[self colorInDefaults:d prefix:kTabBarIndicatorColorKey];
     p.selectedIconColor=[self colorInDefaults:d prefix:kTabBarSelectedIconColorKey];
     NSMutableArray *titles=[NSMutableArray array], *icons=[NSMutableArray array], *selected=[NSMutableArray array];

@@ -22,7 +22,6 @@ static NSString * const kDisableLoadPluginInBundleKey = @"com.wechat.tweak.disab
 static NSString * const kDisableLoadBundleKey = @"com.wechat.tweak.disable.loadBundle";
 static NSString * const kDisableShouldTraceKey = @"com.wechat.tweak.disable.shouldTrace";
 static NSString * const kDisableImmediateRenameUpdateKey = @"com.wechat.tweak.disable.immediateRenameUpdate";
-static NSString * const kAllUpdateFunctionsDisabledKey = @"com.wechat.tweak.disable.allUpdateFunctions";
 
 %hook WCUpdateMgr
 

@@ -16,7 +16,6 @@ static NSString * const kWCHideRevokeMessageEnabledKey = @"com.wechat.tweak.hide
 static NSString * const kWCHidePatMessageEnabledKey = @"com.wechat.tweak.hide_pat_message_enabled";
 // 添加隐藏语音红点和转文字标签的键
 static NSString * const kWCHideVoiceHintEnabledKey = @"com.wechat.tweak.hide_voice_hint_enabled";
-static NSString * const kWCSettingsChangedNotification = @"com.wechat.tweak.settings_changed";
 
 // 全局变量，保存当前设置状态
 static BOOL gHideChatTimeEnabled = NO;
@@ -291,4 +290,4 @@ static void settingsChanged(CFNotificationCenterRef center, void *observer, CFSt
         );
         %init;
     });
-} 
+}

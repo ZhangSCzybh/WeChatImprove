@@ -7,5 +7,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSDictionary<NSString *, NSString *> *)moduleTitles;
 + (nullable NSDictionary *)entryForDomain:(NSString *)domain key:(NSString *)key;
 + (BOOL)validateValue:(id)value entry:(NSDictionary *)entry error:(NSError **)error;
+/// Compatibility recognition only. These exact identities are never entries,
+/// capture/reset targets, or destinations for preference writes.
++ (BOOL)isRetiredClientGuardDomain:(id)domain key:(id)key;
++ (BOOL)validateRetiredClientGuardField:(NSDictionary *)field error:(NSError **)error;
 @end
 NS_ASSUME_NONNULL_END

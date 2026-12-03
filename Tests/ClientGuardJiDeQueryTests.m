@@ -14,7 +14,7 @@ static id LastReceiver, LastRequest, LastContact, LastMessage, LastExperimentKey
 static uint64_t LastOpcode;
 static NSMutableDictionary *EnvironmentSource;
 static id DeviceSource, FingerprintSource;
-static BOOL ThrowDeviceResult;
+static NSException *DeviceException, *FingerprintException;
 static void (^FriendProbe)(NSString *name);
 
 #define CHECK(...) do { Assertions++; if (!(__VA_ARGS__)) { \
@@ -120,10 +120,12 @@ static int ExpectedResult(signed char value) { return CharMode ? value : (bool)v
 static id FixtureEnvironment(__unused id object, __unused SEL selector) { return EnvironmentSource; }
 static id FixtureDevice(__unused id object, __unused SEL selector) {
     DeviceCalls++;
-    if(ThrowDeviceResult)[NSException raise:@"DeviceOriginalFixture" format:@"propagate"];
+    if(DeviceException)@throw DeviceException;
     return DeviceSource;
 }
-static id FixtureFingerprint(__unused id object, __unused SEL selector) { FingerprintCalls++; return FingerprintSource; }
+static id FixtureFingerprint(__unused id object, __unused SEL selector) {
+    FingerprintCalls++; if(FingerprintException)@throw FingerprintException; return FingerprintSource;
+}
 static double WrongFingerprint(__unused id object, __unused SEL selector) { return 9.25; }
 static id FixtureExperiment(__unused id object, __unused SEL selector, id key) {
     ExperimentCalls++; LastExperimentKey = key; return @"predecessor";
@@ -161,9 +163,8 @@ static uint64_t QueryOutcome(CSClientGuardCapability capability,CSClientGuardCal
 - (id)mutableCopyWithZone:(__unused NSZone *)zone { return nil; }
 @end
 
-// A custom implementation may violate mutableCopy's ownership convention and
-// alias the original. The production filter must reject that alias before any
-// dictionary mutation, including removal of a fingerprint field.
+// These unusual copy implementations detect accidental persistence of the
+// deleted dictionary-filter path. Results must remain the exact source object.
 @interface JiDeSelfCopyDictionary : NSMutableDictionary
 @property(nonatomic, strong) NSMutableDictionary *contents;
 @end
@@ -290,74 +291,64 @@ int main(int argc, const char **argv) { @autoreleasepool {
         Configure(defaults, @[@"environment"]);
         CheckFriendCall(friend, request, contact, message, NO);
 
-        // A mismatched object-result ABI remains untouched and is diagnosed.
-        Method fpMethod = class_getInstanceMethod(fingerprintClass, NSSelectorFromString(@"generateFingerprint"));
-        IMP invalid = method_getImplementation(fpMethod);
-        Configure(defaults, @[@"fingerprint_data"]);
-        CHECK(method_getImplementation(fpMethod) == invalid);
-        CHECK(((double (*)(id, SEL))objc_msgSend)(fingerprint, NSSelectorFromString(@"generateFingerprint")) == 9.25);
-        CHECK([CSClientGuardStatuses()[@"-[MMFPManager generateFingerprint]"] containsString:@"签名不兼容"]);
-        class_replaceMethod(fingerprintClass, NSSelectorFromString(@"generateFingerprint"), (IMP)FixtureFingerprint, "@@:");
-        Configure(defaults, @[@"device_report", @"fingerprint_data", @"experiment_reports"]);
-
-        NSMutableDictionary *deviceOriginal = [@{@"provisioning_type":@2, @"cert_valid":@NO, @"env_abnormal":@YES,
-            @"keep":@"value", @"jb_indicator":@1} mutableCopy];
-        DeviceSource = deviceOriginal;
-        NSUInteger deviceBefore = DeviceCalls;
-        NSDictionary *deviceFiltered = CallObject(device, @"deviceEnvironmentReport");
-        CHECK(DeviceCalls == deviceBefore + 1 && deviceFiltered != deviceOriginal);
-        CHECK([deviceFiltered isEqual:@{@"keep":@"value", @"jb_indicator":@1}]);
-        CHECK([deviceFiltered isKindOfClass:NSMutableDictionary.class] && deviceOriginal.count == 5);
-        [(NSMutableDictionary *)deviceFiltered setObject:@"caller-field" forKey:@"consumer"];
-        CHECK([deviceFiltered[@"consumer"] isEqual:@"caller-field"] && deviceOriginal[@"consumer"] == nil);
-        [deviceOriginal setObject:@"changed" forKey:@"keep"];
-        CHECK([deviceFiltered[@"keep"] isEqualToString:@"value"]);
-        NSMutableDictionary *fingerprintOriginal = [@{@"jb_indicator":@1, @"keep":@"value", @"cert_valid":@NO} mutableCopy];
-        FingerprintSource = fingerprintOriginal;
-        NSUInteger fpBefore = FingerprintCalls;
-        NSDictionary *fingerprintFiltered = CallObject(fingerprint, @"generateFingerprint");
-        CHECK(FingerprintCalls == fpBefore + 1 && fingerprintFiltered != fingerprintOriginal);
-        CHECK([fingerprintFiltered isEqual:@{@"keep":@"value", @"cert_valid":@NO}]);
-        CHECK([fingerprintFiltered isKindOfClass:NSMutableDictionary.class] && fingerprintOriginal.count == 3);
-        [(NSMutableDictionary *)fingerprintFiltered setObject:@"caller-field" forKey:@"consumer"];
-        CHECK([fingerprintFiltered[@"consumer"] isEqual:@"caller-field"] && fingerprintOriginal[@"consumer"] == nil);
-        NSDictionary *immutableDevice = @{@"provisioning_type":@2, @"cert_valid":@NO, @"env_abnormal":@YES, @"keep":@"value"};
-        NSDictionary *immutableFingerprint = @{@"jb_indicator":@1, @"keep":@"value"};
-        DeviceSource = immutableDevice; FingerprintSource = immutableFingerprint;
-        NSDictionary *immutableDeviceResult = CallObject(device, @"deviceEnvironmentReport");
-        NSDictionary *immutableFingerprintResult = CallObject(fingerprint, @"generateFingerprint");
-        CHECK(immutableDeviceResult != immutableDevice && ![immutableDeviceResult isKindOfClass:NSMutableDictionary.class] &&
-            [immutableDeviceResult isEqual:@{@"keep":@"value"}] && immutableDevice.count == 4);
-        CHECK(immutableFingerprintResult != immutableFingerprint && ![immutableFingerprintResult isKindOfClass:NSMutableDictionary.class] &&
-            [immutableFingerprintResult isEqual:@{@"keep":@"value"}] && immutableFingerprint.count == 2);
-        JiDeSelfCopyDictionary *aliasedSource = [JiDeSelfCopyDictionary new];
-        NSDictionary *beforeAliasFiltering = [aliasedSource.contents copy];
-        DeviceSource = aliasedSource; FingerprintSource = aliasedSource;
-        CHECK(CallObject(device, @"deviceEnvironmentReport") == aliasedSource);
-        CHECK([aliasedSource.contents isEqualToDictionary:beforeAliasFiltering]);
-        CHECK(CallObject(fingerprint, @"generateFingerprint") == aliasedSource);
-        CHECK([aliasedSource.contents isEqualToDictionary:beforeAliasFiltering]);
-        for (id unexpected in @[@"unexpected", @7, [JiDeThrowingDictionary new], [JiDeNilCopyDictionary new]]) {
-            DeviceSource = unexpected; FingerprintSource = unexpected;
-            CHECK(CallObject(device, @"deviceEnvironmentReport") == unexpected);
-            CHECK(CallObject(fingerprint, @"generateFingerprint") == unexpected);
+        // Removed dictionary capabilities stay inert with legacy preferences
+        // enabled, including a formerly incompatible return ABI.
+        for(NSString *identifier in @[@"device_report",@"fingerprint_data"]){
+            [defaults setBool:YES forKey:CSClientGuardPreferenceKey(identifier)];
+            for(NSDictionary *row in CSClientGuardOptions())CHECK(![row[@"identifier"] isEqual:identifier]);
         }
-        DeviceSource = nil; FingerprintSource = nil;
-        CHECK(CallObject(device, @"deviceEnvironmentReport") == nil);
-        CHECK(CallObject(fingerprint, @"generateFingerprint") == nil);
-        DeviceSource = deviceOriginal; FingerprintSource = fingerprintOriginal;
-        uint64_t deviceObserved=QueryMetric(CSClientGuardDeviceReport,@"observed");
-        ThrowDeviceResult=YES;
-        @try { (void)CallObject(device,@"deviceEnvironmentReport"); CHECK(NO); }
-        @catch(NSException *exception) { CHECK([exception.name isEqual:@"DeviceOriginalFixture"]); }
-        @finally { ThrowDeviceResult=NO; }
-        CHECK(QueryMetric(CSClientGuardDeviceReport,@"observed")==deviceObserved+1 &&
-            QueryOutcome(CSClientGuardDeviceReport,CSClientGuardCallOriginalException)==1);
-        CHECK(QueryOutcome(CSClientGuardDeviceReport,CSClientGuardCallUnexpectedValue)==6 &&
-            QueryOutcome(CSClientGuardFingerprintData,CSClientGuardCallUnexpectedValue)==6);
+        Method deviceMethod=class_getInstanceMethod(deviceClass,NSSelectorFromString(@"deviceEnvironmentReport"));
+        IMP originalDevice=method_getImplementation(deviceMethod);
+        Method fpMethod=class_getInstanceMethod(fingerprintClass,NSSelectorFromString(@"generateFingerprint"));
+        IMP invalid=method_getImplementation(fpMethod);
+        Configure(defaults,@[@"experiment_reports"]);
+        CHECK(method_getImplementation(deviceMethod)==originalDevice && method_getImplementation(fpMethod)==invalid);
+        CHECK(((double (*)(id,SEL))objc_msgSend)(fingerprint,NSSelectorFromString(@"generateFingerprint"))==9.25);
+        CHECK(CSClientGuardStatuses()[@"-[MMFPManager generateFingerprint]"]==nil);
+        class_replaceMethod(fingerprintClass,NSSelectorFromString(@"generateFingerprint"),(IMP)FixtureFingerprint,"@@:");
+        fpMethod=class_getInstanceMethod(fingerprintClass,NSSelectorFromString(@"generateFingerprint"));
+        IMP originalFingerprint=method_getImplementation(fpMethod);
+        CSClientGuardRefresh();
+        CHECK(method_getImplementation(deviceMethod)==originalDevice && method_getImplementation(fpMethod)==originalFingerprint);
+
+        NSMutableDictionary *deviceOriginal=[@{@"provisioning_type":@2,@"cert_valid":@NO,@"env_abnormal":@YES,
+            @"keep":@"value",@"jb_indicator":@1} mutableCopy];
+        NSMutableDictionary *fingerprintOriginal=[@{@"jb_indicator":@1,@"keep":@"value",@"cert_valid":@NO} mutableCopy];
+        DeviceSource=deviceOriginal;FingerprintSource=fingerprintOriginal;
+        NSUInteger deviceBefore=DeviceCalls,fpBefore=FingerprintCalls;
+        CSClientGuardWithCheckScope(^{
+            CHECK(CallObject(device,@"deviceEnvironmentReport")==deviceOriginal);
+            CHECK(CallObject(fingerprint,@"generateFingerprint")==fingerprintOriginal);
+        });
+        CHECK(DeviceCalls==deviceBefore+1 && FingerprintCalls==fpBefore+1);
+        CHECK(deviceOriginal.count==5 && fingerprintOriginal.count==3);
+        CHECK([deviceOriginal[@"provisioning_type"] isEqual:@2] && [deviceOriginal[@"cert_valid"] isEqual:@NO] &&
+            [deviceOriginal[@"env_abnormal"] isEqual:@YES] && [fingerprintOriginal[@"jb_indicator"] isEqual:@1]);
+        for(id source in @[@{@"provisioning_type":@2,@"jb_indicator":@1},@"unexpected",@7,
+            [JiDeThrowingDictionary new],[JiDeNilCopyDictionary new],[JiDeSelfCopyDictionary new]]){
+            DeviceSource=source;FingerprintSource=source;
+            deviceBefore=DeviceCalls;fpBefore=FingerprintCalls;
+            CHECK(CallObject(device,@"deviceEnvironmentReport")==source);
+            CHECK(CallObject(fingerprint,@"generateFingerprint")==source);
+            CHECK(DeviceCalls==deviceBefore+1 && FingerprintCalls==fpBefore+1);
+        }
+        DeviceSource=nil;FingerprintSource=nil;
+        CHECK(CallObject(device,@"deviceEnvironmentReport")==nil);
+        CHECK(CallObject(fingerprint,@"generateFingerprint")==nil);
+        DeviceSource=deviceOriginal;FingerprintSource=fingerprintOriginal;
+        DeviceException=[NSException exceptionWithName:@"DeviceOriginalFixture" reason:@"identity" userInfo:nil];
+        deviceBefore=DeviceCalls;
+        @try{(void)CallObject(device,@"deviceEnvironmentReport");CHECK(NO);}
+        @catch(NSException *exception){CHECK(exception==DeviceException);}
+        CHECK(DeviceCalls==deviceBefore+1);DeviceException=nil;
+        FingerprintException=[NSException exceptionWithName:@"FingerprintOriginalFixture" reason:@"identity" userInfo:nil];
+        fpBefore=FingerprintCalls;
+        @try{(void)CallObject(fingerprint,@"generateFingerprint");CHECK(NO);}
+        @catch(NSException *exception){CHECK(exception==FingerprintException);}
+        CHECK(FingerprintCalls==fpBefore+1);FingerprintException=nil;
         CSClientGuardWithoutOverrides(^{
-            CHECK(CallObject(device, @"deviceEnvironmentReport") == deviceOriginal);
-            CHECK(CallObject(fingerprint, @"generateFingerprint") == fingerprintOriginal);
+            CHECK(CallObject(device,@"deviceEnvironmentReport")==deviceOriginal);
+            CHECK(CallObject(fingerprint,@"generateFingerprint")==fingerprintOriginal);
         });
 
         NSArray *keys = @[@"clicfg_gogwcs_ios_runtime_sdk_dc_dc_report_enable",
@@ -381,7 +372,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
         CHECK(CallObject(device, @"deviceEnvironmentReport") == deviceOriginal);
         CHECK(CallObject(fingerprint, @"generateFingerprint") == fingerprintOriginal);
         CHECK([CallExperiment(experiment, keys[0]) isEqualToString:@"predecessor"]);
-        Configure(defaults, @[@"friend_scope", @"environment", @"device_report", @"fingerprint_data", @"experiment_reports"]);
+        Configure(defaults, @[@"friend_scope", @"environment", @"experiment_reports"]);
         CSClientGuardSetSetting(CSClientGuardEnabledKey, NO);
         CheckFriendCall(friend, request, contact, message, NO);
         CHECK(CallObject(device, @"deviceEnvironmentReport") == deviceOriginal);
@@ -389,7 +380,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
         CHECK([CallExperiment(experiment, keys[1]) isEqualToString:@"predecessor"]);
         CHECK(QueryOutcome(CSClientGuardExperimentReports,CSClientGuardCallBypassed)==1);
         CHECK(QueryOutcome(CSClientGuardExperimentReports,CSClientGuardCallDisabled)==2);
-        for(NSNumber *capability in @[@(CSClientGuardFriendScope),@(CSClientGuardDeviceReport),@(CSClientGuardFingerprintData),@(CSClientGuardExperimentReports)]) {
+        for(NSNumber *capability in @[@(CSClientGuardFriendScope),@(CSClientGuardExperimentReports)]) {
             NSDictionary *state=QueryState([capability unsignedLongLongValue]);
             CHECK([state[@"observed"] unsignedLongLongValue]>0 && [state[@"applied"] unsignedLongLongValue]>0);
             CHECK([state[@"observed"] unsignedLongLongValue]==[state[@"applied"] unsignedLongLongValue]+[state[@"fallback"] unsignedLongLongValue]);

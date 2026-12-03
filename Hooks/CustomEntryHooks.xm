@@ -131,17 +131,11 @@ static void entrySettingsChangedCallback(CFNotificationCenterRef center, void *o
         
         // 获取tableViewMgr
         WCTableViewManager *tableViewMgr = MSHookIvar<id>(self, "m_tableViewMgr");
-        if (!tableViewMgr) { 
-            NSLog(@"[WeChatTweak] tableViewMgr is nil");
-            return; 
-        }
+        if (!tableViewMgr) return;
         
         // 获取第三个section（通常是功能区域）
         WCTableViewSectionManager *section = [tableViewMgr getSectionAt:2];
-        if (!section) { 
-            NSLog(@"[WeChatTweak] section is nil");
-            return; 
-        }
+        if (!section) return;
         
         // 检查是否已经添加过入口
         NSMutableArray *cells = [section valueForKey:@"cells"];
@@ -330,17 +324,11 @@ static int isRegister = 0;
     @try {
         // 获取tableViewMgr
         id tableViewMgr = [self valueForKey:@"m_tableViewMgr"];
-        if (!tableViewMgr) {
-            NSLog(@"[WeChatTweak] tableViewMgr is nil");
-            return;
-        }
+        if (!tableViewMgr) return;
         
         // 获取sections数组
         NSMutableArray *sections = [tableViewMgr valueForKey:@"sections"];
-        if (!sections || sections.count == 0) {
-            NSLog(@"[WeChatTweak] sections is nil or empty");
-            return;
-        }
+        if (!sections || sections.count == 0) return;
         
         // 获取自定义标题
         NSString *entryTitle = getCustomEntryTitle();
@@ -365,10 +353,7 @@ static int isRegister = 0;
             targetSection = sections[MIN((NSUInteger)1, sections.count - 1)];
         }
         
-        if (!targetSection) {
-            NSLog(@"[WeChatTweak] 未找到合适的section");
-            return;
-        }
+        if (!targetSection) return;
         
         // 检查是否已经添加过入口
         NSMutableArray *cells = [targetSection valueForKey:@"cells"];
@@ -393,16 +378,10 @@ static int isRegister = 0;
         
         // 创建自定义入口cell
         Class cellManagerClass = objc_getClass("WCTableViewNormalCellManager");
-        if (!cellManagerClass) {
-            NSLog(@"[WeChatTweak] WCTableViewNormalCellManager class not found");
-            return;
-        }
+        if (!cellManagerClass) return;
         
         SEL createCellSel = @selector(normalCellForSel:target:leftImage:title:badge:rightValue:rightImage:withRightRedDot:selected:);
-        if (![cellManagerClass respondsToSelector:createCellSel]) {
-            NSLog(@"[WeChatTweak] WCTableViewNormalCellManager does not respond to normalCellForSel");
-            return;
-        }
+        if (![cellManagerClass respondsToSelector:createCellSel]) return;
         
         id customEntryCell = [cellManagerClass normalCellForSel:@selector(onCustomEntryClickInSetting:)
                                                         target:self
@@ -414,10 +393,7 @@ static int isRegister = 0;
                                              withRightRedDot:NO
                                                     selected:NO];
         
-        if (!customEntryCell) {
-            NSLog(@"[WeChatTweak] Failed to create custom entry cell");
-            return;
-        }
+        if (!customEntryCell) return;
         
         // 添加cell到section
         SEL addCellSel = @selector(addCell:);
@@ -429,8 +405,6 @@ static int isRegister = 0;
             if (tableView) {
                 [tableView reloadData];
             }
-        } else {
-            NSLog(@"[WeChatTweak] Section does not respond to addCell");
         }
     } @catch (NSException *e) {
         NSLog(@"[WeChatTweak] Exception in addCustomEntryToSettingPage: %@", e);

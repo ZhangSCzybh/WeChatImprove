@@ -81,46 +81,6 @@ static void JiDeFriendStart(void) {
 }
 #undef JIDE_FRIEND_START
 
-static void JiDeDictionaryQuery(NSString *className, NSString *name,
-    CSClientGuardCapability capability, NSArray<NSString *> *keys) {
-    SEL selector = NSSelectorFromString(name);
-    __block IMP original = NULL;
-    IMP replacement = imp_implementationWithBlock(^id(id object) {
-        id result;
-        @try { result = ((id (*)(id, SEL))original)(object, selector); }
-        @catch (NSException *exception) {
-            if (CSClientGuardEvaluateCall(capability, NO))
-                CSClientGuardRecordOutcome(capability, CSClientGuardCallOriginalException);
-            @throw exception;
-        }
-        if (!CSClientGuardEvaluateCall(capability, NO)) return result;
-        if (![result isKindOfClass:NSDictionary.class]) {
-            CSClientGuardRecordOutcome(capability, CSClientGuardCallUnexpectedValue); return result;
-        }
-        @try {
-            NSMutableDictionary *filtered = [result mutableCopy];
-            if (filtered == result || ![filtered isKindOfClass:NSMutableDictionary.class]) {
-                CSClientGuardRecordOutcome(capability, CSClientGuardCallUnexpectedValue); return result;
-            }
-            [filtered removeObjectsForKeys:keys];
-            // Preserve the predecessor's mutability contract: some callers add
-            // their own fields to these reports after obtaining the result.
-            if ([result isKindOfClass:NSMutableDictionary.class]) {
-                CSClientGuardRecordOutcome(capability, CSClientGuardCallApplied); return filtered;
-            }
-            id immutable = [filtered copy];
-            if (![immutable isKindOfClass:NSDictionary.class] || [immutable isKindOfClass:NSMutableDictionary.class]) {
-                CSClientGuardRecordOutcome(capability, CSClientGuardCallUnexpectedValue); return result;
-            }
-            CSClientGuardRecordOutcome(capability, CSClientGuardCallApplied);
-            return immutable;
-        } @catch (__unused NSException *exception) {
-            CSClientGuardRecordOutcome(capability, CSClientGuardCallUnexpectedValue); return result;
-        }
-    });
-    CSClientGuardInstallHook(className, name, NO, "@@:", replacement, &original);
-}
-
 static void JiDeExperimentQuery(void) {
     SEL selector = NSSelectorFromString(@"getStringExpt:");
     __block IMP original = NULL;
@@ -141,10 +101,5 @@ void CSClientGuardInstallJiDeQueryHooks(void) {
         JiDeFriendSend();
         JiDeFriendStart();
     }
-    if (CSClientGuardShouldApply(CSClientGuardDeviceReport, NO))
-        JiDeDictionaryQuery(@"MMDeviceInfoManager", @"deviceEnvironmentReport", CSClientGuardDeviceReport,
-            @[@"provisioning_type", @"cert_valid", @"env_abnormal"]);
-    if (CSClientGuardShouldApply(CSClientGuardFingerprintData, NO))
-        JiDeDictionaryQuery(@"MMFPManager", @"generateFingerprint", CSClientGuardFingerprintData, @[@"jb_indicator"]);
     if (CSClientGuardShouldApply(CSClientGuardExperimentReports, NO)) JiDeExperimentQuery();
 }

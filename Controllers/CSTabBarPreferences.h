@@ -22,13 +22,20 @@ typedef NS_ENUM(NSInteger, CSTabBarStructure) {
     CSTabBarStructureCentered = 2,
 };
 
+typedef NS_ENUM(NSInteger, CSTabBarMaterial) {
+    CSTabBarMaterialStandard = 0,
+    CSTabBarMaterialLiquidGlass = 1,
+};
+
 static NSString * const kTabBarStyleEnabledKey = @"com.wechat.enhance.tabbar_style.enabled";
 static NSString * const kTabBarHideTextKey = @"com.wechat.enhance.tabbar_style.hide_text";
 static NSString * const kTabBarSwipeSwitchKey = @"com.wechat.enhance.tabbar_style.swipe_switch";
 static NSString * const kTabBarStructureKey = @"com.wechat.enhance.tabbar_style.structure";
+static NSString * const kTabBarMaterialKey = @"com.wechat.enhance.tabbar_style.material";
 static NSString * const kTabBarFunctionActionKey = @"com.wechat.enhance.tabbar_style.function_action";
 static NSString * const kTabBarFunctionGapKey = @"com.wechat.enhance.tabbar_style.function_gap";
 static NSString * const kTabBarFunctionSizeKey = @"com.wechat.enhance.tabbar_style.function_size";
+static NSString * const kTabBarFunctionBorderWidthKey = @"com.wechat.enhance.tabbar_style.function_border_width";
 static NSString * const kTabBarCenterButtonScaleKey = @"com.wechat.enhance.tabbar_style.center_button_scale";
 static NSString * const kTabBarFunctionBackgroundColorKey = @"com.wechat.enhance.tabbar_style.function_background_color";
 static NSString * const kTabBarFunctionBackgroundColorRedKey = @"com.wechat.enhance.tabbar_style.function_background_color.red";
@@ -100,8 +107,12 @@ static NSString * const CSTabBarPreferencesDidChange = @"com.wechat.enhance.tabb
 @interface CSTabBarPreferences : NSObject
 @property(nonatomic) BOOL enabled, hideText, swipeSwitch;
 @property(nonatomic) CSTabBarStructure structure;
+@property(nonatomic) CSTabBarMaterial material;
 @property(nonatomic, copy) NSString *functionAction;
 @property(nonatomic) CGFloat functionGap, functionSize, centerButtonScale;
+// Effective optional override; missing or invalid values preserve legacy custom
+// borders, otherwise use a thin centered outline or no separated outline.
+@property(nonatomic) CGFloat functionBorderWidth;
 // nil keeps the function key's native material or appearance-dependent icon color.
 // Loading either optional color never persists a default.
 @property(nonatomic, strong) UIColor *functionBackgroundColor;

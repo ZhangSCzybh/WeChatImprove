@@ -139,20 +139,51 @@ void CSClientGuardRunQueryTests(void) {
     method_setImplementation(environment, (IMP)QueryFixtureEnvironment);
     ClientCheckMgr *checks = [ClientCheckMgr new];
     @try {
-        // A vendor-only configuration must still wrap check entry points so its
-        // default scoped policy is reachable without another query capability.
-        QueryEnable(@[@"vendor_id"]);
-        QUERY_CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID, YES));
-        __block BOOL vendorScope = NO;
-        QueryCheckProbe = ^(__unused NSString *name, unsigned int sequence) {
-            QUERY_CHECK(sequence == UINT_MAX);
-            vendorScope = CSClientGuardShouldApply(CSClientGuardVendorID, YES);
-        };
-        [checks checkHookWithSeq:UINT_MAX];
-        QUERY_CHECK(vendorScope);
+        // Retired preferences cannot install query hooks, even when saved as on.
+        IMP originalCheck = class_getMethodImplementation(ClientCheckMgr.class, @selector(checkHookWithSeq:));
+        [defaults setBool:YES forKey:CSClientGuardPreferenceKey(@"vendor_id")];
+        [defaults setBool:YES forKey:CSClientGuardPreferenceKey(@"bundle_info")];
+        QueryEnable(@[]);
+        QUERY_CHECK(class_getMethodImplementation(ClientCheckMgr.class, @selector(checkHookWithSeq:)) == originalCheck);
+        QUERY_CHECK(method_getImplementation(environment) == (IMP)QueryFixtureEnvironment);
+
+        // Each strict query must be usable on its own. In particular, system
+        // IDFV must install check scope without the retired vendor preference.
+        NSArray *strictQueries = @[
+            @[@"system_vendor_id", @(CSClientGuardSystemVendorID)],
+            @[@"jailbreak_paths", @(CSClientGuardJailbreakPaths)],
+            @[@"url_schemes", @(CSClientGuardURLSchemes)],
+            @[@"extended_identity", @(CSClientGuardExtendedIdentity)],
+            @[@"device_summaries", @(CSClientGuardDeviceSummaries)]
+        ];
+        for (NSArray *row in strictQueries) {
+            CSClientGuardCapability capability = [row[1] unsignedLongLongValue];
+            QueryEnable(@[row[0]]);
+            QUERY_CHECK(!CSClientGuardShouldApply(capability, YES));
+            __block BOOL scoped = NO;
+            QueryCheckProbe = ^(__unused NSString *name, unsigned int sequence) {
+                QUERY_CHECK(sequence == UINT_MAX);
+                scoped = CSClientGuardShouldApply(capability, YES);
+            };
+            [checks checkHookWithSeq:UINT_MAX];
+            QUERY_CHECK(scoped);
+            QUERY_CHECK(!CSClientGuardShouldApply(capability, YES));
+        }
         QueryCheckProbe = nil;
 
-        NSArray *queries = @[@"environment", @"frameworks", @"provision_path", @"provision_read", @"bundle_info", @"receipt", @"images"];
+        // A retained query capability still establishes scope for check bodies.
+        QueryEnable(@[@"environment"]);
+        QUERY_CHECK(!CSClientGuardShouldApply(CSClientGuardEnvironment, YES));
+        __block BOOL environmentScope = NO;
+        QueryCheckProbe = ^(__unused NSString *name, unsigned int sequence) {
+            QUERY_CHECK(sequence == UINT_MAX);
+            environmentScope = CSClientGuardShouldApply(CSClientGuardEnvironment, YES);
+        };
+        [checks checkHookWithSeq:UINT_MAX];
+        QUERY_CHECK(environmentScope);
+        QueryCheckProbe = nil;
+
+        NSArray *queries = @[@"environment", @"frameworks", @"provision_path", @"provision_read", @"receipt", @"images"];
         QueryEnable(queries);
         IMP installedEnvironment = method_getImplementation(environment);
         CSClientGuardRefresh();
@@ -262,21 +293,17 @@ void CSClientGuardRunQueryTests(void) {
         NSString *otherInfo = [otherPath stringByAppendingPathComponent:@"Info.plist"];
         NSString *siriPath = [hostPath stringByAppendingPathComponent:@"siri.plist"];
         NSString *originalResource = [host pathForResource:@"Info" ofType:@"plist"];
-        QUERY_CHECK(CSClientGuardReplacementInfoPath() == nil);
-        uint64_t missingResourceBefore=LegacyQueryOutcome(CSClientGuardBundleInfo,CSClientGuardCallResourceUnavailable);
         CSClientGuardWithCheckScope(^{
             QUERY_CHECK([[host pathForResource:@"Info" ofType:@"plist"] isEqual:originalResource]);
             QUERY_CHECK([[NSDictionary dictionaryWithContentsOfFile:infoPath][@"view"] isEqual:@"original"]);
         });
-        QUERY_CHECK(LegacyQueryOutcome(CSClientGuardBundleInfo,CSClientGuardCallResourceUnavailable)==missingResourceBefore+2);
+        // A leftover replacement file is ignored and is never changed or removed.
         QUERY_CHECK([@{@"view":@"replacement", @"CFBundleShortVersionString":@"fixture-only"} writeToFile:siriPath atomically:YES]);
         CSClientGuardRefresh();
-        QUERY_CHECK([CSClientGuardReplacementInfoPath() isEqual:siriPath]);
         CSClientGuardWithCheckScope(^{
-            QUERY_CHECK([[host pathForResource:@"Info" ofType:@"plist"] isEqual:siriPath]);
-            QUERY_CHECK([[host pathForResource:@"Info.plist" ofType:nil] isEqual:siriPath]);
-            NSDictionary *filtered = [NSDictionary dictionaryWithContentsOfFile:infoPath];
-            QUERY_CHECK([filtered[@"view"] isEqual:@"replacement"]);
+            QUERY_CHECK([[host pathForResource:@"Info" ofType:@"plist"] isEqual:originalResource]);
+            QUERY_CHECK([[host pathForResource:@"Info.plist" ofType:nil] isEqual:originalResource]);
+            QUERY_CHECK([[NSDictionary dictionaryWithContentsOfFile:infoPath][@"view"] isEqual:@"original"]);
             QUERY_CHECK([[NSDictionary dictionaryWithContentsOfFile:otherInfo][@"view"] isEqual:@"original"]);
             QUERY_CHECK([[other pathForResource:@"Info" ofType:@"plist"] isEqual:otherInfo]);
             CSClientGuardWithoutOverrides(^{
@@ -286,9 +313,9 @@ void CSClientGuardRunQueryTests(void) {
         });
         QUERY_CHECK([[NSDictionary dictionaryWithContentsOfFile:infoPath][@"view"] isEqual:@"original"]);
         QUERY_CHECK([host.infoDictionary[@"view"] isEqual:@"original"]);
+        QUERY_CHECK([[NSDictionary dictionaryWithContentsOfFile:siriPath][@"view"] isEqual:@"replacement"]);
         QUERY_CHECK([@"not a property list" writeToFile:siriPath atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
         CSClientGuardRefresh();
-        QUERY_CHECK(CSClientGuardReplacementInfoPath() == nil);
         CSClientGuardWithCheckScope(^{ QUERY_CHECK([[host pathForResource:@"Info" ofType:@"plist"] isEqual:originalResource]); });
 
         NSURL *originalReceipt = host.appStoreReceiptURL, *otherReceipt = other.appStoreReceiptURL;
@@ -346,7 +373,7 @@ void CSClientGuardRunQueryTests(void) {
         });
         QUERY_CHECK(LegacyQueryMetric(CSClientGuardFrameworks,@"observed")==frameworkObserved);
         for(NSNumber *capability in @[@(CSClientGuardEnvironment),@(CSClientGuardFrameworks),@(CSClientGuardProvisionPath),
-            @(CSClientGuardProvisionRead),@(CSClientGuardBundleInfo),@(CSClientGuardReceipt),@(CSClientGuardChecks),@(CSClientGuardImages)]) {
+            @(CSClientGuardProvisionRead),@(CSClientGuardReceipt),@(CSClientGuardChecks),@(CSClientGuardImages)]) {
             NSDictionary *state=LegacyQueryState([capability unsignedLongLongValue]);
             QUERY_CHECK([state[@"observed"] unsignedLongLongValue]>0 && [state[@"applied"] unsignedLongLongValue]>0);
             QUERY_CHECK([state[@"observed"] unsignedLongLongValue]==[state[@"applied"] unsignedLongLongValue]+[state[@"fallback"] unsignedLongLongValue]);

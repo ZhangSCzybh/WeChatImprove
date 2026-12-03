@@ -1,6 +1,7 @@
 #import "../Controllers/CSBackupBootstrap.h"
 #import "CSTabBarNativeAdapter.h"
 #import "CSTabBarSwipeSwitcher.h"
+#import "CSTabBarSystemGlass.h"
 
 // Keep native navigation, badge content, keyboard handling and visibility decisions intact.
 %hook MMTabBar
@@ -181,7 +182,20 @@
 %end
 
 
+// Same scoped floating visual-provider entry point used by WCTabBarGlass.
+// Every unrelated system tab bar retains its original UIKit provider.
+%group CSNativeSystemGlassDesign
+%hook UITabBar
++ (Class)_visualProviderClassForTabBar:(UITabBar *)bar {
+    Class provider=[CSTabBarSystemGlass visualProviderClassForTabBar:bar];
+    if (provider) return provider;
+    return %orig;
+}
+%end
+%end
+
 %ctor {
+    if (@available(iOS 26.0, *)) { %init(CSNativeSystemGlassDesign); }
     CSBackupWhenReady(^{
         CSTabBarInstallObservers();
         CSTabBarSwipeInstallObservers();

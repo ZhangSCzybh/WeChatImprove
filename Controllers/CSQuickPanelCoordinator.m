@@ -5,14 +5,23 @@
 #import "CSQuickPanelGesturePolicy.h"
 #import "CSQuickPanelBackgroundView.h"
 #import "CSBackupBootstrap.h"
+#import "CSTabBarNativeAdapter.h"
+#import "CSTabBarSystemGlass.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/runtime.h>
 
 static char CSQuickPanelHomeBindingKey, CSQuickPanelChatBindingKey;
 
+static BOOL CSQPHasNativeClass(id object, Class expected) {
+    if (!expected) return NO;
+    for (Class cls=object_getClass(object);cls;cls=class_getSuperclass(cls)) if (cls==expected) return YES;
+    return NO;
+}
 static id CSQPObjectGetter(id object, NSString *name) {
     SEL selector=NSSelectorFromString(name);
-    NSMethodSignature *signature=[object methodSignatureForSelector:selector];
+    Method method=class_getInstanceMethod(object_getClass(object),selector);
+    if (!method) return nil;
+    NSMethodSignature *signature=[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
     if (!signature || signature.numberOfArguments!=2 || signature.methodReturnType[0]!='@') return nil;
     @try { return ((id (*)(id,SEL))[object methodForSelector:selector])(object,selector); }
     @catch (__unused NSException *exception) { return nil; }
@@ -37,8 +46,8 @@ static UIViewController *CSQPVisibleController(UIViewController *controller) {
         UIViewController *next=nil;
         if (controller.presentedViewController && !controller.presentedViewController.isBeingDismissed)
             next=controller.presentedViewController;
-        else if ([controller isKindOfClass:UINavigationController.class]) next=((UINavigationController *)controller).visibleViewController;
-        else if ([controller isKindOfClass:UITabBarController.class]) next=((UITabBarController *)controller).selectedViewController;
+        else if (CSQPHasNativeClass(controller,UINavigationController.class)) next=((UINavigationController *)controller).visibleViewController;
+        else if (CSQPHasNativeClass(controller,UITabBarController.class)) next=((UITabBarController *)controller).selectedViewController;
         else {
             id selected=CSQPObjectGetter(controller,@"selectedViewController");
             if ([selected isKindOfClass:UIViewController.class]) next=selected;
@@ -96,6 +105,24 @@ static BOOL CSQPActiveSource(UIViewController *source) {
 - (void)reset {[super reset];self.trackedTouch=nil;self.origin=CGPointZero;}
 @end
 
+// UIKit's native lens has its own private recognizers. Observe an upward
+// swipe alongside only those recognizers, without delaying horizontal tracking.
+static CSTabBarSystemGlass *CSQPSystemGlass(UIView *view) {
+    for (UIView *child in view.subviews) {
+        if (CSQPHasNativeClass(child,CSTabBarSystemGlass.class)) return (id)child;
+    }
+    return nil;
+}
+static BOOL CSQPIsNativeGlassGesture(UIView *bar, UIGestureRecognizer *gesture) {
+    CSTabBarSystemGlass *glass=CSQPSystemGlass(bar);
+    return glass && gesture.view && (gesture.view==glass || [gesture.view isDescendantOfView:glass]);
+}
+static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
+    BOOL handled=NO;
+    BOOL inside=CSTabBarContainsPoint((id)bar,point,&handled);
+    return handled ? inside : CGRectContainsPoint(bar.bounds,point);
+}
+
 @class CSQuickPanelGestureBinding;
 @interface CSQuickPanelOverlayViewController : UIViewController <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIView *backdrop, *card, *handle;
@@ -148,7 +175,7 @@ static BOOL CSQPActiveSource(UIViewController *source) {
     if (window.rootViewController.presentedViewController) return nil;
     UIViewController *tabOwner=CSQPViewOwner(self.targetView);
     Class legacy=NSClassFromString(@"MMTabBarController"), modern=NSClassFromString(@"WCTabBarController");
-    while (tabOwner && !((legacy && [tabOwner isKindOfClass:legacy]) || (modern && [tabOwner isKindOfClass:modern]))) tabOwner=tabOwner.parentViewController;
+    while (tabOwner && !(CSQPHasNativeClass(tabOwner,legacy) || CSQPHasNativeClass(tabOwner,modern))) tabOwner=tabOwner.parentViewController;
     if (!tabOwner) return nil;
     UIViewController *source=CSQPVisibleController(window.rootViewController) ?: CSQPViewOwner(self.targetView);
     Class chatClass=NSClassFromString(@"BaseMsgContentViewController");
@@ -162,7 +189,7 @@ static BOOL CSQPActiveSource(UIViewController *source) {
     CSQuickPanelTriggerLocations location=self.chat ? CSQuickPanelTriggerChat : CSQuickPanelTriggerHome;
     UIViewController *source=[self sourceController];
     if (!coordinator.enabled || !(coordinator.locations&location) || [coordinator overlayForWindow:source.viewIfLoaded.window] || !CSQPActiveSource(source)) return NO;
-    if (!self.chat) return CSQPViewVisible(self.targetView) && CGRectContainsPoint(self.targetView.bounds,[touch locationInView:self.targetView]);
+    if (!self.chat) return CSQPViewVisible(self.targetView) && CSQPHomePointInside(self.targetView,[touch locationInView:self.targetView]);
     // Resolve the current native text field each time, including rebuilt inputs.
     id tool=CSQPObjectGetter(source,@"toolView");
     id text=CSQPObjectGetter(tool,@"textView");
@@ -173,7 +200,11 @@ static BOOL CSQPActiveSource(UIViewController *source) {
     UIViewController *source=[self sourceController];
     return ![CSQuickPanelCoordinator.shared overlayForWindow:source.viewIfLoaded.window] && CSQPActiveSource(source);
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return !self.chat && gesture==self.recognizer && CSQPIsNativeGlassGesture(self.targetView,other);
+}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    if (!self.chat && CSQPIsNativeGlassGesture(self.targetView,other)) return NO;
     // Only native pans in this same trigger area wait for the directional decision.
     // Long presses (selection / close-friend title) retain their existing priority.
     if (![other isKindOfClass:UIPanGestureRecognizer.class] || [other isKindOfClass:UIScreenEdgePanGestureRecognizer.class]) return NO;
@@ -182,8 +213,13 @@ static BOOL CSQPActiveSource(UIViewController *source) {
     return [text isKindOfClass:UIView.class] && (other.view==text || [other.view isDescendantOfView:text]);
 }
 - (void)open:(CSQuickPanelSwipeRecognizer *)gesture {
-    if (gesture.state==UIGestureRecognizerStateRecognized)
-        [CSQuickPanelCoordinator.shared showFromController:[self sourceController] preview:NO];
+    if (gesture.state!=UIGestureRecognizerStateRecognized) return;
+    UIViewController *source=[self sourceController];
+    if (!CSQPActiveSource(source)) return;
+    // Cancel only after a real upward swipe wins. The native tab bar must not
+    // commit a late touch-up selection underneath the newly opened panel.
+    if (!self.chat) [CSQPSystemGlass(self.targetView) invalidateInteraction];
+    [CSQuickPanelCoordinator.shared showFromController:source preview:NO];
 }
 @end
 

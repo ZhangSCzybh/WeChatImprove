@@ -5,7 +5,6 @@
 // 定义NSUserDefaults的键
 static NSString * const kWCHideQRCodeEnabledKey = @"com.wechat.tweak.hide_qrcode_enabled";
 // 定义通知名称
-static NSString * const kWCSettingsChangedNotification = @"com.wechat.tweak.settings_changed";
 
 // 缓存设置状态的静态变量
 static BOOL gHideQRCodeEnabled = NO;
@@ -50,4 +49,4 @@ static void loadSettings() {
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
         %init;
     });
-} 
+}

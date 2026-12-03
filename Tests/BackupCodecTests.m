@@ -2,6 +2,11 @@
 #import "CSBackupCodec.h"
 static NSUInteger checks;
 static void Check(BOOL b,NSString *message) { checks++;if (!b) { fprintf(stderr,"FAIL: %s\n",message.UTF8String);exit(1); } }
+static NSData *SealHistorical(NSDictionary *snapshot) {
+    NSMutableDictionary *sealed=[snapshot mutableCopy];[sealed removeObjectForKey:@"integrity"];
+    sealed[@"integrity"]=[CSBackupCodec digest:sealed];
+    return [NSPropertyListSerialization dataWithPropertyList:sealed format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+}
 int main(void) { @autoreleasepool {
     NSDate *date=[NSDate dateWithTimeIntervalSince1970:1700000000];
     NSDictionary *profile=@{@"version":@1,@"customTabs":@[@{@"id":@"work",@"name":@"工作",@"members":@[@"friend"],@"created":date,@"updated":date}],@"presetNames":@{},@"tabOrder":@[@"work"],@"hiddenPresetTabs":@[],@"selectedTabID":@"work",@"filterDuplicates":@NO,@"legacyImported":@NO};
@@ -35,5 +40,41 @@ int main(void) { @autoreleasepool {
     Check(![CSBackupCodec encode:bad error:&error],@"deep structure rejected before hashing");
     NSMutableData *oversize=[NSMutableData dataWithLength:CSBackupMaximumFileSize+1];memcpy(oversize.mutableBytes,"bplist00",8);
     Check(![CSBackupCodec decode:oversize error:&error],@"oversized file rejected before parsing");
+    NSArray *retired=@[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",@"policy_completion",
+        @"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"];
+    NSMutableDictionary *historical=[s mutableCopy];NSMutableArray *historicalFields=[s[@"fields"] mutableCopy];
+    for(NSUInteger i=0;i<retired.count;i++){
+        NSMutableDictionary *field=[@{@"domain":@"standard",@"key":[@"com.wechat.enhance.client_guard." stringByAppendingString:retired[i]],@"present":i%2?@NO:@YES} mutableCopy];
+        if([field[@"present"] boolValue])field[@"value"]=@YES;
+        [historicalFields addObject:field];
+    }
+    historical[@"fields"]=historicalFields;
+    NSData *historicalBytes=SealHistorical(historical);
+    NSDictionary *decodedHistorical=[CSBackupCodec decode:historicalBytes error:&error];
+    Check(decodedHistorical!=nil,@"beta01 payload with all twelve retired fields remains importable");
+    Check([decodedHistorical[@"fields"] isEqual:historicalFields],@"decode preserves retired fields until original integrity has been checked");
+    Check([CSBackupCodec encode:decodedHistorical error:&error]!=nil,@"historical payload can be retained and re-exported without losing its signed field meaning");
+    NSMutableDictionary *changed=[NSPropertyListSerialization propertyListWithData:historicalBytes options:NSPropertyListMutableContainers format:NULL error:NULL];
+    changed[@"fields"][2][@"value"]=@NO;
+    NSData *changedBytes=[NSPropertyListSerialization dataWithPropertyList:changed format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    Check([CSBackupCodec decode:changedBytes error:&error]==nil&&[error.localizedDescription containsString:@"完整性"],@"tampering only a retired bool still fails original integrity");
+    changed=[NSPropertyListSerialization propertyListWithData:historicalBytes options:NSPropertyListMutableContainers format:NULL error:NULL];
+    [changed[@"fields"] removeObjectAtIndex:2];
+    changedBytes=[NSPropertyListSerialization dataWithPropertyList:changed format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    Check([CSBackupCodec decode:changedBytes error:&error]==nil,@"deleting an ignored retired field cannot bypass original integrity");
+    NSDictionary *oldField=historicalFields[2];
+    for(NSDictionary *mutation in @[@{@"domain":@"legacy"},@{@"present":@1},@{@"value":@2},@{@"value":@"YES"},
+        @{@"present":@NO},@{@"fallbackAsset":@"csbackup:0000000000000000000000000000000000000000000000000000000000000000"},
+        @{@"value":@"csbackup:0000000000000000000000000000000000000000000000000000000000000000"},
+        @{@"key":@"com.wechat.enhance.client_guard.bundle_info.extra"},@{@"key":@"CSAuthorizationStatus"}]){
+        NSMutableDictionary *field=[oldField mutableCopy];[field addEntriesFromDictionary:mutation];
+        bad=[s mutableCopy];bad[@"fields"]=@[field];
+        Check([CSBackupCodec decode:SealHistorical(bad) error:&error]==nil,@"retired compatibility rejects wrong domains, invalid booleans, resources and unrelated identities");
+    }
+    bad=[s mutableCopy];bad[@"fields"]=@[oldField,oldField];
+    Check([CSBackupCodec decode:SealHistorical(bad) error:&error]==nil,@"retired duplicate identities are rejected rather than silently deduplicated");
+    NSMutableDictionary *absent=[oldField mutableCopy];absent[@"present"]=@NO;[absent removeObjectForKey:@"value"];
+    bad=[s mutableCopy];bad[@"fields"]=@[absent];
+    Check([CSBackupCodec decode:SealHistorical(bad) error:&error]!=nil,@"retired explicit absence has no restore target but remains valid historical input");
     printf("Backup codec: %lu checks passed\n",(unsigned long)checks);
 }return 0; }

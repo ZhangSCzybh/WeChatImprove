@@ -1,7 +1,10 @@
 #import "CSTabBarPreviewView.h"
 #import "CSTabBarPreferences.h"
+#import "CSTabBarMaterialView.h"
 #import "CSTabBarGeometry.h"
+#import "CSTabBarSystemGlass.h"
 #import "CSQuickPanelPreferences.h"
+#import <QuartzCore/QuartzCore.h>
 
 static CGRect CSPreviewRect(CSTabBarRect rect) {
     return CGRectMake(rect.x, rect.y, rect.width, rect.height);
@@ -10,15 +13,17 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
 @interface CSTabBarPreviewView ()
 @property(nonatomic, strong) CSTabBarPreferences *preferences;
 @property(nonatomic, strong) UIView *sample;
-@property(nonatomic, strong) UIView *surface, *selection;
-@property(nonatomic, strong) UIVisualEffectView *material;
+@property(nonatomic, strong) UIView *surface;
+@property(nonatomic, strong) CSTabBarMaterialView *selection;
+@property(nonatomic, strong) CSTabBarMaterialView *material;
 @property(nonatomic, strong) UIView *functionSurface;
-@property(nonatomic, strong) UIVisualEffectView *functionMaterial;
+@property(nonatomic, strong) CSTabBarMaterialView *functionMaterial;
 @property(nonatomic, strong) UIImageView *functionImage;
 @property(nonatomic, strong) NSArray<UIButton *> *tabs;
 @property(nonatomic, strong) NSArray<UIImageView *> *icons;
 @property(nonatomic, strong) NSArray<UILabel *> *labels;
 @property(nonatomic) NSUInteger selectedIndex;
+@property(nonatomic, strong) CSTabBarSystemGlass *systemGlass;
 @end
 
 @implementation CSTabBarPreviewView
@@ -29,13 +34,13 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
         _sample=[UIView new];
         [self addSubview:_sample];
         _surface=[UIView new];
-        _material=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        _material=[CSTabBarMaterialView new];
         [_surface addSubview:_material];
         [_sample addSubview:_surface];
-        _selection=[UIView new]; _selection.userInteractionEnabled=NO;
+        _selection=[CSTabBarMaterialView new];
         [_surface addSubview:_selection];
         _functionSurface=[UIView new]; _functionSurface.userInteractionEnabled=NO;
-        _functionMaterial=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        _functionMaterial=[CSTabBarMaterialView new];
         [_functionSurface addSubview:_functionMaterial];
         _functionImage=[UIImageView new]; _functionImage.contentMode=UIViewContentModeScaleAspectFit;
         [_functionSurface addSubview:_functionImage];
@@ -52,19 +57,41 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
         }
         _tabs=tabs; _icons=icons; _labels=labels;
         self.accessibilityLabel=@"底栏样式预览";
+        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        for (NSString *name in @[UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+            UIAccessibilityReduceMotionStatusDidChangeNotification,UIApplicationWillResignActiveNotification,
+            UIApplicationDidBecomeActiveNotification,UISceneWillDeactivateNotification,UISceneDidActivateNotification,
+            NSProcessInfoThermalStateDidChangeNotification])
+            [center addObserver:self selector:@selector(materialEnvironmentChanged:) name:name object:nil];
     }
     return self;
 }
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)materialEnvironmentChanged:(__unused NSNotification *)notification {
+    void (^update)(void)=^{
+        [self.systemGlass invalidateInteraction];
+        [self setNeedsLayout];
+    };
+    if (NSThread.isMainThread) update();
+    else dispatch_async(dispatch_get_main_queue(),update);
+}
 - (void)updateWithPreferences:(CSTabBarPreferences *)preferences {
+    [self.systemGlass invalidateInteraction];
     self.preferences=preferences;
     [self setNeedsLayout];
 }
 - (void)selectTab:(UIButton *)sender {
-    self.selectedIndex=sender.tag;
+    if (sender.tag<0 || (NSUInteger)sender.tag>=self.tabs.count) return;
+    self.selectedIndex=(NSUInteger)sender.tag;
     [self setNeedsLayout];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
+    [self setNeedsLayout];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) [self.systemGlass invalidateInteraction];
     [self setNeedsLayout];
 }
 - (void)layoutSubviews {
@@ -101,9 +128,10 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
     self.surface.frame=main; self.material.frame=self.surface.bounds;
     CGFloat radius=p.borderStyle==0 ? main.size.height/2 : MIN(p.cornerRadius,main.size.height/2);
     self.surface.layer.cornerRadius=radius;
-    self.material.layer.cornerRadius=radius; self.material.clipsToBounds=YES;
-    self.material.hidden=p.backgroundColor!=nil;
-    self.surface.backgroundColor=p.backgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor;
+    [self.material applyMaterial:p.material cornerRadius:radius traitCollection:self.traitCollection];
+    BOOL glass=p.material==CSTabBarMaterialLiquidGlass;
+    self.material.hidden=!glass && p.backgroundColor!=nil;
+    self.surface.backgroundColor=glass ? UIColor.clearColor : (p.backgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor);
     self.surface.layer.borderColor=[p.borderColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     self.surface.layer.borderWidth=p.borderColor ? p.borderWidth : 0;
     UIColor *active=p.selectedIconColor ?: UIColor.systemGreenColor;
@@ -131,21 +159,83 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
     }
     BOOL underline=p.clickEffect==CSTabBarClickEffectUnderline;
     self.selection.hidden=p.clickEffect==CSTabBarClickEffectNone;
-    self.selection.backgroundColor=p.indicatorColor ?: [UIColor colorWithWhite:self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark ? 1 : 0 alpha:.10];
-    if (underline) self.selection.frame=CGRectMake(CGRectGetMidX(selectedSlot)-12,main.size.height-5,24,3);
-    else self.selection.frame=CGRectInset(selectedSlot,4,4);
+    self.selection.frame=underline ? CGRectMake(CGRectGetMidX(selectedSlot)-12,main.size.height-5,24,3) : CGRectInset(selectedSlot,4,4);
     self.selection.layer.cornerRadius=underline ? 1.5 : MIN(radius,CGRectGetHeight(self.selection.bounds)/2);
+    CSTabBarMaterial selectionMaterial=p.clickEffect==CSTabBarClickEffectCapsule ? p.material : CSTabBarMaterialStandard;
+    [self.selection applySelectionMaterial:selectionMaterial cornerRadius:self.selection.layer.cornerRadius
+        traitCollection:self.traitCollection color:p.indicatorColor];
+    // The supported path is a real UIKit UITabBar using the same native
+    // floating provider as WCTabBarGlass. UIKit owns its lens and interactions.
+    BOOL nativeGlass=glass && p.clickEffect==CSTabBarClickEffectCapsule && [CSTabBarSystemGlass isAvailable];
+    self.surface.hidden=nativeGlass;
+    for (UIButton *tab in self.tabs) tab.hidden=nativeGlass;
+    if (nativeGlass) {
+        if (!self.systemGlass) {
+            self.systemGlass=[CSTabBarSystemGlass new];
+            __weak typeof(self) weakSelf=self;
+            self.systemGlass.contentLayoutHandler=^{ [weakSelf setNeedsLayout]; };
+            self.systemGlass.selectionHandler=^(NSUInteger nativeIndex) {
+                typeof(self) strongSelf=weakSelf;
+                if (!strongSelf) return;
+                BOOL centered=strongSelf.preferences.structure==CSTabBarStructureCentered;
+                if (centered && nativeIndex==2) return;
+                NSUInteger index=centered && nativeIndex>2 ? nativeIndex-1 : nativeIndex;
+                if (index>=strongSelf.tabs.count) return;
+                strongSelf.selectedIndex=index;
+                [strongSelf setNeedsLayout];
+            };
+        }
+        if (self.systemGlass.superview!=self.sample) [self.sample addSubview:self.systemGlass];
+        self.systemGlass.frame=main;
+        UIWindowScene *scene=self.window.windowScene;
+        self.systemGlass.userInteractionEnabled=UIApplication.sharedApplication.applicationState==UIApplicationStateActive &&
+            (!scene || scene.activationState==UISceneActivationStateForegroundActive);
+        NSMutableArray<UITabBarItem *> *nativeItems=[NSMutableArray array];
+        BOOL centered=p.structure==CSTabBarStructureCentered;
+        for (NSUInteger i=0;i<4;i++) {
+            if (centered && i==2) {
+                UITabBarItem *spacer=[UITabBarItem new];
+                spacer.enabled=NO;
+                spacer.isAccessibilityElement=NO;
+                [nativeItems addObject:spacer];
+            }
+            NSString *title=[p titleAtIndex:i] ?: titles[i];
+            UIImage *customNormal=[p iconAtIndex:i selected:NO], *customSelected=[p iconAtIndex:i selected:YES];
+            UIImage *normal=customNormal ? [customNormal imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] : [UIImage systemImageNamed:symbols[i]];
+            UIImage *selected=customSelected ? [customSelected imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal] : [UIImage systemImageNamed:selectedSymbols[i]];
+            UITabBarItem *item=[[UITabBarItem alloc] initWithTitle:title image:normal selectedImage:selected];
+            item.accessibilityLabel=[NSString stringWithFormat:@"预览%@",title];
+            [nativeItems addObject:item];
+        }
+        NSUInteger selected=centered && self.selectedIndex>=2 ? self.selectedIndex+1 : self.selectedIndex;
+        [self.systemGlass updateWithItems:nativeItems selectedIndex:selected hideTitles:p.hideText tintColor:active];
+    } else if (self.systemGlass) {
+        [self.systemGlass invalidateInteraction];
+        [self.systemGlass removeFromSuperview];
+        self.systemGlass=nil;
+    }
     self.functionSurface.hidden=p.structure==CSTabBarStructureClassic;
-    self.functionSurface.frame=CSPreviewRect(layout.actionRect);
+    CGRect functionFrame=CSPreviewRect(layout.actionRect);
+    if (self.systemGlass && functionFrame.size.width>0) {
+        [self.systemGlass layoutIfNeeded];
+        CGRect row=[self.systemGlass convertRect:self.systemGlass.itemContentRect toView:self.sample];
+        functionFrame.origin.y=CGRectGetMidY(row)-functionFrame.size.height/2;
+        if (p.structure==CSTabBarStructureCentered && self.systemGlass.itemFrames.count==5) {
+            CGRect middle=[self.systemGlass convertRect:self.systemGlass.itemFrames[2].CGRectValue toView:self.sample];
+            functionFrame.origin.x=CGRectGetMidX(middle)-functionFrame.size.width/2;
+        }
+    }
+    self.functionSurface.frame=functionFrame;
     self.functionMaterial.frame=self.functionSurface.bounds;
     CGFloat actionRadius=MIN(CGRectGetWidth(self.functionSurface.bounds),CGRectGetHeight(self.functionSurface.bounds))/2;
     self.functionSurface.layer.cornerRadius=actionRadius;
-    self.functionMaterial.layer.cornerRadius=actionRadius; self.functionMaterial.clipsToBounds=YES;
-    self.functionMaterial.hidden=p.functionBackgroundColor!=nil;
-    self.functionSurface.backgroundColor=p.functionBackgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor;
+    self.functionMaterial.edgeHighlightWidth=p.functionBorderWidth;
+    [self.functionMaterial applyMaterial:p.material cornerRadius:actionRadius traitCollection:self.traitCollection];
+    self.functionMaterial.hidden=!glass && p.functionBackgroundColor!=nil;
+    self.functionSurface.backgroundColor=glass ? UIColor.clearColor : (p.functionBackgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor);
     BOOL centered=p.structure==CSTabBarStructureCentered;
     BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
-    self.functionSurface.layer.borderWidth=p.borderColor ? p.borderWidth : (centered ? 1.25 : 0);
+    self.functionSurface.layer.borderWidth=p.functionBorderWidth;
     UIColor *functionOutline=p.borderColor ?: [UIColor colorWithWhite:dark ? 1 : 0 alpha:.18];
     self.functionSurface.layer.borderColor=[functionOutline resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     self.functionImage.image=[UIImage systemImageNamed:[CSQuickPanelPreferences symbolNameForActionIdentifier:p.functionAction] ?: @"qrcode.viewfinder"];

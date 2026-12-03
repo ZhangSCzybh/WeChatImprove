@@ -382,18 +382,19 @@ static NSMapTable<NSString *,CSAIReplyDiskState *> *CSAIStoreDiskStates(void) {
     });
     if(error)*error=failure;return success;
 }
-// Only offline tools and host regression fixtures use these blocking compatibility methods.
+- (BOOL)hasHandledMessageID:(NSString *)identifier {@synchronized(self){NSDate *date=self.state[@"handled"][identifier];return date && [date timeIntervalSinceNow]>=-7*86400;}}
+#if !TARGET_OS_IPHONE
 - (BOOL)load {__block BOOL result;CSAIStoreSync(^{result=[self loadOnQueue:NULL];});return result;}
 - (BOOL)saveConfiguration:(NSDictionary *)configuration error:(NSError **)error {
     NSDictionary *snapshot=ImmutablePropertyList(configuration);__block BOOL result;__block NSError *failure=nil;
     CSAIStoreSync(^{result=[self saveOnQueue:snapshot expected:nil error:&failure];});if(error)*error=failure;
     if(result)[NSNotificationCenter.defaultCenter postNotificationName:CSAIReplyConfigurationDidChange object:self];return result;
 }
-- (BOOL)hasHandledMessageID:(NSString *)identifier {@synchronized(self){NSDate *date=self.state[@"handled"][identifier];return date && [date timeIntervalSinceNow]>=-7*86400;}}
 - (BOOL)claimMessageIDs:(NSArray<NSString *> *)identifiers error:(NSError **)error {
     NSArray *snapshot=ImmutablePropertyList(identifiers);__block BOOL result;__block NSError *failure=nil;CSAIStoreSync(^{result=[self claimOnQueue:snapshot error:&failure];});if(error)*error=failure;return result;
 }
 - (BOOL)appendHistory:(NSDictionary *)record error:(NSError **)error {
     NSDictionary *snapshot=ImmutablePropertyList(record);__block BOOL result;__block NSError *failure=nil;CSAIStoreSync(^{result=[self historyOnQueue:snapshot immediate:YES error:&failure];});if(error)*error=failure;return result;
 }
+#endif
 @end

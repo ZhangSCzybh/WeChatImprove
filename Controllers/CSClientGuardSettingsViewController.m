@@ -190,7 +190,7 @@
     else if(![state[@"resourceReady"] boolValue])[status addObject:state[@"resourceStatus"]?:@"资源未就绪"];
     else [status addObject:state[@"installation"]?:@"等待接口检查"];
     if([state[@"scopedQuery"] boolValue])
-        [status addObject:CSClientGuardSetting(CSClientGuardScopedKey)?@"限定同步检查范围":@"查询范围已扩大"];
+        [status addObject:([state[@"strictScope"] boolValue] || CSClientGuardSetting(CSClientGuardScopedKey))?@"限定同步检查范围":@"查询范围已扩大"];
     NSArray<NSString *> *dependencies=state[@"dependencies"];
     if(dependencies.count){
         BOOL paired=NO;
@@ -212,10 +212,10 @@
     for(NSDictionary *state in states)byIdentifier[state[@"identifier"]]=state;
     NSMutableArray<NSDictionary *> *sections=[NSMutableArray arrayWithObject:@{
         @"header":@"总开关与范围",
-        @"footer":@"总开关与各项能力默认关闭。“仅检查期间生效”只限定环境、资源与设备标识查询；本地风险、专用上报和证书能力在各自指定接口独立生效。诊断中的“刷新重检”会重新检查接口、资源及停用标记。",
+        @"footer":@"总开关与各项能力默认关闭。“仅检查期间生效”控制基础环境与资源查询；越狱路径、工具 Scheme、扩展标识及设备摘要始终限定同步检查范围。其他能力在各自指定接口独立生效。诊断中的“刷新重检”会重新检查接口、资源及停用标记。",
         @"rows":@[
             @{@"title":@"启用防封检测",@"key":CSClientGuardEnabledKey,@"detail":@"开启已选择的能力；关闭后后续调用恢复原链路。",@"enabled":@(CSClientGuardSetting(CSClientGuardEnabledKey))},
-            @{@"title":@"仅检查期间生效",@"key":CSClientGuardScopedKey,@"detail":@"仅限定环境、资源和设备标识查询；关闭后扩大这些查询的作用范围。",@"enabled":@(CSClientGuardSetting(CSClientGuardScopedKey))}
+            @{@"title":@"仅检查期间生效",@"key":CSClientGuardScopedKey,@"detail":@"控制基础环境与资源查询；关闭后扩大这些基础查询范围，标识与路径能力仍限定检查范围。",@"enabled":@(CSClientGuardSetting(CSClientGuardScopedKey))}
         ]
     }];
     NSMutableDictionary *group=nil;

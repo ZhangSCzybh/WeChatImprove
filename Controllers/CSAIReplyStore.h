@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSNotificationName const CSAIReplyConfigurationDidChange;
 FOUNDATION_EXPORT NSString *const CSAIReplyBackupDomain;
@@ -39,13 +40,15 @@ typedef void (^CSAIReplyStoreCompletion)(BOOL success, NSError * _Nullable error
 /// Background backup boundary: drains accepted history before revision capture.
 /// Refuses main-thread callers rather than blocking UI on disk I/O.
 + (BOOL)flushPendingHistory:(NSError **)error;
+- (BOOL)hasHandledMessageID:(NSString *)identifier;
+#if !TARGET_OS_IPHONE
 /// Synchronous compatibility APIs for offline tools/tests, never production UI.
 - (BOOL)load;
 - (BOOL)saveConfiguration:(NSDictionary *)configuration error:(NSError **)error;
-- (BOOL)hasHandledMessageID:(NSString *)identifier;
 /// Durably reserves all identities before network work; duplicates fail without mutation.
 - (BOOL)claimMessageIDs:(NSArray<NSString *> *)identifiers error:(NSError **)error;
 - (BOOL)appendHistory:(NSDictionary *)record error:(NSError **)error;
+#endif
 + (nullable NSDictionary *)readStateAtURL:(NSURL *)url account:(NSString *)account error:(NSError **)error;
 + (BOOL)replaceState:(nullable NSDictionary *)state atURL:(NSURL *)url account:(NSString *)account error:(NSError **)error;
 @end

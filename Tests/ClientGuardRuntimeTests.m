@@ -1,9 +1,10 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import "CSClientGuard.h"
+#import "CSClientGuardInterfaceRegistry.h"
 #include <stdbool.h>
 
-static NSUInteger Assertions,HookCount,BlockCalls,InstallCalls,MonitoringCalls,SafeCalls,VendorCalls;
+static NSUInteger Assertions,HookCount,BlockCalls,InstallCalls,MonitoringCalls,SafeCalls,VendorCalls,DiagnosticCalls;
 static int LastMonitoring;
 #define CHECK(c) do { Assertions++;if(!(c)){NSLog(@"ClientGuard FAIL %d: %s",__LINE__,#c);exit(1);} } while(0)
 @interface CSGuardBlockFixture : NSObject
@@ -26,10 +27,10 @@ static int LastMonitoring;
 @implementation CSGuardSafeFixture
 - (bool)shouldEnterSafeMode {SafeCalls++;return true;}
 @end
-@interface QIDevice : NSObject
+@interface CSGuardDeviceFixture : NSObject
 - (id)identifierForVendor;
 @end
-@implementation QIDevice
+@implementation CSGuardDeviceFixture
 - (id)identifierForVendor {VendorCalls++;return [[NSUUID alloc]initWithUUIDString:@"11111111-1111-1111-1111-111111111111"];}
 @end
 @interface CSGuardInvalidFixture : NSObject
@@ -50,7 +51,10 @@ static signed char CharInstall(id object,SEL selector){(void)object;(void)select
 static signed char CharSafe(id object,SEL selector){(void)object;(void)selector;SafeCalls++;return 1;}
 static void BoolMonitoring(id object,SEL selector,bool value){(void)object;(void)selector;MonitoringCalls++;LastMonitoring=value?1:0;}
 static bool ClassOnlyEnvironmentCheck(id object,SEL selector){(void)object;(void)selector;return true;}
-static double IncompatibleFingerprint(id object,SEL selector){(void)object;(void)selector;return 1.5;}
+static double IncompatibleBasicData(id object,SEL selector){(void)object;(void)selector;return 1.5;}
+static void DiagnosticOriginal(__unused id object,__unused SEL selector){DiagnosticCalls++;}
+static id DiagnosticCollection(__unused id object,__unused SEL selector,__unused id scene){return @"{}";}
+
 static BOOL BooleanCall(id object,SEL selector,BOOL charMode) {
     return charMode?((signed char(*)(id,SEL))objc_msgSend)(object,selector)!=0:((bool(*)(id,SEL))objc_msgSend)(object,selector);
 }
@@ -69,6 +73,11 @@ static NSDictionary *State(NSString *identifier) {
     for(NSDictionary *state in CSClientGuardCapabilityStates())if([state[@"identifier"] isEqual:identifier])return state;
     return nil;
 }
+static NSDictionary *InterfaceState(NSString *identifier,NSString *identity) {
+    for(NSDictionary *record in State(identifier)[@"interfaceStates"])
+        if([record[@"identity"] isEqual:identity])return record;
+    return nil;
+}
 static void DrainRefreshQueue(void) {
     __block BOOL done=NO;dispatch_async(dispatch_get_main_queue(),^{done=YES;});
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
@@ -77,14 +86,16 @@ static void DrainRefreshQueue(void) {
     CHECK(done);
 }
 
+static id ScopedIdentifier(id device) {
+    __block id value;CSClientGuardWithCheckScope(^{value=[device identifierForVendor];});return value;
+}
 int main(int argc,const char **argv) { @autoreleasepool {
     BOOL charMode=argc>1 && strcmp(argv[1],"--char")==0;
-    // Existing method replacement preserves its original type encoding. Create
-    // real host subclasses and add each selected ABI before registering them.
     Class blockHost=objc_allocateClassPair(CSGuardBlockFixture.class,"WCCrashBlockMonitorPlugin",0);
     Class crashHost=objc_allocateClassPair(CSGuardCrashFixture.class,"KSCrash",0);
     Class safeHost=objc_allocateClassPair(CSGuardSafeFixture.class,"MMSafeModeMgr",0);
-    CHECK(blockHost && crashHost && safeHost);
+    Class systemHost=objc_allocateClassPair(CSGuardDeviceFixture.class,"UIDevice",0);
+    CHECK(blockHost && crashHost && safeHost && systemHost);
     CHECK(class_addMethod(blockHost,@selector(start),charMode?(IMP)CharStart:
         method_getImplementation(class_getInstanceMethod(CSGuardBlockFixture.class,@selector(start))),charMode?"c@:":"B@:"));
     CHECK(class_addMethod(crashHost,@selector(install),charMode?(IMP)CharInstall:
@@ -93,7 +104,7 @@ int main(int argc,const char **argv) { @autoreleasepool {
         method_getImplementation(class_getInstanceMethod(CSGuardSafeFixture.class,@selector(shouldEnterSafeMode))),charMode?"c@:":"B@:"));
     CHECK(class_addMethod(crashHost,@selector(setMonitoring:),charMode?(IMP)BoolMonitoring:
         method_getImplementation(class_getInstanceMethod(CSGuardCrashFixture.class,@selector(setMonitoring:))),charMode?"v@:B":"v@:i"));
-    objc_registerClassPair(blockHost);objc_registerClassPair(crashHost);objc_registerClassPair(safeHost);
+    objc_registerClassPair(blockHost);objc_registerClassPair(crashHost);objc_registerClassPair(safeHost);objc_registerClassPair(systemHost);
     CHECK(strcmp(method_getTypeEncoding(class_getInstanceMethod(blockHost,@selector(start))),charMode?"c@:":"B@:")==0);
     CHECK(strcmp(method_getTypeEncoding(class_getInstanceMethod(crashHost,@selector(install))),charMode?"c@:":"B@:")==0);
     CHECK(strcmp(method_getTypeEncoding(class_getInstanceMethod(safeHost,@selector(shouldEnterSafeMode))),charMode?"c@:":"B@:")==0);
@@ -102,237 +113,228 @@ int main(int argc,const char **argv) { @autoreleasepool {
     NSUserDefaults *defaults=[[NSUserDefaults alloc]initWithSuiteName:suite];[defaults removePersistentDomainForName:suite];
     NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:suite] isDirectory:YES];
     CHECK([NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]);
-    CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,root);
+    NSString *hostPath=[root URLByAppendingPathComponent:@"Host.app"].path;
+    CSClientGuardUseTestDefaults(defaults,hostPath,root);
     CHECK(CSClientGuardSetting(CSClientGuardScopedKey));CHECK(!CSClientGuardSetting(CSClientGuardEnabledKey));
-    CHECK(CSClientGuardOptions().count==28);
-    for(NSDictionary *row in CSClientGuardOptions())CHECK(!CSClientGuardSetting(CSClientGuardPreferenceKey(row[@"identifier"])));
+    CHECK(CSClientGuardOptions().count==CSClientGuardActiveCapabilityCount && CSClientGuardActiveCapabilityCount==25);
+    CHECK(CSClientGuardCapabilitySlotCount==37 && CSClientGuardSystemVendorID==(1ULL<<36));
+    NSDictionary *retired=@{@"bundle_info":@(1ULL<<4),@"vendor_id":@(1ULL<<8),@"device_report":@(1ULL<<14),
+        @"fingerprint_data":@(1ULL<<15),@"risk_results":@(1ULL<<17),@"policy_completion":@(1ULL<<18),
+        @"device_reports":@(1ULL<<20),@"safety_reports":@(1ULL<<21),@"behavior_reports":@(1ULL<<22),
+        @"detection_reports":@(1ULL<<24),@"tls_trust":@(1ULL<<26),@"tls_pinning":@(1ULL<<27)};
+    uint64_t retiredMask=0,activeMask=0;
+    for(NSNumber *number in retired.allValues)retiredMask|=number.unsignedLongLongValue;
+    NSMutableSet *registeredIdentities=[NSMutableSet set];
+    for(NSDictionary *entry in CSClientGuardAllInterfaces()) {
+        CHECK([entry[@"identity"] length]>0 && [entry[@"encodings"] count]>0 && [entry[@"capability"] unsignedLongLongValue]>0);
+        CHECK(([entry[@"capability"] unsignedLongLongValue]&retiredMask)==0);
+        CHECK(![registeredIdentities containsObject:entry[@"identity"]]);[registeredIdentities addObject:entry[@"identity"]];
+    }
+    for(NSDictionary *option in CSClientGuardOptions()) {
+        uint64_t capability=[option[@"capability"] unsignedLongLongValue];
+        CHECK((capability&retiredMask)==0 && !(activeMask&capability));activeMask|=capability;
+        CHECK(retired[option[@"identifier"]]==nil);
+        CHECK(!CSClientGuardSetting(CSClientGuardPreferenceKey(option[@"identifier"])));
+        NSArray *entries=CSClientGuardInterfacesForCapability(capability);
+        CHECK(entries.count==[option[@"interfaces"] count] && entries.count>0);
+        for(NSDictionary *entry in entries)CHECK([option[@"interfaces"] containsObject:entry[@"identity"]]);
+        NSDictionary *state=State(option[@"identifier"]);
+        CHECK([state[@"installableInterfaces"] unsignedIntegerValue]+[state[@"diagnosticInterfaces"] unsignedIntegerValue]==[state[@"totalInterfaces"] unsignedIntegerValue]);
+        for(NSDictionary *record in state[@"interfaceStates"])if([record[@"diagnosticOnly"] boolValue]) {
+            CHECK([record[@"installationCode"] isEqual:@"diagnostic-only"] && ![record[@"installed"] boolValue]);
+            CHECK([record[@"status"] isEqual:record[@"contract"]]);
+        }
+    }
+    CHECK(__builtin_popcountll(activeMask)==CSClientGuardActiveCapabilityCount);
+    for(NSString *identity in @[@"-[QIDevice identifierForVendor]",@"-[MMDeviceInfoManager deviceEnvironmentReport]",
+        @"-[MMFPManager generateFingerprint]",@"-[MMAccountSafeManager checkAccountRiskLevel:]",@"-[MMAccountSafeManager currentRiskLevel]",
+        @"-[MMAccountSafeManager syncSafetyPolicy:completion:]",@"-[MMFPManager reportDeviceToken:]",@"-[MMFPManager uploadFingerprintData:channel:]",
+        @"-[MMAccountSafeManager uploadSafetyLog:]",@"-[MMBehaviorAnalytics reportAbnormalBehavior:]",@"-[MMBehaviorAnalytics flushSecurityEvents]",
+        @"-[HMDTManager reportDetectionData:channel:]",@"-[MMSecureTransport evaluateServerTrust:forDomain:]",
+        @"-[MMSecureTransport pinnedCertificates]",@"-[MMSecureTransport shouldPinRemoteCert:]"])
+        CHECK(CSClientGuardInterfaceForIdentity(identity)==nil);
+    CHECK(!CSClientGuardEvaluateCall((CSClientGuardCapability)(1ULL<<62),NO));
+    CHECK(!CSClientGuardEvaluateCall((CSClientGuardCapability)(1ULL<<63),NO));
     CSClientGuardStart();CHECK(HookCount==0);
+    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"]==nil);
+    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_advertising_uuid"]==nil);
+    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_device_uuid"]==nil);
     CHECK([CSClientGuardDiagnosticSummary() containsString:@"配置总开关：关闭"]);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"实际干预策略：已停用"]);
-    [defaults setBool:YES forKey:CSClientGuardEnabledKey];CSClientGuardRefresh();
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"配置总开关：开启"]);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"实际干预策略：已发布 0 项能力"]);
-    [defaults setBool:NO forKey:CSClientGuardEnabledKey];CSClientGuardRefresh();
+    // Historical settings are deliberately retained, but cannot publish a bit,
+    // install an interface, produce a state row, or count as configured choices.
+    for(NSString *identifier in retired)[defaults setBool:YES forKey:CSClientGuardPreferenceKey(identifier)];
+    Configure(defaults,@[],NO);CHECK(HookCount==0);
+    for(NSString *identifier in retired) {
+        CSClientGuardCapability capability=[retired[identifier] unsignedLongLongValue];
+        CHECK(State(identifier)==nil && CSClientGuardInterfacesForCapability(capability).count==0);
+        CHECK(!CSClientGuardShouldApply(capability,NO) && !CSClientGuardEvaluateCall(capability,NO));
+        CSClientGuardWithCheckScope(^{CHECK(!CSClientGuardShouldApply(capability,YES) && !CSClientGuardEvaluateCall(capability,YES));});
+        CSClientGuardSetSetting(CSClientGuardPreferenceKey(identifier),NO);
+        CHECK([[defaults objectForKey:CSClientGuardPreferenceKey(identifier)] isEqual:@YES]);
+    }
+    CHECK([CSClientGuardDiagnosticSummary() containsString:@"目录 25 项，配置开启 0 项，策略发布 0 项"]);
+    CHECK([CSClientGuardDiagnosticSummary() rangeOfString:@"siri.plist"].location==NSNotFound);
     CSClientGuardSetSetting(@"not-a-guard-setting",YES);CHECK(![defaults objectForKey:@"not-a-guard-setting"]);
     [defaults setObject:@"YES" forKey:CSClientGuardEnabledKey];CSClientGuardRefresh();CHECK(HookCount==0);
     [defaults setObject:@2 forKey:CSClientGuardEnabledKey];CSClientGuardRefresh();CHECK(HookCount==0);
-    [defaults setBool:NO forKey:CSClientGuardEnabledKey];
     [defaults setObject:@"invalid" forKey:CSClientGuardScopedKey];CHECK(CSClientGuardSetting(CSClientGuardScopedKey));
-    [defaults setBool:YES forKey:CSClientGuardEnabledKey];
-    [defaults setBool:YES forKey:CSClientGuardPreferenceKey(@"environment")];
+    [defaults setBool:YES forKey:CSClientGuardEnabledKey];[defaults setBool:YES forKey:CSClientGuardPreferenceKey(@"environment")];
     __block NSUInteger preparationCalls=0;
     CSClientGuardBeforeRefreshResourcesForTesting(^{
-        preparationCalls++;
-        dispatch_sync(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{CSClientGuardSetSetting(CSClientGuardEnabledKey,NO);});
+        preparationCalls++;dispatch_sync(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{CSClientGuardSetSetting(CSClientGuardEnabledKey,NO);});
     });
-    CSClientGuardRefresh();CHECK(preparationCalls==1);CHECK(!CSClientGuardSetting(CSClientGuardEnabledKey));
-    CHECK(!CSClientGuardShouldApply(CSClientGuardEnvironment,NO));CHECK(HookCount==0);
-
+    CSClientGuardRefresh();CHECK(preparationCalls==1 && !CSClientGuardSetting(CSClientGuardEnabledKey));
+    CHECK(!CSClientGuardShouldApply(CSClientGuardEnvironment,NO) && HookCount==0);
     CSClientGuardRunQueryTests();
-    // Query tests use their own isolated store and host resources. Return to this suite.
-    CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,root);
-    Configure(defaults,@[@"crash_block",@"crash_monitor",@"safe_mode",@"vendor_id"],NO);
+    CSClientGuardUseTestDefaults(defaults,hostPath,root);
+    Configure(defaults,@[@"crash_block",@"crash_monitor",@"safe_mode",@"system_vendor_id"],NO);
     NSUInteger installed=HookCount;CSClientGuardRefresh();CHECK(HookCount==installed);
-    id block=[blockHost new],crash=[crashHost new],safe=[safeHost new],device=[QIDevice new];
-    CHECK(BooleanCall(block,@selector(start),charMode));CHECK(BlockCalls==0);
-    CHECK(BooleanCall(crash,@selector(install),charMode));CHECK(InstallCalls==0);
+    id block=[blockHost new],crash=[crashHost new],safe=[safeHost new],device=[systemHost new];
+    CHECK(BooleanCall(block,@selector(start),charMode) && BlockCalls==0);
+    CHECK(BooleanCall(crash,@selector(install),charMode) && InstallCalls==0);
     SetMonitoring(crash,charMode,7);CHECK(MonitoringCalls==0);
-    CHECK(!BooleanCall(safe,@selector(shouldEnterSafeMode),charMode));CHECK(SafeCalls==0);
-    NSUUID *identifier=[device identifierForVendor];CHECK([identifier isKindOfClass:NSUUID.class]);CHECK(VendorCalls==0);
+    CHECK(!BooleanCall(safe,@selector(shouldEnterSafeMode),charMode) && SafeCalls==0);
+    CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
+    NSUInteger vendorBefore=VendorCalls;
+    NSUUID *identifier=ScopedIdentifier(device);
+    CHECK([identifier isKindOfClass:NSUUID.class] && VendorCalls==vendorBefore+1);
     CHECK(![identifier.UUIDString isEqual:@"11111111-1111-1111-1111-111111111111"]);
-    CHECK([[device identifierForVendor] isEqual:identifier]);CSClientGuardRefresh();CHECK([[device identifierForVendor] isEqual:identifier]);
-    CHECK([defaults objectForKey:@"RG_FAKE_IDFV"]==nil);
-    CHECK([defaults objectForKey:@"com.wechat.enhance.backup.installationID"]==nil);
-    CHECK([CSClientGuardStatuses()[@"-[QIDevice identifierForVendor]"] hasPrefix:@"已安装"]);
-    NSString *installedSummary=CSClientGuardDiagnosticSummary();
-    CHECK([installedSummary componentsSeparatedByString:@"-[QIDevice identifierForVendor]："].count==2);
-    CHECK([installedSummary containsString:@"本机 IDFV：本机标识已准备，不随备份迁移"] &&
-        [installedSummary containsString:@"本机停用标记：未设置"]);
-
-    // Stop the master immediately; no refresh is needed for passthrough.
+    CHECK([ScopedIdentifier(device) isEqual:identifier]);CSClientGuardRefresh();CHECK([ScopedIdentifier(device) isEqual:identifier]);
+    CHECK([defaults objectForKey:@"RG_FAKE_IDFV"]==nil && [defaults objectForKey:@"com.wechat.enhance.backup.installationID"]==nil);
+    CHECK([CSClientGuardStatuses()[@"-[UIDevice identifierForVendor]"] hasPrefix:@"已安装"]);
     CSClientGuardSetSetting(CSClientGuardEnabledKey,NO);
-    CHECK(!BooleanCall(block,@selector(start),charMode));CHECK(BlockCalls==1);
-    CHECK(!BooleanCall(crash,@selector(install),charMode));CHECK(InstallCalls==1);
+    CHECK(!BooleanCall(block,@selector(start),charMode) && BlockCalls==1);
+    CHECK(!BooleanCall(crash,@selector(install),charMode) && InstallCalls==1);
     SetMonitoring(crash,charMode,7);CHECK(MonitoringCalls==1 && LastMonitoring==(charMode?1:7));
-    CHECK(BooleanCall(safe,@selector(shouldEnterSafeMode),charMode));CHECK(SafeCalls==1);
-    CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
-    Configure(defaults,@[@"vendor_id"],YES);
-    CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
-    CSClientGuardWithCheckScope(^{CHECK([[device identifierForVendor] isEqual:identifier]);});
+    CHECK(BooleanCall(safe,@selector(shouldEnterSafeMode),charMode) && SafeCalls==1);
+    CHECK([[ScopedIdentifier(device) UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
+    Configure(defaults,@[@"system_vendor_id"],NO);
+    CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO) && !CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));
     CSClientGuardWithCheckScope(^{
-        CHECK(CSClientGuardShouldApply(CSClientGuardVendorID,YES));
-        CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"vendor_id"),NO);
-        CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,YES));
-        CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
-        CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"vendor_id"),YES);
-        CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,YES));
+        CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));
+        CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"system_vendor_id"),NO);
+        CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));
+        CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"system_vendor_id"),YES);
+        CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));
     });
-    CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,NO));
-    CSClientGuardRefresh();
-    CSClientGuardSetSetting(CSClientGuardScopedKey,NO);
-    CSClientGuardWithCheckScope(^{CHECK(CSClientGuardShouldApply(CSClientGuardVendorID,YES));});
-    [defaults setBool:YES forKey:CSClientGuardScopedKey];
+    CSClientGuardRefresh();CHECK([ScopedIdentifier(device) isEqual:identifier]);
+    Configure(defaults,@[@"environment"],YES);
     CSClientGuardWithCheckScope(^{
-        CHECK(CSClientGuardShouldApply(CSClientGuardVendorID,YES));
-        [defaults setBool:NO forKey:CSClientGuardPreferenceKey(@"vendor_id")];CSClientGuardRefresh();
-        CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,YES));
-        CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
+        CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"system_vendor_id"),YES);CSClientGuardRefresh();
+        CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));
     });
-    Configure(defaults,@[@"vendor_id"],YES);
-    CSClientGuardWithoutOverrides(^{CSClientGuardWithCheckScope(^{CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);});});
+    CSClientGuardWithCheckScope(^{CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,YES));});
+    CSClientGuardWithoutOverrides(^{CHECK([[ScopedIdentifier(device) UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);});
     [defaults setObject:@"invalid" forKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"];CSClientGuardRefresh();
-    CSClientGuardWithCheckScope(^{CHECK([[[device identifierForVendor] UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);});
+    CHECK([[ScopedIdentifier(device) UUIDString] isEqual:@"11111111-1111-1111-1111-111111111111"]);
     CHECK([[defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"] isEqual:@"invalid"]);
-
+    [defaults setObject:identifier.UUIDString forKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"];
+    Configure(defaults,@[@"jailbreak_paths",@"url_schemes",@"extended_identity",@"device_summaries",@"system_vendor_id"],NO);
+    for(NSNumber *number in @[@(CSClientGuardJailbreakPaths),@(CSClientGuardURLSchemes),@(CSClientGuardExtendedIdentity),@(CSClientGuardDeviceSummaries),@(CSClientGuardSystemVendorID)]) {
+        CSClientGuardCapability capability=number.unsignedLongLongValue;
+        CHECK(CSClientGuardShouldApply(capability,NO) && !CSClientGuardShouldApply(capability,YES));
+        CSClientGuardWithCheckScope(^{CHECK(CSClientGuardShouldApply(capability,YES));});
+    }
+    NSUUID *advertising=CSClientGuardIdentityUUID(@"advertising"),*deviceUUID=CSClientGuardIdentityUUID(@"device");
+    CHECK(advertising && deviceUUID && [State(@"extended_identity")[@"resourceReady"] boolValue]);
+    CHECK([CSClientGuardIdentityUUID(@"vendor") isEqual:identifier] && CSClientGuardIdentityUUID(@"unknown")==nil);
+    CSClientGuardRefresh();CHECK([advertising isEqual:CSClientGuardIdentityUUID(@"advertising")] && [deviceUUID isEqual:CSClientGuardIdentityUUID(@"device")]);
+    Configure(defaults,@[@"extended_identity"],NO);CHECK([CSClientGuardIdentityUUID(@"vendor") isEqual:identifier]);
+    [defaults setObject:@"invalid" forKey:@"com.wechat.enhance.client_guard.local_advertising_uuid"];CSClientGuardRefresh();
+    CHECK(CSClientGuardIdentityUUID(@"advertising")==nil && ![State(@"extended_identity")[@"resourceReady"] boolValue]);
+    CHECK([[defaults objectForKey:@"com.wechat.enhance.client_guard.local_advertising_uuid"] isEqual:@"invalid"]);
+    [defaults setObject:advertising.UUIDString forKey:@"com.wechat.enhance.client_guard.local_advertising_uuid"];CSClientGuardRefresh();
+    CHECK([advertising isEqual:CSClientGuardIdentityUUID(@"advertising")]);
+    CSClientGuardRecordStatus(@"-[CSGuardInvalidFixture unexpected]",@"接口签名不兼容，未安装");
+    CHECK([CSClientGuardDiagnosticSummary() containsString:@"-[CSGuardInvalidFixture unexpected]：目标接口存在，ABI 签名尚未核实，未安装"]);
     IMP prior=NULL;NSUInteger before=HookCount;
-    CHECK(!CSClientGuardInstallHook(@"CSGuardInvalidFixture",@"unexpected",NO,"B@:",imp_implementationWithBlock(^bool(id obj){(void)obj;return true;}),&prior));
-    CHECK(HookCount==before);CHECK([[CSGuardInvalidFixture new] unexpected]==1.5);
-    NSString *extraInterfaceSummary=CSClientGuardDiagnosticSummary();
-    CHECK([extraInterfaceSummary containsString:@"-[CSGuardInvalidFixture unexpected]：目标接口存在，签名不兼容，未安装"]);
-    CHECK([extraInterfaceSummary componentsSeparatedByString:@"-[CSGuardInvalidFixture unexpected]："].count==2);
-    CHECK(!CSClientGuardInstallHook(@"CSGuardAbsentClass",@"nothing",NO,"v@:",imp_implementationWithBlock(^(id obj){(void)obj;}),&prior));
+    CHECK(!CSClientGuardInstallHook(@"CSGuardInvalidFixture",@"unexpected",NO,"B@:",imp_implementationWithBlock(^bool(__unused id object){return true;}),&prior));
+    CHECK(HookCount==before && [[CSGuardInvalidFixture new] unexpected]==1.5);
+    CHECK([CSClientGuardDiagnosticSummary() containsString:@"-[CSGuardInvalidFixture unexpected]：目标接口存在，签名不兼容，未安装"]);
+    CHECK(!CSClientGuardInstallHook(@"CSGuardAbsentClass",@"nothing",NO,"v@:",imp_implementationWithBlock(^(__unused id object){}),&prior));
     CHECK(HookCount==before);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"不代表防封效果"]);
-    // A device-local emergency marker wins over restored settings and prevents
-    // even the lazy generation of the independent vendor UUID.
+    // Emergency/context failures prevent even lazy local identity creation.
     [defaults removeObjectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"];
     NSURL *marker=[root URLByAppendingPathComponent:@"Preferences/WeChatImprove/ClientGuard/disabled"];
     CHECK([NSFileManager.defaultManager createDirectoryAtURL:marker.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL]);
     CHECK([NSData.data writeToURL:marker atomically:YES]);
-    NSUInteger markerHooks=HookCount;Configure(defaults,@[@"vendor_id"],NO);
-    CHECK(HookCount==markerHooks && !CSClientGuardShouldApply(CSClientGuardVendorID,NO));
-    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"]==nil);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"配置总开关：开启"]);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"实际干预策略：已停用"]);
+    NSUInteger markerHooks=HookCount;Configure(defaults,@[@"system_vendor_id"],NO);
+    CHECK(HookCount==markerHooks && !CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO));
+    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"]==nil && CSClientGuardIdentityUUID(@"vendor")==nil);
     CHECK([NSFileManager.defaultManager removeItemAtURL:marker error:NULL]);
-    CSClientGuardRefresh();CHECK(CSClientGuardShouldApply(CSClientGuardVendorID,NO));
-    // An invalid resource context cannot make the emergency marker look absent.
-    // These paths stay inside this suite; no real preferences or Library are used.
+    CSClientGuardRefresh();CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO));
     [defaults removeObjectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"];
-    CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,
-        [NSURL URLWithString:@"https://invalid.example/Library"]);
-    Configure(defaults,@[@"vendor_id"],NO);
-    CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,NO));
+    CSClientGuardUseTestDefaults(defaults,hostPath,[NSURL URLWithString:@"https://invalid.example/Library"]);
+    Configure(defaults,@[@"system_vendor_id"],NO);
+    CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO));
     CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"]==nil);
     CHECK([CSClientGuardStatuses()[@"本机停用标记"] containsString:@"无法确认"]);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"实际干预策略：已停用"]);
-    CSClientGuardUseTestDefaults(defaults,@"",root);
-    Configure(defaults,@[@"vendor_id",@"bundle_info"],NO);
-    CHECK(!CSClientGuardShouldApply(CSClientGuardVendorID,NO));
-    CHECK([defaults objectForKey:@"com.wechat.enhance.client_guard.local_vendor_uuid"]==nil);
-    CHECK(CSClientGuardReplacementInfoPath()==nil);
-    CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,root);
-    CSClientGuardRefresh();CHECK(CSClientGuardShouldApply(CSClientGuardVendorID,NO));
-    // The catalog, UI state and current-session ABI record describe the same
-    // capabilities, while observed calls remain separate from installation.
+    CSClientGuardUseTestDefaults(defaults,@"",root);Configure(defaults,@[@"system_vendor_id"],NO);
+    CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO) && CSClientGuardIdentityUUID(@"vendor")==nil);
+    CSClientGuardUseTestDefaults(defaults,hostPath,root);CSClientGuardRefresh();
+    CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO));
     for(NSDictionary *option in CSClientGuardOptions()) {
         NSDictionary *state=State(option[@"identifier"]);
         CHECK([option[@"section"] length]>0 && option[@"sectionOrder"] && option[@"order"] &&
-            option[@"scopedQuery"] && option[@"restartRequired"] && option[@"dependencies"] &&
-            [option[@"resource"] length]>0 && [option[@"interfaces"] count]>0 &&
-            state[@"configured"] && state[@"published"] && state[@"observed"] && state[@"interfaceStates"]);
+            option[@"scopedQuery"] && option[@"strictScope"] && option[@"restartRequired"] && option[@"dependencies"] &&
+            [option[@"resource"] length]>0 && [option[@"interfaces"] count]>0 && state[@"observed"] && state[@"interfaceStates"]);
     }
-    for(NSString *identifier in @[@"crash_block",@"crash_monitor",@"safe_mode",@"vendor_id"])
-        CHECK([State(identifier)[@"observed"] unsignedLongLongValue]>0 && [State(identifier)[@"applied"] unsignedLongLongValue]>0);
-    NSDictionary *vendorInterface=[State(@"vendor_id")[@"interfaceStates"] firstObject];
+    NSDictionary *vendorInterface=InterfaceState(@"system_vendor_id",@"-[UIDevice identifierForVendor]");
     CHECK([vendorInterface[@"actualEncoding"] containsString:@"@"] && [vendorInterface[@"attemptedEncoding"] isEqual:@"@@:"]);
-    CHECK([vendorInterface[@"expectedEncodings"] containsObject:@"@@:"] && [vendorInterface[@"status"] hasPrefix:@"已安装"]);
-    CHECK([vendorInterface[@"classFound"] boolValue] && [vendorInterface[@"methodFound"] boolValue]);
     CHECK([vendorInterface[@"availabilityCode"] isEqual:@"available"] && [vendorInterface[@"installationCode"] isEqual:@"installed"]);
-    CHECK([State(@"vendor_id")[@"installedInterfaces"] unsignedIntegerValue]==1 && [State(@"vendor_id")[@"fullyInstalled"] boolValue]);
-    Configure(defaults,@[@"crash_block"],NO);
-    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"crash_block"),NO);
+    CHECK([State(@"system_vendor_id")[@"fullyInstalled"] boolValue]);
+    Configure(defaults,@[@"crash_block"],NO);CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"crash_block"),NO);
     CHECK([State(@"crash_block")[@"restartPending"] boolValue]);
-    // OFF then ON can end with the same persisted settings as the prior
-    // snapshot. It must still republish the atomically revoked policy.
     Configure(defaults,@[@"environment"],NO);DrainRefreshQueue();
-    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"environment"),NO);
-    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"environment"),YES);
-    CHECK(!CSClientGuardShouldApply(CSClientGuardEnvironment,NO));
-    DrainRefreshQueue();CHECK(CSClientGuardShouldApply(CSClientGuardEnvironment,NO));
-
-    // Counter contention is tested on a dedicated capability without a live
-    // fixture for that target, so unrelated Foundation calls cannot add noise.
-    Configure(defaults,@[@"tls_trust"],YES);
-    CHECK([State(@"tls_trust")[@"lastOutcome"] isEqual:@"尚无完成记录"] &&
-        [State(@"tls_trust")[@"observed"] unsignedLongLongValue]==0);
-    CHECK(CSClientGuardEvaluateCall(CSClientGuardTLSTrust,NO));
-    NSDictionary *pending=State(@"tls_trust");
-    CHECK([pending[@"lastOutcome"] isEqual:@"尚无完成记录"] &&
-        [pending[@"observed"] unsignedLongLongValue]==1 && [pending[@"applied"] unsignedLongLongValue]==0);
-    CSClientGuardRecordOutcome(CSClientGuardTLSTrust,CSClientGuardCallApplied);
-    NSDictionary *counterBefore=State(@"tls_trust");
-    CHECK([counterBefore[@"lastOutcome"] isEqual:@"已应用"] &&
-        [counterBefore[@"applied"] unsignedLongLongValue]==1 && [counterBefore[@"fallback"] unsignedLongLongValue]==0);
+    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"environment"),NO);CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"environment"),YES);
+    CHECK(!CSClientGuardShouldApply(CSClientGuardEnvironment,NO));DrainRefreshQueue();CHECK(CSClientGuardShouldApply(CSClientGuardEnvironment,NO));
+    // The retained CCData slot has no live fixture, so counters are deterministic.
+    Configure(defaults,@[@"cc_data"],YES);
+    CHECK([State(@"cc_data")[@"observed"] unsignedLongLongValue]==0);
+    CHECK(CSClientGuardEvaluateCall(CSClientGuardCCData,NO));
+    CHECK([State(@"cc_data")[@"lastOutcome"] isEqual:@"尚无完成记录"]);
+    CSClientGuardRecordOutcome(CSClientGuardCCData,CSClientGuardCallApplied);
+    NSDictionary *counterBefore=State(@"cc_data");
     dispatch_apply(1000,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(__unused size_t index){
-        if(CSClientGuardEvaluateCall(CSClientGuardTLSTrust,NO))
-            CSClientGuardRecordOutcome(CSClientGuardTLSTrust,CSClientGuardCallApplied);
+        if(CSClientGuardEvaluateCall(CSClientGuardCCData,NO))CSClientGuardRecordOutcome(CSClientGuardCCData,CSClientGuardCallApplied);
     });
-    NSDictionary *counterAfter=State(@"tls_trust");
+    NSDictionary *counterAfter=State(@"cc_data");
     CHECK([counterAfter[@"observed"] unsignedLongLongValue]-[counterBefore[@"observed"] unsignedLongLongValue]==1000);
     CHECK([counterAfter[@"applied"] unsignedLongLongValue]-[counterBefore[@"applied"] unsignedLongLongValue]==1000);
     CHECK([counterAfter[@"fallback"] isEqual:counterBefore[@"fallback"]]);
-    CHECK([counterAfter[@"lastOutcome"] isEqual:@"已应用"]);
-    CHECK(!CSClientGuardEvaluateCall(CSClientGuardTLSTrust,YES));
-    CSClientGuardWithoutOverrides(^{CHECK(!CSClientGuardEvaluateCall(CSClientGuardTLSTrust,NO));});
-    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"tls_trust"),NO);
-    CHECK(!CSClientGuardEvaluateCall(CSClientGuardTLSTrust,NO));
-    NSDictionary *rejected=State(@"tls_trust");
+    CHECK(!CSClientGuardEvaluateCall(CSClientGuardCCData,YES));
+    CSClientGuardWithoutOverrides(^{CHECK(!CSClientGuardEvaluateCall(CSClientGuardCCData,NO));});
+    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"cc_data"),NO);CHECK(!CSClientGuardEvaluateCall(CSClientGuardCCData,NO));
+    NSDictionary *rejected=State(@"cc_data");
     CHECK([rejected[@"outcomes"][@(CSClientGuardCallOutOfScope)] unsignedLongLongValue]>0);
     CHECK([rejected[@"outcomes"][@(CSClientGuardCallBypassed)] unsignedLongLongValue]>0);
     CHECK([rejected[@"outcomes"][@(CSClientGuardCallDisabled)] unsignedLongLongValue]>0);
-    CHECK([rejected[@"lastOutcome"] isEqual:@"能力或总策略关闭"]);
-    CSClientGuardDiagnosticSummary();CSClientGuardSessionSnapshot();
-    CHECK([State(@"tls_trust")[@"observed"] isEqual:rejected[@"observed"]]);
-    CHECK(!CSClientGuardEvaluateCall((CSClientGuardCapability)(CSClientGuardTLSTrust|CSClientGuardVendorID),NO));
-
-    // Unrelated preferences must not reread resources or retry Hook installs.
-    // Explicit refresh and foreground still recheck changed files and the
-    // emergency marker even when the persisted choices are unchanged.
-    NSURL *host=[root URLByAppendingPathComponent:@"Host.app" isDirectory:YES];
-    CHECK([NSFileManager.defaultManager createDirectoryAtURL:host withIntermediateDirectories:YES attributes:nil error:NULL]);
-    NSURL *siri=[host URLByAppendingPathComponent:@"siri.plist"];
-    CHECK([@{@"test":@1} writeToURL:siri atomically:YES]);
-    Configure(defaults,@[@"bundle_info"],NO);DrainRefreshQueue();
-    CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@1]);
+    CSClientGuardDiagnosticSummary();CSClientGuardSessionSnapshot();CHECK([State(@"cc_data")[@"observed"] isEqual:rejected[@"observed"]]);
+    CHECK(!CSClientGuardEvaluateCall((CSClientGuardCapability)(CSClientGuardCCData|CSClientGuardSystemVendorID),NO));
+    // Unrelated preferences do not prepare resources or poll the emergency file;
+    // explicit and foreground refreshes still recheck it without setting changes.
+    Configure(defaults,@[@"system_vendor_id"],NO);DrainRefreshQueue();
     NSDictionary *sessionBefore=CSClientGuardSessionSnapshot();NSUInteger installedBefore=HookCount;
-    CHECK([@{@"test":@2} writeToURL:siri atomically:YES]);
-    [defaults setObject:@"unrelated" forKey:@"test.other.module"];
-    [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
-    DrainRefreshQueue();NSDictionary *sessionAfter=CSClientGuardSessionSnapshot();
-    CHECK([sessionAfter[@"resourcePreparations"] isEqual:sessionBefore[@"resourcePreparations"]]);
-    CHECK([sessionAfter[@"refreshes"] isEqual:sessionBefore[@"refreshes"]] && HookCount==installedBefore);
-    CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@1]);
-    CSClientGuardRefresh();CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@2]);
-    CHECK([CSClientGuardSessionSnapshot()[@"resourcePreparations"] unsignedLongLongValue]>[sessionBefore[@"resourcePreparations"] unsignedLongLongValue]);
-    CHECK([@{@"test":@3} writeToURL:siri atomically:YES]);
-    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidBecomeActiveNotification" object:nil];
-    DrainRefreshQueue();CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@3]);
-    CHECK([NSData.data writeToURL:marker atomically:YES]);
-    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidBecomeActiveNotification" object:nil];
-    DrainRefreshQueue();CHECK(!CSClientGuardShouldApply(CSClientGuardBundleInfo,NO));
-    CHECK([State(@"bundle_info")[@"published"] boolValue]==NO && ![State(@"bundle_info")[@"resourceReady"] boolValue]);
+    CHECK([NSData.data writeToURL:marker atomically:YES]);[defaults setObject:@"unrelated" forKey:@"test.other.module"];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];DrainRefreshQueue();
+    CHECK([CSClientGuardSessionSnapshot()[@"resourcePreparations"] isEqual:sessionBefore[@"resourcePreparations"]]);
+    CHECK([CSClientGuardSessionSnapshot()[@"refreshes"] isEqual:sessionBefore[@"refreshes"]] && HookCount==installedBefore);
+    CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO));
+    CSClientGuardRefresh();CHECK(!CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO) && ![State(@"system_vendor_id")[@"resourceReady"] boolValue]);
     CHECK([NSFileManager.defaultManager removeItemAtURL:marker error:NULL]);
-    CSClientGuardRefresh();CHECK(CSClientGuardShouldApply(CSClientGuardBundleInfo,NO));
-    CHECK([State(@"bundle_info")[@"resourceReady"] boolValue]);
-    NSDictionary *resourceSession=CSClientGuardSessionSnapshot();
-    CHECK([@{@"test":@4} writeToURL:siri atomically:YES]);
-    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"friend_scope"),YES);DrainRefreshQueue();
-    CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@3]);
-    CHECK([CSClientGuardSessionSnapshot()[@"resourcePreparations"] isEqual:resourceSession[@"resourcePreparations"]]);
-    CHECK([State(@"friend_scope")[@"dependencyReady"] boolValue]);
-    CSClientGuardRefresh();CHECK([CSClientGuardReplacementInfo()[@"test"] isEqual:@4]);
-
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidBecomeActiveNotification" object:nil];DrainRefreshQueue();
+    CHECK(CSClientGuardShouldApply(CSClientGuardSystemVendorID,NO) && [State(@"system_vendor_id")[@"resourceReady"] boolValue]);
+    CSClientGuardSetSetting(CSClientGuardPreferenceKey(@"friend_scope"),YES);DrainRefreshQueue();CHECK([State(@"friend_scope")[@"dependencyReady"] boolValue]);
     // Inspect real runtime metadata without inventing an implementation when
     // only a class method exists. Presence, ABI support and Hook installation
     // are separate states, including when methods appear after an attempt.
-    NSDictionary *unattempted=[State(@"fingerprint_data")[@"interfaceStates"] firstObject];
+    NSDictionary *unattempted=[State(@"basic_data")[@"interfaceStates"] firstObject];
     CHECK(![unattempted[@"classFound"] boolValue] && ![unattempted[@"methodFound"] boolValue]);
     CHECK([unattempted[@"availabilityCode"] isEqual:@"class-missing"] && [unattempted[@"installationCode"] isEqual:@"not-attempted"]);
-    Configure(defaults,@[@"fingerprint_data"],NO);
-    NSDictionary *absent=[State(@"fingerprint_data")[@"interfaceStates"] firstObject];
+    Configure(defaults,@[@"basic_data"],NO);
+    NSDictionary *absent=[State(@"basic_data")[@"interfaceStates"] firstObject];
     CHECK([absent[@"installationCode"] isEqual:@"class-missing"] && ![absent[@"oppositeMethodAvailable"] boolValue]);
-    CHECK([State(@"fingerprint_data")[@"installation"] containsString:@"未找到目标类"]);
+    CHECK([State(@"basic_data")[@"installation"] containsString:@"未找到目标类"]);
     Class deviceInfo=objc_allocateClassPair(NSObject.class,"MMDeviceInfoManager",0);
     CHECK(deviceInfo!=Nil);
     CHECK(class_addMethod(object_getClass(deviceInfo),NSSelectorFromString(@"isJailbrokenDevice"),(IMP)ClassOnlyEnvironmentCheck,"B@:"));
@@ -355,12 +357,12 @@ int main(int argc,const char **argv) { @autoreleasepool {
     CSClientGuardRefresh();
     CHECK(HookCount==beforeOpposite+1 && [State(@"device_checks")[@"installationCode"] isEqual:@"partial"]);
     CHECK([State(@"device_checks")[@"installedInterfaces"] unsignedIntegerValue]==1 && ![State(@"device_checks")[@"fullyInstalled"] boolValue]);
-    Class fingerprint=objc_allocateClassPair(NSObject.class,"MMFPManager",0);
-    CHECK(fingerprint!=Nil);
-    CHECK(class_addMethod(fingerprint,NSSelectorFromString(@"generateFingerprint"),(IMP)IncompatibleFingerprint,"d@:"));
-    objc_registerClassPair(fingerprint);
-    Configure(defaults,@[@"fingerprint_data"],NO);
-    NSDictionary *incompatible=[State(@"fingerprint_data")[@"interfaceStates"] firstObject];
+    Class cache=objc_allocateClassPair(NSObject.class,"MMClientCacheManager",0);
+    CHECK(cache!=Nil);
+    CHECK(class_addMethod(cache,NSSelectorFromString(@"getBasicData"),(IMP)IncompatibleBasicData,"d@:"));
+    objc_registerClassPair(cache);
+    Configure(defaults,@[@"basic_data"],NO);
+    NSDictionary *incompatible=[State(@"basic_data")[@"interfaceStates"] firstObject];
     CHECK([incompatible[@"classFound"] boolValue] && [incompatible[@"methodFound"] boolValue]);
     CHECK([incompatible[@"availabilityCode"] isEqual:@"signature-unsupported"] && [incompatible[@"installationCode"] isEqual:@"signature-unsupported"]);
     CHECK([incompatible[@"actualEncoding"] isEqual:@"d@:"] && ![incompatible[@"installed"] boolValue]);
@@ -382,6 +384,51 @@ int main(int argc,const char **argv) { @autoreleasepool {
     CHECK([verifiedDetection[2][@"identity"] isEqual:@"-[WCSHmdtMgr isHmdtEnable]"] && [verifiedDetection[3][@"identity"] isEqual:@"-[WCSHmdtMgr startTask:behaviorID:config:]"]);
     CHECK([verifiedDetection[3][@"supportedHostBuild"] isEqual:@"8.0.80.34"] && [verifiedDetection[3][@"hostMatched"] boolValue]);
     CHECK([verifiedDetection[3][@"expectedEncodings"] containsObject:@"v@:I@^{TaskConfig=I}"]);
+    // Intentional passthrough entries stay in the catalog and contract output,
+    // while only the single supported adapter contributes to installation.
+    Class security=objc_allocateClassPair(NSObject.class,"SecModuleManager",0);CHECK(security!=Nil);
+    CHECK(class_addMethod(object_getClass(security),NSSelectorFromString(@"getSecInfo:"),(IMP)DiagnosticCollection,"@@:@"));
+    CHECK(class_addMethod(object_getClass(security),NSSelectorFromString(@"doGetSecInfo"),(IMP)DiagnosticOriginal,"v@:"));
+    objc_registerClassPair(security);
+    Configure(defaults,@[@"security_collection"],NO);
+    NSDictionary *collectionState=State(@"security_collection");
+    // Include the verified extension getter: it returns empty/nil-literal text
+    // rather than the module JSON adapted by getSecInfo:, so it stays a NOTE.
+    NSArray *collectionNotes=@[@"+[SecModuleManager doGetSecInfo]",@"+[SecModuleManager setIsAlreadyGet:]",
+        @"+[SecModuleManager getSecExtendInfoWithScene:]"];
+    NSMutableSet *expectedCollectionIdentities=[NSMutableSet setWithArray:collectionNotes];
+    [expectedCollectionIdentities addObject:@"+[SecModuleManager getSecInfo:]"];
+    NSMutableSet *actualCollectionIdentities=[NSMutableSet set];
+    for(NSDictionary *record in collectionState[@"interfaceStates"])[actualCollectionIdentities addObject:record[@"identity"]];
+    CHECK([actualCollectionIdentities isEqual:expectedCollectionIdentities]);
+    CHECK([collectionState[@"totalInterfaces"] unsignedIntegerValue]==expectedCollectionIdentities.count);
+    CHECK([collectionState[@"installableInterfaces"] unsignedIntegerValue]==1 && [collectionState[@"diagnosticInterfaces"] unsignedIntegerValue]==collectionNotes.count);
+    for(NSString *identity in collectionNotes) {
+        NSDictionary *record=InterfaceState(@"security_collection",identity);
+        CHECK([record[@"diagnosticOnly"] boolValue] && [record[@"installationCode"] isEqual:@"diagnostic-only"]);
+        CHECK([record[@"status"] isEqual:record[@"contract"]]);
+    }
+    CHECK([collectionState[@"installedInterfaces"] unsignedIntegerValue]==1 && [collectionState[@"fullyInstalled"] boolValue]);
+    CHECK([collectionState[@"installationCode"] isEqual:@"installed"]);
+    NSString *collectionProgress=[NSString stringWithFormat:@"已安装 1/1 个接口；保留透传 %lu 个接口",(unsigned long)collectionNotes.count];
+    CHECK([collectionState[@"installation"] containsString:collectionProgress]);
+    CHECK(![collectionState[@"installation"] containsString:@"刷新重检"]);
+    NSString *diagnosticIdentity=@"+[SecModuleManager doGetSecInfo]";
+    NSDictionary *note=InterfaceState(@"security_collection",diagnosticIdentity);
+    CHECK([note[@"availabilityCode"] isEqual:@"available"] && [note[@"diagnosticOnly"] boolValue]);
+    CHECK([note[@"installationCode"] isEqual:@"diagnostic-only"] && ![note[@"installed"] boolValue]);
+    Method diagnosticMethod=class_getClassMethod(security,NSSelectorFromString(@"doGetSecInfo"));
+    IMP diagnosticPredecessor=method_getImplementation(diagnosticMethod),rejectedOriginal=NULL;
+    NSUInteger beforeRejectedHook=HookCount;
+    CHECK(!CSClientGuardInstallRegisteredHook(diagnosticIdentity,
+        imp_implementationWithBlock(^(__unused id object){CHECK(NO);}),&rejectedOriginal));
+    CHECK(rejectedOriginal==NULL && HookCount==beforeRejectedHook && method_getImplementation(diagnosticMethod)==diagnosticPredecessor);
+    CHECK([CSClientGuardStatuses()[diagnosticIdentity] isEqual:note[@"contract"]]);
+    ((void(*)(id,SEL))objc_msgSend)(security,NSSelectorFromString(@"doGetSecInfo"));CHECK(DiagnosticCalls==1);
+    NSString *contractSummary=CSClientGuardDiagnosticSummary();
+    CHECK([contractSummary containsString:collectionProgress]);
+    CHECK([contractSummary containsString:[@"接口契约：" stringByAppendingString:note[@"contract"]]]);
+    CHECK([contractSummary containsString:@"接口契约：未核实 XML 字段结构"]);
     CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.35");
     CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
     CHECK(![State(@"device_checks")[@"interfaceStates"][2][@"hostMatched"] boolValue]);

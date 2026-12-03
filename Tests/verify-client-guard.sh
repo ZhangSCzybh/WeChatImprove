@@ -5,8 +5,11 @@ test_dir="$(mktemp -d "${TMPDIR:-/tmp}/wechat-client-guard.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
 sources=(
   "$project_dir/Controllers/CSCloseFriendSignatures.m" "$project_dir/Controllers/CSClientGuard.m"
+  "$project_dir/Controllers/CSClientGuardInterfaceRegistry.m"
   "$project_dir/Controllers/CSClientGuardQueryHooks.m" "$project_dir/Controllers/CSClientGuardNativeHooks.m"
   "$project_dir/Controllers/CSClientGuardJiDeNativeHooks.m" "$project_dir/Controllers/CSClientGuardJiDeQueryHooks.m"
+  "$project_dir/Controllers/CSClientGuardPathPolicy.m" "$project_dir/Controllers/CSClientGuardFileQueryHooks.m"
+  "$project_dir/Controllers/CSClientGuardSecurityHooks.m" "$project_dir/Controllers/CSClientGuardIdentityHooks.m"
 )
 flags=(-fobjc-arc -fblocks -DCS_CLIENT_GUARD_TESTING=1 -Wall -Wextra -Werror -framework Foundation -I"$project_dir/Controllers")
 xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" \
@@ -29,3 +32,8 @@ xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" \
   "$project_dir/Tests/ClientGuard8080Tests.m" -o "$test_dir/ClientGuard8080Tests"
 "$test_dir/ClientGuard8080Tests"
 "$test_dir/ClientGuard8080Tests" --unsupported
+for fixture in ClientGuardFileTests ClientGuardSecurityTests ClientGuardIdentityTests; do
+  xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" "$project_dir/Tests/$fixture.m" -o "$test_dir/$fixture"
+  "$test_dir/$fixture"
+  if [[ "$fixture" == ClientGuardFileTests ]]; then "$test_dir/$fixture" --bool; fi
+done

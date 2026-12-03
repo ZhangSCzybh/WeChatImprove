@@ -398,9 +398,6 @@ static NSString *const GroupChatLegacyBackgroundKey=@"backgroundRealtimeEnabled"
     BOOL selfJoined=old && ![old[@"members"] containsObject:self.accountID] && [snapshot[@"members"] containsObject:self.accountID] && [observed timeIntervalSinceDate:old[@"observedAt"]]<=120;
     [self considerAutoSave:room epoch:epoch newlyJoined:selfJoined];
     if(!configured || self.baselines[room]!=snapshot || ![self tokenValid:account epoch:epoch generation:generation])return;
-    // Foreground retains the 2.4-4 diagnostics. The active list stays in
-    // memory in background; do not write member files while the phone is locked.
-    if([self isForeground])[self persistBaselines];
     if([delta[@"baseline"] boolValue]){self.statusText=@"群成员名单已就绪，等待新成员加入。";[self notify];return;}
     if([self.configuration[@"monitorEnabled"] boolValue] && [self.configuration[@"monitorRooms"] containsObject:room]){
         BOOL background=self.enteredBackground;
@@ -542,14 +539,5 @@ static NSString *const GroupChatLegacyBackgroundKey=@"backgroundRealtimeEnabled"
             else self.statusText=@"欢迎消息未能确认提交给微信，不会自动重发，请检查群聊。";
             [self notify];
         });
-}
-- (void)persistBaselines {
-    NSDictionary *snapshot=[self.baselines copy];NSURL *url=[self.configurationURL URLByAppendingPathExtension:@"members"];NSUInteger epoch=self.accountEpoch;
-    // This diagnostic baseline is deliberately never loaded as executable state.
-    // A fresh process rebuilds coverage before allowing any automated action.
-    dispatch_async(self.io,^{if(CSBackupAccountEpoch()!=epoch || CSBackupAccountIsSuspended())return;
-        NSData *data=[NSPropertyListSerialization dataWithPropertyList:snapshot format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
-        if(data.length<=8*1024*1024 && [NSFileManager.defaultManager fileExistsAtPath:url.URLByDeletingLastPathComponent.path])[data writeToURL:url options:NSDataWritingAtomic error:NULL];
-    });
 }
 @end

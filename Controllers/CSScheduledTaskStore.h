@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
 
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString *const CSScheduledTaskErrorDomain;
@@ -45,6 +46,7 @@ typedef void (^CSScheduledTaskClaimCompletion)(NSDictionary * _Nullable claim, N
 - (void)invalidate;
 /// Background backup boundary. Waits for previously accepted disk work, never for main callbacks.
 + (BOOL)flushPendingOperations:(NSError **)error;
+#if !TARGET_OS_IPHONE
 /// Blocking compatibility methods for offline tools/tests only.
 - (BOOL)load;
 - (BOOL)setEnabled:(BOOL)enabled now:(NSDate *)now;
@@ -52,5 +54,6 @@ typedef void (^CSScheduledTaskClaimCompletion)(NSDictionary * _Nullable claim, N
 - (BOOL)removeTask:(NSString *)identifier;
 - (nullable NSDictionary *)claimTask:(NSString *)identifier now:(NSDate *)now;
 - (BOOL)finishClaim:(NSString *)claimID result:(NSString *)result detail:(NSString *)detail;
+#endif
 @end
 NS_ASSUME_NONNULL_END

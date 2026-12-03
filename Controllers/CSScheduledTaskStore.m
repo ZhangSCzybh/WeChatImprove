@@ -392,7 +392,7 @@ static NSError *CSTaskCancelled(void) {return CSTaskError(@"账号或任务状�
 + (BOOL)replaceState:(NSDictionary *)state atURL:(NSURL *)url account:(NSString *)account error:(NSError **)error {
     __block BOOL ok;__block NSError *failure=nil;CSTaskStoreSync(^{ok=[self replaceStateOnQueue:state atURL:url account:account error:&failure];});if(error)*error=failure;return ok;
 }
-// Offline compatibility. Production uses only the asynchronous entry points above.
+#if !TARGET_OS_IPHONE
 - (BOOL)load {__block BOOL ok;CSTaskStoreSync(^{ok=[self loadOnQueue];[self publish];});return ok;}
 - (BOOL)configurationSync:(BOOL(^)(void))work {__block BOOL ok;CSTaskStoreSync(^{ok=work();[self publish];});if(ok)[NSNotificationCenter.defaultCenter postNotificationName:CSScheduledTaskConfigurationDidChange object:nil];return ok;}
 - (BOOL)setEnabled:(BOOL)enabled now:(NSDate *)now {return [self configurationSync:^BOOL{return [self setEnabledOnQueue:enabled now:now];}];}
@@ -400,4 +400,5 @@ static NSError *CSTaskCancelled(void) {return CSTaskError(@"账号或任务状�
 - (BOOL)removeTask:(NSString *)identifier {return [self configurationSync:^BOOL{return [self removeTaskOnQueue:identifier];}];}
 - (NSDictionary *)claimTask:(NSString *)identifier now:(NSDate *)now {__block NSDictionary *claim;CSTaskStoreSync(^{claim=[self claimTaskOnQueue:identifier now:now];[self publish];});return claim;}
 - (BOOL)finishClaim:(NSString *)claimID result:(NSString *)result detail:(NSString *)detail {__block BOOL ok;CSTaskStoreSync(^{ok=[self finishClaimOnQueue:claimID result:result detail:detail];[self publish];});return ok;}
+#endif
 @end

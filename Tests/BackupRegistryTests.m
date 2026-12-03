@@ -33,11 +33,14 @@ int main(void) { @autoreleasepool {
     CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"com.wechat.enhance.moments_layout.enabled"] == nil);
     CHECK(Entry(@"com.wechat.enhance.moments_layout.unknown") == nil);
     NSArray *guardIdentifiers=@[@"enabled",@"scoped_queries",@"environment",@"frameworks",@"provision_path",
-        @"provision_read",@"bundle_info",@"receipt",@"crash_block",@"crash_monitor",@"vendor_id",@"checks",@"images",@"safe_mode",
-        @"friend_scope",@"device_checks",@"device_report",@"fingerprint_data",@"basic_data",@"risk_results",@"policy_completion",
-        @"cc_data",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_results",@"detection_reports",
-        @"experiment_reports",@"tls_trust",@"tls_pinning"];
-    CHECK(guardIdentifiers.count==30);
+        @"provision_read",@"receipt",@"crash_block",@"crash_monitor",@"checks",@"images",@"safe_mode",
+        @"friend_scope",@"device_checks",@"basic_data",@"cc_data",@"detection_results",
+        @"experiment_reports",@"jailbreak_paths",@"url_schemes",@"security_collection",
+        @"client_reports",@"crash_reports",@"extended_monitoring",@"extended_identity",@"device_summaries",@"system_vendor_id"];
+    CHECK(guardIdentifiers.count==27); // 25 active choices, master and scope.
+    NSArray *retiredGuardIdentifiers=@[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",
+        @"policy_completion",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"];
+    CHECK(retiredGuardIdentifiers.count==12);
     NSUInteger guardFields=0;
     for(NSDictionary *entry in CSBackupRegistry.entries)if([entry[@"module"] isEqual:@"client_guard"])guardFields++;
     CHECK(guardFields==guardIdentifiers.count);
@@ -50,8 +53,24 @@ int main(void) { @autoreleasepool {
         CHECK(!Valid(@"YES",entry) && !Valid(@2,entry));
         CHECK([CSBackupRegistry entryForDomain:@"legacy" key:key]==nil);
     }
+    // Revoked identities do not alias an active ability, even when old backup
+    // metadata claims the same module/type/scope as an active guard preference.
+    for(NSString *identifier in retiredGuardIdentifiers){
+        NSString *key=[@"com.wechat.enhance.client_guard." stringByAppendingString:identifier];
+        CHECK(![guardIdentifiers containsObject:identifier]);
+        for(NSString *domain in @[@"standard",@"legacy",@"layout"])
+            CHECK([CSBackupRegistry entryForDomain:domain key:key]==nil);
+        NSDictionary *oldMetadata=@{@"domain":@"standard",@"key":key,@"module":@"client_guard",@"type":@"bool",@"scope":@"global"};
+        CHECK(!Valid(@YES,oldMetadata) && !Valid(@NO,oldMetadata));
+        CHECK([CSBackupRegistry isRetiredClientGuardDomain:@"standard" key:key]);
+        CHECK(![CSBackupRegistry isRetiredClientGuardDomain:@"legacy" key:key]);
+        CHECK(([CSBackupRegistry validateRetiredClientGuardField:@{@"domain":@"standard",@"key":key,@"present":@YES,@"value":@NO} error:NULL]));
+        CHECK(([CSBackupRegistry validateRetiredClientGuardField:@{@"domain":@"standard",@"key":key,@"present":@NO} error:NULL]));
+        CHECK((![CSBackupRegistry validateRetiredClientGuardField:@{@"domain":@"standard",@"key":key,@"present":@YES,@"value":@2} error:NULL]));
+        CHECK((![CSBackupRegistry validateRetiredClientGuardField:@{@"domain":@"standard",@"key":key,@"present":@NO,@"fallbackAsset":@"csbackup:fake"} error:NULL]));
+    }
     // Only user choices travel in a backup; device-local identifiers and observations do not.
-    for(NSString *identifier in @[@"vendor_uuid",@"local_vendor_uuid",@"image_names",@"diagnostics",@"disabled",@"unknown"])
+    for(NSString *identifier in @[@"vendor_uuid",@"local_vendor_uuid",@"local_advertising_uuid",@"local_device_uuid",@"image_names",@"diagnostics",@"disabled",@"unknown"])
         CHECK(Entry([@"com.wechat.enhance.client_guard." stringByAppendingString:identifier])==nil);
     NSDictionary *favoriteVoice=Entry(@"com.wechat.enhance.voice_forward.favorite_enabled");
     CHECK([favoriteVoice[@"module"] isEqual:@"message_actions"] && [favoriteVoice[@"scope"] isEqual:@"global"] && [favoriteVoice[@"type"] isEqual:@"bool"]);
@@ -120,6 +139,13 @@ int main(void) { @autoreleasepool {
     CHECK([structure[@"module"] isEqual:@"tabbar"] && [structure[@"scope"] isEqual:@"global"]);
     CHECK(Valid(@0,structure) && Valid(@1,structure) && Valid(@2,structure));
     CHECK(!Valid(@(-1),structure) && !Valid(@3,structure) && !Valid(@0.5,structure) && !Valid(@"1",structure));
+    NSDictionary *material=Entry(@"com.wechat.enhance.tabbar_style.material");
+    CHECK([material[@"module"] isEqual:@"tabbar"] && [material[@"scope"] isEqual:@"global"] &&
+        [material[@"type"] isEqual:@"number"] && material[@"resource"]==nil);
+    CHECK(Valid(@0,material) && Valid(@1,material));
+    for (id value in @[@(-1),@2,@0.5,@(NAN),@(INFINITY),@"1",@YES,@NO,NSNull.null,@[],@{}]) CHECK(!Valid(value,material));
+    CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"com.wechat.enhance.tabbar_style.material"]==nil);
+    CHECK(Entry(@"com.wechat.enhance.tabbar_style.material.extra")==nil);
     for (NSArray *range in @[@[@"function_gap",@0,@32],@[@"function_size",@44,@80],@[@"center_button_scale",@0.75,@1.8]]) {
         NSString *key=[@"com.wechat.enhance.tabbar_style." stringByAppendingString:range[0]];
         NSDictionary *entry=Entry(key);
@@ -131,6 +157,13 @@ int main(void) { @autoreleasepool {
     }
     NSDictionary *functionSize=Entry(@"com.wechat.enhance.tabbar_style.function_size");
     CHECK(Valid(@72,functionSize) && Valid(@80,functionSize) && !Valid(@81,functionSize));
+    NSDictionary *functionBorderWidth=Entry(@"com.wechat.enhance.tabbar_style.function_border_width");
+    CHECK([functionBorderWidth[@"module"] isEqual:@"tabbar"] && [functionBorderWidth[@"scope"] isEqual:@"global"] &&
+          [functionBorderWidth[@"type"] isEqual:@"number"] && functionBorderWidth[@"resource"]==nil);
+    for (NSNumber *value in @[@0,@0.5,@1.25,@6]) CHECK(Valid(value,functionBorderWidth));
+    for (id value in @[@(-.01),@6.01,@(NAN),@(INFINITY),@"0.5",@YES,@NO,NSNull.null,@[],@{}]) CHECK(!Valid(value,functionBorderWidth));
+    CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"com.wechat.enhance.tabbar_style.function_border_width"]==nil);
+    CHECK(Entry(@"com.wechat.enhance.tabbar_style.function_border_width.extra")==nil);
     NSDictionary *functionAction=Entry(@"com.wechat.enhance.tabbar_style.function_action");
     CHECK([functionAction[@"module"] isEqual:@"tabbar"] && [functionAction[@"type"] isEqual:@"string"]);
     for (NSString *identifier in @[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search"]) CHECK(Valid(identifier,functionAction));
@@ -274,6 +307,28 @@ int main(void) { @autoreleasepool {
     // Exercise the allowlist against a disposable preference domain, never live defaults.
     NSString *suite=[@"CSBackupRegistryTests." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
-    [defaults setBool:YES forKey:@"GameCheat_Enabled"]; CHECK(Valid([defaults objectForKey:@"GameCheat_Enabled"],Entry(@"GameCheat_Enabled"))); [defaults removePersistentDomainForName:suite];
+    [defaults setBool:YES forKey:@"GameCheat_Enabled"]; CHECK(Valid([defaults objectForKey:@"GameCheat_Enabled"],Entry(@"GameCheat_Enabled")));
+    for(NSString *identifier in [guardIdentifiers arrayByAddingObjectsFromArray:retiredGuardIdentifiers])
+        [defaults setBool:YES forKey:[@"com.wechat.enhance.client_guard." stringByAppendingString:identifier]];
+    NSDictionary *storedGuardValues=[defaults persistentDomainForName:suite];
+    NSMutableDictionary *backupGuardValues=[NSMutableDictionary dictionary];
+    // Capture reads exact registry entries; old on-disk values are not an
+    // additional source of allowed fields and are never deleted as cleanup.
+    for(NSDictionary *entry in CSBackupRegistry.entries)if([entry[@"module"] isEqual:@"client_guard"]){
+        id value=storedGuardValues[entry[@"key"]];
+        CHECK(value!=nil && Valid(value,entry));
+        backupGuardValues[entry[@"key"]]=value;
+    }
+    CHECK(backupGuardValues.count==27);
+    for(NSString *identifier in retiredGuardIdentifiers){
+        NSString *key=[@"com.wechat.enhance.client_guard." stringByAppendingString:identifier];
+        CHECK(backupGuardValues[key]==nil);
+        // The restore admission lookup is also exact; no retired record can be
+        // resolved to a current ability. Codec-level handling is tested apart.
+        CHECK(Entry(key)==nil);
+        CHECK([[defaults objectForKey:key] isEqual:@YES]);
+    }
+    CHECK([[defaults persistentDomainForName:suite] isEqual:storedGuardValues]);
+    [defaults removePersistentDomainForName:suite];
     NSLog(@"Backup registry passed %lu assertions",(unsigned long)assertions);
 } return 0; }

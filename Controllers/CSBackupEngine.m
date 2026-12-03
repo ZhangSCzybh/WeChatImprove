@@ -10,6 +10,16 @@
 #import "CSGroupChatStore.h"
 #import "CSAutomationStore.h"
 #import <sys/stat.h>
+
+#if TARGET_OS_IPHONE
+#define CSBackupCheckpoint(engine, point) ((void)0)
+#else
+#define CSBackupCheckpoint(engine, point) do { \
+    void (^callback)(NSString *) = (engine).checkpoint; \
+    if (callback) callback(point); \
+} while (0)
+#endif
+
 static NSString *const Profiles=@"com.wechat.enhance.chat_group.account_profiles";
 static NSString *const Selection=@"com.wechat.enhance.chat_group.selection.";
 static BOOL EngineFail(NSError **error,NSString *message){if(error)*error=CSBackupFailure(message);return NO;}
@@ -21,6 +31,8 @@ static NSString *Revision(NSDictionary *snapshot, BOOL runtime) {
 }
 static BOOL IsReset(NSDictionary *snapshot) {return [snapshot[@"operation"] isEqual:@"reset"];}
 static NSString *Identity(NSDictionary *f){return [NSString stringWithFormat:@"%@/%@",f[@"domain"],f[@"key"]];}
+static BOOL RetiredGuardField(NSDictionary *field){return [CSBackupRegistry isRetiredClientGuardDomain:field[@"domain"] key:field[@"key"]];}
+static BOOL HasRetiredGuardFields(NSArray *fields){for(NSDictionary *field in fields)if(RetiredGuardField(field))return YES;return NO;}
 static NSString *StartupSession(void){static NSString *identifier;static dispatch_once_t once;dispatch_once(&once,^{identifier=NSUUID.UUID.UUIDString;});return identifier;}
 @interface CSBackupEngine ()
 @property(nonatomic) NSDictionary<NSString *,NSUserDefaults *> *defaults;
@@ -198,7 +210,9 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     if(!reset&&![source[@"pluginVersion"] isEqual:context[@"pluginVersion"]])
         [warnings addObject:[NSString stringWithFormat:@"备份来自插件 %@；已校验 v2 资源引用，图片会按当前资源目录重新生成路径。",source[@"pluginVersion"]?:@"未知版本"]];
     BOOL relationships=[source[@"installationID"] isEqual:context[@"installationID"]]&&[context[@"account"] length]&&[source[@"account"] isEqual:context[@"account"]];
+    NSMutableArray *retiredKeys=[NSMutableArray array];
     for(NSDictionary *field in snapshot[@"fields"]) {
+        if(RetiredGuardField(field)){[retiredKeys addObject:field[@"key"]];continue;}
         NSDictionary *entry=[CSBackupRegistry entryForDomain:field[@"domain"] key:field[@"key"]];if(![modules containsObject:entry[@"module"]])continue;
         if([entry[@"scope"] isEqual:@"relationship"]&&!relationships){[warnings addObject:@"已跳过联系人/群关系配置：仅允许同一本机来源及同一当前账号恢复。"];continue;}
         NSMutableDictionary *f=[field mutableCopy];NSString *key=f[@"key"];
@@ -240,6 +254,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
         NSMutableDictionary *comparison=[f mutableCopy];if([f[@"domain"] isEqual:CSScheduledTaskBackupDomain]&&f[@"value"])comparison[@"value"]=CSScheduledTaskBackupConfiguration(f[@"value"]);if([f[@"domain"] isEqual:CSAIReplyBackupDomain]&&f[@"value"])comparison[@"value"]=CSAIReplyPortableState(f[@"value"]);
         if(![before isEqual:comparison])[changes addObject:@{@"module":entry[@"module"],@"key":key,@"before":before,@"after":f,@"reset":([f[@"present"] boolValue]?@NO:@YES)}];
     }
+    if(retiredKeys.count)[warnings addObject:[NSString stringWithFormat:@"已跳过 %lu 项已撤销的反检测配置；不会恢复或清除这些旧值，当前存储保持不变。",(unsigned long)retiredKeys.count]];
     if(!selected.count){EngineFail(error,@"没有可恢复的配置，请选择模块和账号");return nil;}
     NSMutableDictionary *writes=[NSMutableDictionary dictionary];NSArray *desired=[CSBackupAssets materializeFields:selected assets:snapshot[@"assets"] root:self.resourceRoot writes:writes error:error];if(!desired)return nil;
     return @{@"snapshot":snapshot,@"fields":desired,@"writes":writes,@"changes":changes,@"warnings":[NSOrderedSet orderedSetWithArray:warnings].array,@"revision":Revision(current,HasRuntimeFields(desired)),@"context":context,@"modules":modules.allObjects,@"accounts":accounts.allObjects};
@@ -247,6 +262,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
 - (NSArray *)beforeFields:(NSArray *)fields error:(NSError **)error {
     NSArray *raw=[self preferenceFields:error];if(!raw)return nil;NSMutableDictionary *byID=[NSMutableDictionary dictionary];for(NSDictionary *f in raw)byID[Identity(f)]=f;
     NSMutableArray *result=[NSMutableArray array];for(NSDictionary *f in fields){
+        if(RetiredGuardField(f))continue;
         // Rollback may run after an account change; verify the journal's original file.
         NSDictionary *before=[f[@"domain"] isEqual:CSScheduledTaskBackupDomain]?[self scheduledFieldForAccount:f[@"key"] error:error]:([f[@"domain"] isEqual:CSAIReplyBackupDomain]?[self aiFieldForAccount:f[@"key"] error:error]:([f[@"domain"] isEqual:CSGroupChatBackupDomain]?[self groupChatFieldForAccount:f[@"key"] error:error]:([f[@"domain"] isEqual:CSAutomationBackupDomain]?[self automationFieldForAccount:f[@"key"] error:error]:byID[Identity(f)])));
         if(([f[@"domain"] isEqual:CSScheduledTaskBackupDomain]||[f[@"domain"] isEqual:CSAIReplyBackupDomain]||[f[@"domain"] isEqual:CSGroupChatBackupDomain]||[f[@"domain"] isEqual:CSAutomationBackupDomain])&&!before)return nil;
@@ -272,18 +288,19 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     if(![rebuilt[@"fields"] isEqual:preview[@"fields"]]||![rebuilt[@"writes"] isEqual:preview[@"writes"]]||![rebuilt[@"revision"] isEqual:preview[@"revision"]])return EngineFail(error,@"恢复计划已变化，请重新预览");
     // Only transaction before-images are persisted; no backup file is published here.
     NSArray *before=[self beforeFields:preview[@"fields"] error:error];NSDictionary *beforeWrites=[self beforeWrites:preview[@"writes"] error:error];if(!before||!beforeWrites)return NO;
-    NSDictionary *journal=@{@"operation":reset?@"reset":@"restore",@"version":@1,@"transactionID":NSUUID.UUID.UUIDString,@"state":@"prepared",@"sourceID":preview[@"snapshot"][@"id"],@"account":preview[@"context"][@"account"],@"installationID":preview[@"context"][@"installationID"],@"revision":preview[@"revision"],@"before":before,@"after":preview[@"fields"],@"beforeWrites":beforeWrites,@"afterWrites":preview[@"writes"]};
+    NSDictionary *journal=@{@"operation":reset?@"reset":@"restore",@"version":@1,@"guardRegistryRevision":@1,@"transactionID":NSUUID.UUID.UUIDString,@"state":@"prepared",@"sourceID":preview[@"snapshot"][@"id"],@"account":preview[@"context"][@"account"],@"installationID":preview[@"context"][@"installationID"],@"revision":preview[@"revision"],@"before":before,@"after":preview[@"fields"],@"beforeWrites":beforeWrites,@"afterWrites":preview[@"writes"]};
     if(![self validJournal:journal error:error])return NO;
-    BOOL ok=[self.store writeJournal:journal error:error];if(ok&&self.checkpoint)self.checkpoint(@"prepared");return ok;
+    BOOL ok=[self.store writeJournal:journal error:error];if(ok)CSBackupCheckpoint(self, @"prepared");return ok;
 }
 - (BOOL)validJournal:(NSDictionary *)journal error:(NSError **)error {
     if(![journal[@"version"] isEqual:@1]||![@[@"prepared",@"applying",@"rollingBack",@"rolledBack",@"committed"] containsObject:journal[@"state"]])return EngineFail(error,@"恢复日志版本或状态无效");
+    if(journal[@"guardRegistryRevision"]&&![journal[@"guardRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志反检测登记版本无效");
     id attempt=journal[@"startupAttempt"];
     if(attempt&&(![attempt isKindOfClass:NSDictionary.class]||![attempt[@"sessionID"] isKindOfClass:NSString.class]||![[NSUUID alloc]initWithUUIDString:attempt[@"sessionID"]]||![attempt[@"startedAt"] isKindOfClass:NSDate.class]))return EngineFail(error,@"恢复启动记录无效，原事务已保留");
     for(NSString *key in @[@"startupFailure",@"resolutionReason"])if(journal[key]&&(![journal[key] isKindOfClass:NSString.class]||[journal[key] length]>2048))return EngineFail(error,@"恢复失败说明无效");
     if(journal[@"resolution"]&&(![journal[@"resolution"] isEqual:@"cancelledBeforeApply"]||![journal[@"state"] isEqual:@"rolledBack"]))return EngineFail(error,@"恢复撤销状态无效");
     for(NSString *part in @[@"before",@"after"]){NSArray *fields=journal[part];if(![fields isKindOfClass:NSArray.class]||fields.count>4096)return EngineFail(error,@"恢复日志配置列表无效");
-        NSMutableSet *seen=[NSMutableSet set];for(NSDictionary *f in fields){if(![f isKindOfClass:NSDictionary.class])return EngineFail(error,@"恢复字段损坏");NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];if(!entry||![f[@"present"] isKindOfClass:NSNumber.class]||[seen containsObject:Identity(f)])return EngineFail(error,@"恢复日志包含未登记或重复的配置");[seen addObject:Identity(f)];if([f[@"present"] boolValue]&&![CSBackupRegistry validateValue:f[@"value"] entry:entry error:error])return NO;
+        NSMutableSet *seen=[NSMutableSet set];for(NSDictionary *f in fields){if(![f isKindOfClass:NSDictionary.class])return EngineFail(error,@"恢复字段损坏");NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];BOOL retired=RetiredGuardField(f);if((!entry&&!retired)||![f[@"present"] isKindOfClass:NSNumber.class]||[seen containsObject:Identity(f)])return EngineFail(error,@"恢复日志包含未登记或重复的配置");[seen addObject:Identity(f)];if(retired){if(![CSBackupRegistry validateRetiredClientGuardField:f error:error])return NO;continue;}if([f[@"present"] boolValue]&&![CSBackupRegistry validateValue:f[@"value"] entry:entry error:error])return NO;
             if([f[@"domain"] isEqual:CSAIReplyBackupDomain]&&(![f[@"key"] isEqual:journal[@"account"]]||([f[@"present"] boolValue]&&(!f[@"value"][@"history"]||!f[@"value"][@"handled"]))))return EngineFail(error,@"AI 回复恢复日志所属账号或状态无效");
             if([f[@"domain"] isEqual:CSGroupChatBackupDomain]&&![f[@"key"] isEqual:journal[@"account"]])return EngineFail(error,@"群聊功能恢复日志所属账号无效");
             if([f[@"domain"] isEqual:CSAutomationBackupDomain]&&![f[@"key"] isEqual:journal[@"account"]])return EngineFail(error,@"自动功能恢复日志所属账号无效");
@@ -304,16 +321,17 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
         if(!ok)failure=CSBackupRestoreError(failure,@"write-resource",CSBackupRestoreStorage,url.path);
         [self.store recordRestoreStage:@"write-resource" status:ok?@"ok":@"failed" error:failure details:details];
         if(!ok){if(error)*error=failure;return NO;}
-        if(self.checkpoint)self.checkpoint(@"resource");
+        CSBackupCheckpoint(self, @"resource");
     }
     return [self runRestoreStage:@"write-preferences" category:CSBackupRestoreStorage details:@{@"fieldCount":@(fields.count)}
         work:^id(NSError **failure){return [self writePreferences:fields writes:writes context:context error:failure]?@YES:nil;} error:error]!=nil;
 }
 - (BOOL)writePreferences:(NSArray *)fields writes:(NSDictionary *)writes context:(NSDictionary *)context error:(NSError **)error {
     for(NSDictionary *f in fields){if(context&&![context isEqual:self.context()])return EngineFail(error,@"恢复期间账号发生变化");NSUserDefaults *defaults=self.defaults[f[@"domain"]];
+        if(RetiredGuardField(f))continue;
         if([f[@"domain"] isEqual:CSAIReplyBackupDomain]){
             BOOL ok=[CSAIReplyStore replaceState:[f[@"present"] boolValue]?f[@"value"]:nil atURL:CSAIReplyFileURL(self.resourceRoot,f[@"key"]) account:f[@"key"] error:error];
-            if(!ok)return NO;if(self.checkpoint)self.checkpoint(@"preference");continue;
+            if(!ok)return NO;CSBackupCheckpoint(self, @"preference");continue;
         }
         if([f[@"domain"] isEqual:CSGroupChatBackupDomain]){
             NSURL *url=CSGroupChatFileURL(self.resourceRoot,f[@"key"]);NSDictionary *details=@{@"path":url.path,@"action":[f[@"present"] boolValue]?@"write":@"reset"};
@@ -321,7 +339,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
             BOOL ok=CSGroupChatWriteState([f[@"present"] boolValue]?f[@"value"]:nil,url,f[@"key"],&failure);
             [self.store recordRestoreStage:@"write-group-chat-tools" status:ok?@"ok":@"failed" error:failure details:details];
             if(!ok){if(error)*error=failure;return NO;}
-            if(self.checkpoint)self.checkpoint(@"group-chat-tools");continue;
+            CSBackupCheckpoint(self, @"group-chat-tools");continue;
         }
         if([f[@"domain"] isEqual:CSAutomationBackupDomain]){
             NSURL *url=CSAutomationFileURL(self.resourceRoot,f[@"key"]);NSDictionary *details=@{@"path":url.path,@"action":[f[@"present"] boolValue]?@"write":@"reset"};
@@ -329,7 +347,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
             BOOL ok=CSAutomationWriteState([f[@"present"] boolValue]?f[@"value"]:nil,url,f[@"key"],&failure);
             [self.store recordRestoreStage:@"write-automation" status:ok?@"ok":@"failed" error:failure details:details];
             if(!ok){if(error)*error=failure;return NO;}
-            if(self.checkpoint)self.checkpoint(@"automation");continue;
+            CSBackupCheckpoint(self, @"automation");continue;
         }
         if([f[@"domain"] isEqual:CSScheduledTaskBackupDomain]){
             NSURL *url=CSScheduledTaskFileURL(self.resourceRoot,f[@"key"]);NSDictionary *details=@{@"path":url.path,@"action":[f[@"present"] boolValue]?@"write":@"reset"};
@@ -337,10 +355,10 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
             BOOL ok=[CSScheduledTaskStore replaceState:[f[@"present"] boolValue]?f[@"value"]:nil atURL:url account:f[@"key"] error:&failure];
             [self.store recordRestoreStage:@"write-scheduled-tasks" status:ok?@"ok":@"failed" error:failure details:details];
             if(!ok){if(error)*error=failure;return NO;}
-            if(self.checkpoint)self.checkpoint(@"scheduled-tasks");
-        }else if([f[@"present"] boolValue])[defaults setObject:f[@"value"] forKey:f[@"key"]];else [defaults removeObjectForKey:f[@"key"]];if(self.checkpoint)self.checkpoint(@"field");}
+            CSBackupCheckpoint(self, @"scheduled-tasks");
+        }else if([f[@"present"] boolValue])[defaults setObject:f[@"value"] forKey:f[@"key"]];else [defaults removeObjectForKey:f[@"key"]];CSBackupCheckpoint(self, @"field");}
     for(NSUserDefaults *defaults in self.defaults.allValues)if(![defaults synchronize])return EngineFail(error,@"偏好持久化失败");
-    if(self.checkpoint)self.checkpoint(@"synchronized");
+    CSBackupCheckpoint(self, @"synchronized");
     if(context&&![context isEqual:self.context()])return EngineFail(error,@"恢复期间账号发生变化");
     BOOL verified=[self verifyFields:fields writes:writes error:error];
     if(context&&![context isEqual:self.context()])return EngineFail(error,@"核验期间账号发生变化");
@@ -353,6 +371,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     NSArray *current=[self beforeFields:fields error:error];if(!current)return NO;
     NSMutableArray *expected=[NSMutableArray arrayWithCapacity:fields.count];
     for(NSDictionary *field in fields){
+        if(RetiredGuardField(field))continue;
         if([field[@"domain"] isEqual:CSAutomationBackupDomain] && [field[@"present"] boolValue]){
             NSDictionary *configuration=CSAutomationNormalizeConfiguration(field[@"value"][@"configuration"]);
             if(!configuration)return EngineFail(error,@"自动功能配置回读校验失败");
@@ -364,6 +383,20 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     }
     if(![current isEqual:expected])return EngineFail(error,@"恢复配置回读校验失败");
     NSDictionary *resources=[self beforeWrites:writes error:error];if(!resources)return NO;if(![resources isEqual:writes])return EngineFail(error,@"恢复图片回读校验失败");return YES;
+}
+- (BOOL)retireUnappliedJournal:(NSMutableDictionary *)journal reason:(NSString *)reason error:(NSError **)error {
+    // Prepared transactions have made no live writes. Never replay their old
+    // before-image while cancelling a schema-stale or interrupted preflight.
+    if(![journal[@"state"] isEqual:@"prepared"])return EngineFail(error,@"只有未应用的恢复计划可以安全撤销");
+    reason=[reason substringToIndex:MIN(reason.length,(NSUInteger)2048)];
+    journal[@"state"]=@"rolledBack";journal[@"resolution"]=@"cancelledBeforeApply";journal[@"resolutionReason"]=reason;
+    [self.store recordRestoreStage:@"prepared-expired" status:@"started" error:nil details:@{@"transactionID":journal[@"transactionID"]?:@"",@"liveWrites":@NO}];
+    if(![self.store writeJournal:journal error:error]||![self.store archiveJournal:error]){
+        [self.store recordRestoreStage:@"prepared-expired" status:@"failed" error:error?*error:nil details:@{@"liveWrites":@NO}];return NO;
+    }
+    self.recoveryNotice=CSBackupRestoreError(CSBackupFailure(reason),@"prepared-expired",CSBackupRestoreState,self.store.root.path);
+    [self.store recordRestoreStage:@"prepared-expired" status:@"cancelled" error:self.recoveryNotice details:@{@"liveWrites":@NO,@"sourceRetained":@YES}];
+    return YES;
 }
 - (BOOL)applyPendingContent:(NSError **)error {
     if(![self.store prepareForWriting:error])return NO;
@@ -378,24 +411,19 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     }
     if([state isEqual:@"prepared"]){
         NSDictionary *attempt=journal[@"startupAttempt"];
+        if(HasRetiredGuardFields(journal[@"before"])||HasRetiredGuardFields(journal[@"after"]))
+            return [self retireUnappliedJournal:journal reason:@"恢复计划包含已撤销的反检测配置，已安全撤销未应用计划；当前配置和原备份已保留，请重新打开恢复预览。" error:error];
         if(attempt&&![attempt[@"sessionID"] isEqual:StartupSession()]){
             // Prepared has never written live fields/resources. Rewriting its stale
             // before-image would lose edits or cross an account boundary. Retire it
             // durably without touching live state; applying still uses real rollback.
             NSString *reason=[NSString stringWithFormat:@"上次启动未能应用恢复计划，已自动撤销；当前配置和原备份已保留。原因：%@。请检查后重新准备恢复。",journal[@"startupFailure"]?:@"恢复前检查中断"];
-            reason=[reason substringToIndex:MIN(reason.length,(NSUInteger)2048)];
-            journal[@"state"]=@"rolledBack";journal[@"resolution"]=@"cancelledBeforeApply";journal[@"resolutionReason"]=reason;
-            [self.store recordRestoreStage:@"prepared-expired" status:@"started" error:nil details:@{@"transactionID":journal[@"transactionID"]?:@"",@"liveWrites":@NO}];
-            if(![self.store writeJournal:journal error:error]||![self.store archiveJournal:error]){
-                [self.store recordRestoreStage:@"prepared-expired" status:@"failed" error:error?*error:nil details:@{@"liveWrites":@NO}];return NO;
-            }
-            self.recoveryNotice=CSBackupRestoreError(CSBackupFailure(reason),@"prepared-expired",CSBackupRestoreState,self.store.root.path);
-            [self.store recordRestoreStage:@"prepared-expired" status:@"cancelled" error:self.recoveryNotice details:@{@"liveWrites":@NO,@"sourceRetained":@YES}];return YES;
+            return [self retireUnappliedJournal:journal reason:reason error:error];
         }
         if(!attempt){journal[@"startupAttempt"]=@{@"sessionID":StartupSession(),@"startedAt":NSDate.date};
             if(![self.store writeJournal:journal error:error])return NO;
             [self.store recordRestoreStage:@"startup-attempt" status:@"saved" error:nil details:@{@"sessionID":StartupSession(),@"transactionID":journal[@"transactionID"]?:@""}];
-            if(self.checkpoint)self.checkpoint(@"startupAttempt");
+            CSBackupCheckpoint(self, @"startupAttempt");
         }
     }
     if([state isEqual:@"committed"]&&[self.store activationConfirmed:journal]){
@@ -413,11 +441,19 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     if(!rollback){
         if(![context[@"installationID"] isEqual:journal[@"installationID"]]||![context[@"account"] length]||![context[@"account"] isEqual:journal[@"account"]])return EngineFail(error,@"当前账号未就绪或已变化，恢复保持待处理；可在备份页取消");
         NSDictionary *current=[self capture:@"恢复核验" kind:@"protection" allowingMissingAssets:[journal[@"operation"] isEqual:@"reset"] error:error];if(!current)return NO;
-        if(![Revision(current,HasRuntimeFields(journal[@"after"])) isEqual:journal[@"revision"]])return EngineFail(error,@"准备恢复后配置已变化，请取消待恢复计划并重新预览");
-        journal[@"state"]=@"applying";if(![self.store writeJournal:journal error:error])return NO;if(self.checkpoint)self.checkpoint(@"applying");
+        if(![Revision(current,HasRuntimeFields(journal[@"after"])) isEqual:journal[@"revision"]]){
+            // A beta01 revision hashed all historical guard entries even when
+            // the selected module was unrelated. It cannot authorize any new
+            // write under the reduced registry. Cancel only the legacy plan;
+            // a plan prepared with this registry retains normal conflict checks.
+            if(!journal[@"guardRegistryRevision"])
+                return [self retireUnappliedJournal:journal reason:@"旧恢复计划的配置登记或当前状态已变化，已安全撤销未应用计划；当前配置和原备份已保留，请重新打开恢复预览。" error:error];
+            return EngineFail(error,@"准备恢复后配置已变化，请取消待恢复计划并重新预览");
+        }
+        journal[@"state"]=@"applying";if(![self.store writeJournal:journal error:error])return NO;CSBackupCheckpoint(self, @"applying");
         NSError *applyError=nil;
         if([self writeFields:journal[@"after"] writes:journal[@"afterWrites"] context:context error:&applyError]){
-            journal[@"state"]=@"committed";if([context isEqual:self.context()]&&[self.store writeJournal:journal error:&applyError]){if(self.checkpoint)self.checkpoint(@"committed");if([context isEqual:self.context()]){self.appliedContext=context;[self.store recordRestoreStage:@"applied" status:@"committed" error:nil details:@{@"transactionID":journal[@"transactionID"]?:@""}];return YES;}}
+            journal[@"state"]=@"committed";if([context isEqual:self.context()]&&[self.store writeJournal:journal error:&applyError]){CSBackupCheckpoint(self, @"committed");if([context isEqual:self.context()]){self.appliedContext=context;[self.store recordRestoreStage:@"applied" status:@"committed" error:nil details:@{@"transactionID":journal[@"transactionID"]?:@""}];return YES;}}
         }
         [self.store recordRestoreStage:@"write-back" status:@"failed" error:applyError details:@{}];
         if(error)*error=applyError;rollback=YES;
@@ -426,7 +462,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
         [self.store recordRestoreStage:@"rollback" status:@"started" error:nil details:@{@"sourceRetained":@YES}];
         [self.store recordRestoreStage:@"failure-cleanup" status:@"rollingBack" error:nil details:@{@"sourceRetained":@YES}];
         if(![self.store writeJournal:journal error:&rollbackError]||![self writeFields:journal[@"before"] writes:journal[@"beforeWrites"] context:nil error:&rollbackError]){[self.store recordRestoreStage:@"failure-cleanup" status:@"failed" error:rollbackError details:@{@"sourceRetained":@YES}];[self.store recordRestoreStage:@"rollback" status:@"failed" error:rollbackError details:@{}];if(error)*error=rollbackError;return NO;}
-        journal[@"state"]=@"rolledBack";if(![self.store writeJournal:journal error:&rollbackError]){[self.store recordRestoreStage:@"rollback" status:@"failed" error:rollbackError details:@{}];if(error)*error=rollbackError;return NO;}if(self.checkpoint)self.checkpoint(@"rolledBack");
+        journal[@"state"]=@"rolledBack";if(![self.store writeJournal:journal error:&rollbackError]){[self.store recordRestoreStage:@"rollback" status:@"failed" error:rollbackError details:@{}];if(error)*error=rollbackError;return NO;}CSBackupCheckpoint(self, @"rolledBack");
         [self.store recordRestoreStage:@"failure-cleanup" status:@"rolledBack" error:nil details:@{@"sourceRetained":@YES}];
         [self.store recordRestoreStage:@"rollback" status:@"verified" error:nil details:@{@"sourceRetained":@YES}];
         // Recovery of an interrupted transaction succeeds only after the before-image is verified.
@@ -445,7 +481,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     NSMutableDictionary *journal=[record mutableCopy];
     if([journal[@"state"] isEqual:@"committed"]){
         BOOL valid=[self.appliedContext isEqual:self.context()]&&[self verifyFields:journal[@"after"] writes:journal[@"afterWrites"] error:NULL]&&[self.appliedContext isEqual:self.context()];
-        if(valid){if(self.checkpoint)self.checkpoint(@"activationPrepared");valid=[self.appliedContext isEqual:self.context()];}
+        if(valid){CSBackupCheckpoint(self, @"activationPrepared");valid=[self.appliedContext isEqual:self.context()];}
         if(valid)self.activationRecord=@{@"transactionID":journal[@"transactionID"],@"account":journal[@"account"],@"installationID":journal[@"installationID"]};
         if(!valid){if(![self rollbackBeforeActivation:error])return NO;return EngineFail(error,@"启动期间账号或配置变化，已回滚，请重新打开微信");}
         return YES;

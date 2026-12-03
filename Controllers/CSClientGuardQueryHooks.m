@@ -18,14 +18,6 @@ static BOOL CSClientGuardResourceMatches(id name, id type, NSString *base, NSStr
     return noType && CSClientGuardStringEquals(name, fullName);
 }
 
-static BOOL CSClientGuardHostFileMatches(id path, NSString *suffix) {
-    if (![path isKindOfClass:NSString.class]) return NO;
-    NSString *host = CSClientGuardHostBundlePath();
-    // Exact host-plus-suffix matching without constructing a path on every
-    // Foundation call, including when an installed wrapper is disabled.
-    return host.length && [path length] == host.length + suffix.length &&
-        [path hasPrefix:host] && [path hasSuffix:suffix];
-}
 
 static void CSClientGuardInstallEnvironmentQueryForClass(NSString *className) {
     SEL selector = @selector(environment);
@@ -73,21 +65,6 @@ static void CSClientGuardInstallEnvironmentQuery(void) {
     if (hasConcreteOverride) CSClientGuardInstallEnvironmentQueryForClass(NSStringFromClass(concrete));
 }
 
-static void CSClientGuardInstallFrameworksQuery(void) {
-    SEL selector = @selector(contentsOfDirectoryAtPath:error:);
-    __block IMP original = NULL;
-    IMP replacement = imp_implementationWithBlock(^id(id manager, NSString *path, NSError *__autoreleasing *error) {
-        if (CSClientGuardHostFileMatches(path, @"/Frameworks") &&
-            CSClientGuardEvaluateCall(CSClientGuardFrameworks, YES)) {
-            if (error) *error = nil;
-            CSClientGuardRecordOutcome(CSClientGuardFrameworks, CSClientGuardCallApplied);
-            return @[];
-        }
-        return ((id (*)(id, SEL, id, NSError *__autoreleasing *))original)(manager, selector, path, error);
-    });
-    CSClientGuardInstallHook(@"NSFileManager", @"contentsOfDirectoryAtPath:error:", NO,
-        "@@:@^@", replacement, &original);
-}
 
 static void CSClientGuardInstallBundleResourceQuery(void) {
     SEL selector = @selector(pathForResource:ofType:);
@@ -98,14 +75,6 @@ static void CSClientGuardInstallBundleResourceQuery(void) {
                 CSClientGuardEvaluateCall(CSClientGuardProvisionPath, YES)) {
                 CSClientGuardRecordOutcome(CSClientGuardProvisionPath, CSClientGuardCallApplied); return nil;
             }
-            if (CSClientGuardResourceMatches(name, type, @"Info", @"plist", @"Info.plist") &&
-                CSClientGuardEvaluateCall(CSClientGuardBundleInfo, YES)) {
-                NSString *path = CSClientGuardReplacementInfoPath();
-                if ([path isKindOfClass:NSString.class] && path.length) {
-                    CSClientGuardRecordOutcome(CSClientGuardBundleInfo, CSClientGuardCallApplied); return path;
-                }
-                CSClientGuardRecordOutcome(CSClientGuardBundleInfo, CSClientGuardCallResourceUnavailable);
-            }
         }
         return ((id (*)(id, SEL, id, id))original)(bundle, selector, name, type);
     });
@@ -113,41 +82,7 @@ static void CSClientGuardInstallBundleResourceQuery(void) {
         "@@:@@", replacement, &original);
 }
 
-static void CSClientGuardInstallProvisionReadQuery(void) {
-    SEL selector = @selector(stringWithContentsOfFile:encoding:error:);
-    __block IMP original = NULL;
-    IMP replacement = imp_implementationWithBlock(^id(id stringClass, NSString *path, NSUInteger encoding, NSError *__autoreleasing *error) {
-        if (CSClientGuardHostFileMatches(path, @"/embedded.mobileprovision") &&
-            CSClientGuardEvaluateCall(CSClientGuardProvisionRead, YES)) {
-            if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError
-                userInfo:@{NSFilePathErrorKey:path}];
-            CSClientGuardRecordOutcome(CSClientGuardProvisionRead, CSClientGuardCallApplied); return nil;
-        }
-        return ((id (*)(id, SEL, id, NSUInteger, NSError *__autoreleasing *))original)
-            (stringClass, selector, path, encoding, error);
-    });
-    CSClientGuardInstallHook(@"NSString", @"stringWithContentsOfFile:encoding:error:", YES,
-        "@@:@Q^@", replacement, &original);
-}
 
-static void CSClientGuardInstallInfoDictionaryQuery(void) {
-    SEL selector = @selector(dictionaryWithContentsOfFile:);
-    __block IMP original = NULL;
-    IMP replacement = imp_implementationWithBlock(^id(id dictionaryClass, NSString *path) {
-        if (CSClientGuardHostFileMatches(path, @"/Info.plist") &&
-            CSClientGuardEvaluateCall(CSClientGuardBundleInfo, YES)) {
-            NSDictionary *info = CSClientGuardReplacementInfo();
-            if ([info isKindOfClass:NSDictionary.class]) {
-                id replacementInfo = [info copy];
-                CSClientGuardRecordOutcome(CSClientGuardBundleInfo, CSClientGuardCallApplied); return replacementInfo;
-            }
-            CSClientGuardRecordOutcome(CSClientGuardBundleInfo, CSClientGuardCallResourceUnavailable);
-        }
-        return ((id (*)(id, SEL, id))original)(dictionaryClass, selector, path);
-    });
-    CSClientGuardInstallHook(@"NSDictionary", @"dictionaryWithContentsOfFile:", YES,
-        "@@:@", replacement, &original);
-}
 
 static void CSClientGuardInstallReceiptQuery(void) {
     SEL selector = @selector(appStoreReceiptURL);
@@ -245,19 +180,18 @@ void CSClientGuardInstallQueryHooks(void) {
     BOOL frameworks = CSClientGuardShouldApply(CSClientGuardFrameworks, NO);
     BOOL provisionPath = CSClientGuardShouldApply(CSClientGuardProvisionPath, NO);
     BOOL provisionRead = CSClientGuardShouldApply(CSClientGuardProvisionRead, NO);
-    BOOL bundleInfo = CSClientGuardShouldApply(CSClientGuardBundleInfo, NO);
     BOOL receipt = CSClientGuardShouldApply(CSClientGuardReceipt, NO);
     BOOL images = CSClientGuardShouldApply(CSClientGuardImages, NO);
     BOOL checks = CSClientGuardShouldApply(CSClientGuardChecks, NO);
-    BOOL vendorID = CSClientGuardShouldApply(CSClientGuardVendorID, NO);
+    // These retained queries always require scope, including when every legacy
+    // query is off. Install the synchronous entry points for them independently.
+    BOOL strictQueries = CSClientGuardShouldApply(CSClientGuardJailbreakPaths | CSClientGuardURLSchemes |
+        CSClientGuardExtendedIdentity | CSClientGuardDeviceSummaries | CSClientGuardSystemVendorID, NO);
     if (environment) CSClientGuardInstallEnvironmentQuery();
-    if (frameworks) CSClientGuardInstallFrameworksQuery();
-    if (provisionPath || bundleInfo) CSClientGuardInstallBundleResourceQuery();
-    if (provisionRead) CSClientGuardInstallProvisionReadQuery();
-    if (bundleInfo) CSClientGuardInstallInfoDictionaryQuery();
+    if (provisionPath) CSClientGuardInstallBundleResourceQuery();
     if (receipt) CSClientGuardInstallReceiptQuery();
     if (images) CSClientGuardInstallImageQuery();
-    if (environment || frameworks || provisionPath || provisionRead || bundleInfo || receipt || images || vendorID || checks) {
+    if (environment || frameworks || provisionPath || provisionRead || receipt || images || checks || strictQueries) {
         CSClientGuardInstallObjectCheck(@"checkHook:");
         CSClientGuardInstallObjectCheck(@"checkConsistency:");
         CSClientGuardInstallSequenceCheck();

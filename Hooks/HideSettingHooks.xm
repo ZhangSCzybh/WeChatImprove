@@ -86,8 +86,7 @@ static NSString *getSettingCellTitle(id cellInfo) {
         if (!leftConfig) return nil;
         
         return [leftConfig valueForKey:@"title"];
-    } @catch (NSException *e) {
-        NSLog(@"[HideSetting] Exception in getSettingCellTitle: %@", e);
+    } @catch (__unused NSException *exception) {
         return nil;
     }
 }
@@ -172,19 +171,14 @@ static BOOL shouldHideSettingCell(NSString *title) {
 static void removeSettingCellAt(id section, unsigned long long index) {
     @try {
         SEL selector = @selector(removeCellAt:);
-        if (![section respondsToSelector:selector]) {
-            NSLog(@"[HideSetting] Section does not respond to removeCellAt:");
-            return;
-        }
+        if (![section respondsToSelector:selector]) return;
         NSMethodSignature *signature = [section methodSignatureForSelector:selector];
         NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
         [invocation setTarget:section];
         [invocation setSelector:selector];
         [invocation setArgument:&index atIndex:2];
         [invocation invoke];
-    } @catch (NSException *e) {
-        NSLog(@"[HideSetting] Exception in removeSettingCellAt: %@", e);
-    }
+    } @catch (__unused NSException *exception) {}
 }
 
 // 隐藏设置页面中的Cell
@@ -358,9 +352,7 @@ static void hideSettingCells(id tableViewMgr) {
                         // 尝试直接从数组中移除
                         [sections removeObjectAtIndex:idx];
                     }
-                } @catch (NSException *e) {
-                    NSLog(@"[HideSetting] Exception removing section: %@", e);
-                }
+                } @catch (__unused NSException *exception) {}
             }
         }
                 
@@ -371,9 +363,7 @@ static void hideSettingCells(id tableViewMgr) {
             });
         }
                 
-    } @catch (NSException *e) {
-        NSLog(@"[HideSetting] CRASH in hideSettingCells: %@", e);
-    }
+    } @catch (__unused NSException *exception) {}
 }
 
 #pragma mark - NewSettingViewController Hooks
@@ -390,9 +380,7 @@ static void hideSettingCells(id tableViewMgr) {
         @try {
             id tableViewMgr = [self valueForKey:@"m_tableViewMgr"];
             hideSettingCells(tableViewMgr);
-        } @catch (NSException *e) {
-            NSLog(@"[HideSetting] CRASH in viewWillAppear: %@", e);
-        }
+        } @catch (__unused NSException *exception) {}
     });
 }
 
@@ -402,9 +390,7 @@ static void hideSettingCells(id tableViewMgr) {
         @try {
             id tableViewMgr = [self valueForKey:@"m_tableViewMgr"];
             hideSettingCells(tableViewMgr);
-        } @catch (NSException *e) {
-            NSLog(@"[HideSetting] CRASH in reloadTableData: %@", e);
-        }
+        } @catch (__unused NSException *exception) {}
     });
 }
 
