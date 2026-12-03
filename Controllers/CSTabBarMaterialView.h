@@ -3,6 +3,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Configures the dedicated function button and reports whether UIKit supplies its glass surface.
+BOOL CSTabBarConfigureFunctionGlass(UIButton *button, BOOL enabled);
+
 /// Shared, non-interactive material for the live bar, selection, and preview.
 /// The caller owns its frame, visibility, and legacy solid background color.
 @interface CSTabBarMaterialView : UIVisualEffectView

@@ -4,6 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
+typedef struct { CGFloat top,leading,bottom,trailing; } NSDirectionalEdgeInsets;
+static const NSDirectionalEdgeInsets NSDirectionalEdgeInsetsZero={0,0,0,0};
 typedef NSUInteger UIAccessibilityTraits;
 static const UIAccessibilityTraits UIAccessibilityTraitButton=1;
 typedef NS_ENUM(NSInteger, UIViewContentMode) { UIViewContentModeScaleToFill, UIViewContentModeScaleAspectFit };
@@ -47,6 +49,7 @@ extern NSString *const UISceneDidActivateNotification;
 extern BOOL CSTestReduceMotionEnabled;
 extern BOOL CSTestReduceTransparencyEnabled;
 extern BOOL CSTestGlassAvailable;
+extern BOOL CSTestGlassButtonConfigurationAvailable;
 // The native UITabBar provider is unavailable by default; legacy suites exercise
 // the supported compatibility path explicitly. Native bridge tests opt in.
 extern BOOL CSTestSystemGlassAvailable;
@@ -192,6 +195,20 @@ typedef NS_ENUM(NSInteger, UIImageRenderingMode) { UIImageRenderingModeAutomatic
 - (void)sendActionsForControlEvents:(UIControlEvents)events withEvent:(UIEvent *)event;
 - (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event;
 - (void)cancelTrackingWithEvent:(UIEvent *)event;
+@end
+typedef NS_ENUM(NSInteger, UIButtonType) { UIButtonTypeCustom };
+typedef NS_ENUM(NSInteger, UIButtonConfigurationCornerStyle) {
+    UIButtonConfigurationCornerStyleDynamic=0,
+    UIButtonConfigurationCornerStyleCapsule=4,
+};
+@interface UIButtonConfiguration : NSObject
+@property(nonatomic) UIButtonConfigurationCornerStyle cornerStyle;
+@property(nonatomic) NSDirectionalEdgeInsets contentInsets;
++ (instancetype)glassButtonConfiguration;
+@end
+@interface UIButton : UIControl
+@property(nonatomic,strong) UIButtonConfiguration *configuration;
++ (instancetype)buttonWithType:(UIButtonType)type;
 @end
 @interface UITabBarItem : NSObject
 @property(nonatomic,copy) NSString *title,*badgeValue,*accessibilityLabel,*accessibilityHint,*accessibilityValue,*accessibilityIdentifier;

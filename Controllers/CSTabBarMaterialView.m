@@ -3,6 +3,22 @@
 #import <objc/message.h>
 #include <math.h>
 
+BOOL CSTabBarConfigureFunctionGlass(UIButton *button, BOOL enabled) {
+    if (@available(iOS 26.0, *)) {
+        if (enabled && !UIAccessibilityIsReduceTransparencyEnabled()) {
+            if (!button.configuration) {
+                UIButtonConfiguration *configuration=[UIButtonConfiguration glassButtonConfiguration];
+                configuration.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+                configuration.contentInsets=NSDirectionalEdgeInsetsZero;
+                button.configuration=configuration;
+            }
+            return button.configuration!=nil;
+        }
+    }
+    if (button.configuration) button.configuration=nil;
+    return NO;
+}
+
 // Runtime lookup keeps iOS 15 deployment independent of the iOS 26 class.
 // This is the public UIGlassEffect factory; no UIKit provider/filter hooks.
 static Class CSNativeGlassClass(void) {

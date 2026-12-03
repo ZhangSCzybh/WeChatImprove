@@ -16,6 +16,7 @@ NSString *const UISceneWillDeactivateNotification=@"sceneInactive";
 BOOL CSTestReduceMotionEnabled=NO;
 BOOL CSTestReduceTransparencyEnabled=NO;
 BOOL CSTestGlassAvailable=YES;
+BOOL CSTestGlassButtonConfigurationAvailable=NO;
 BOOL CSTestSystemGlassAvailable=NO;
 NSUInteger CSTestSystemGlassProviderRequests=0;
 @interface CSTestNativeTabBarVisualProvider : NSObject @end
@@ -174,6 +175,17 @@ static NSUInteger CSTestAnimationKind;
     else [NSException raise:NSInvalidArgumentException format:@"Unsupported host control action %@",NSStringFromSelector(action)];
 }
 - (void)cancelTrackingWithEvent:(UIEvent *)event {}
+@end
+@implementation UIButtonConfiguration
++ (instancetype)glassButtonConfiguration {
+    if (!CSTestGlassButtonConfigurationAvailable) return nil;
+    UIButtonConfiguration *configuration=[self new];
+    configuration.contentInsets=(NSDirectionalEdgeInsets){4,10,4,10};
+    return configuration;
+}
+@end
+@implementation UIButton
++ (instancetype)buttonWithType:(UIButtonType)type { return [self new]; }
 @end
 @implementation UITabBarItem {
     NSMutableDictionary *_titleAttributes,*_badgeAttributes;

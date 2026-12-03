@@ -368,6 +368,80 @@ static void SetSystemGlassPreferences(CSTabBarStructure structure) {
     [isolated setDouble:52 forKey:kTabBarFunctionSizeKey];[isolated setDouble:1 forKey:kTabBarCenterButtonScaleKey];
     [isolated setObject:@"global_search" forKey:kTabBarFunctionActionKey];[CSTabBarPreferences reload];
 }
+static void TestNativeFunctionGlass(void) {
+    CSTestGlassButtonConfigurationAvailable=YES;
+    CSTestSystemGlassAvailable=YES;
+    SystemGlassHost *host=MakeSystemGlassHost(YES);
+    SetSystemGlassPreferences(CSTabBarStructureCentered);
+    [isolated setObject:@"scan" forKey:kTabBarFunctionActionKey];
+    [CSTabBarPreferences reload];
+    CSTabBarUpdate(host.bar);
+    UIButton *function=(UIButton *)FunctionColorControl(host.bar);
+    CSTabBarMaterialView *material=(CSTabBarMaterialView *)FunctionColorMaterial(function);
+    SystemGlassCheck([function isKindOfClass:UIButton.class] && function.userInteractionEnabled);
+    SystemGlassCheck(FindSystemGlass(host.bar) && material && material.hidden && !material.userInteractionEnabled);
+    SystemGlassCheck(function.configuration && function.configuration.cornerStyle==UIButtonConfigurationCornerStyleCapsule);
+    NSDirectionalEdgeInsets insets=function.configuration.contentInsets;
+    SystemGlassCheck(insets.top==0 && insets.leading==0 && insets.bottom==0 && insets.trailing==0);
+    UIButtonConfiguration *configuration=function.configuration;
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(function.configuration==configuration);
+
+    NSUInteger actions=functionActionCount;
+    [function sendActionsForControlEvents:UIControlEventTouchDown];
+    DrainClickQueue();
+    SystemGlassCheck(functionActionCount==actions);
+    [function sendActionsForControlEvents:UIControlEventTouchCancel];
+    [function sendActionsForControlEvents:UIControlEventTouchDown];
+    [function sendActionsForControlEvents:UIControlEventTouchDragOutside];
+    [function sendActionsForControlEvents:UIControlEventTouchUpOutside];
+    DrainClickQueue();
+    SystemGlassCheck(functionActionCount==actions);
+    [function sendActionsForControlEvents:UIControlEventTouchDown];
+    [function sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [function sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SystemGlassCheck(functionActionCount==actions);
+    DrainClickQueue();
+    SystemGlassCheck(functionActionCount==actions+1 && [lastFunctionAction isEqualToString:@"scan"] && lastFunctionSource==host.owner);
+
+    UIView *snapshot=MaterialSnapshot(host.bar,host.items,YES);
+    UIButton *snapshotFunction=(UIButton *)FunctionColorControl(snapshot);
+    SystemGlassCheck(snapshotFunction && !snapshotFunction.configuration && !snapshotFunction.userInteractionEnabled);
+    [snapshotFunction sendActionsForControlEvents:UIControlEventTouchUpInside];
+    DrainClickQueue();
+    SystemGlassCheck(functionActionCount==actions+1);
+
+    // The independent button still uses native press when the main bar uses underline.
+    [isolated setInteger:CSTabBarClickEffectUnderline forKey:kTabBarClickEffectKey];
+    [CSTabBarPreferences reload];
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(!FindSystemGlass(host.bar) && function.configuration);
+    [function sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [function sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SystemGlassCheck(functionActionCount==actions+1);
+    DrainClickQueue();
+    SystemGlassCheck(functionActionCount==actions+2);
+
+    CSTestReduceTransparencyEnabled=YES;
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(!function.configuration && !material.hidden && !material.effect);
+    CSTestReduceTransparencyEnabled=NO;
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(function.configuration && material.hidden);
+    [isolated setInteger:CSTabBarMaterialStandard forKey:kTabBarMaterialKey];
+    [CSTabBarPreferences reload];
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(!function.configuration && !material.hidden);
+
+    // UIKit can decline to create a button configuration, leaving the static material.
+    CSTestGlassButtonConfigurationAvailable=NO;
+    [isolated setInteger:CSTabBarMaterialLiquidGlass forKey:kTabBarMaterialKey];
+    [CSTabBarPreferences reload];
+    CSTabBarUpdate(host.bar);
+    SystemGlassCheck(!function.configuration && !material.hidden && material.usingNativeGlass);
+    SystemGlassCheck(![(UIGlassEffect *)material.effect isInteractive]);
+    [host.root removeFromSuperview];
+}
 static void TestSystemGlassInsetBackground(Class backgroundClass) {
     CSTestSystemGlassAvailable=YES;
     SystemGlassHost *host=MakeSystemGlassHost(YES);
@@ -606,6 +680,7 @@ static void TestTabBarSystemGlass(NSString *suite) {
     TestSystemGlassUnavailableMeasurement();
     TestSystemGlassInsetBackground(_UITabBarGlassBackground.class);
     TestSystemGlassInsetBackground(_UITabBarItemPlatterView.class);
+    TestNativeFunctionGlass();
     CSTestSystemGlassAvailable=YES;ExerciseSystemGlassHost(NO);ExerciseSystemGlassHost(YES);
     [isolated setPersistentDomain:saved forName:suite];[CSTabBarPreferences reload];
     CSTestSystemGlassAvailable=NO;CSTestGlassAvailable=YES;

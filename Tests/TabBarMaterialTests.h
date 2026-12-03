@@ -264,36 +264,45 @@ static void ExerciseFunctionBorder(MMTabBar *bar,NSArray *items,BOOL modern,id o
     [isolated setDouble:3.25 forKey:kTabBarBorderWidthKey];
     for(NSNumber *material in @[@0,@1]) {
         [isolated setInteger:material.integerValue forKey:kTabBarMaterialKey];
+        BOOL glass=material.integerValue==CSTabBarMaterialLiquidGlass;
         for(NSNumber *width in @[@0,@.5,@2.5]) {
             [isolated setObject:width forKey:kTabBarFunctionBorderWidthKey];[CSTabBarPreferences reload];CSTabBarUpdate(bar);
+            CGFloat effectiveWidth=glass ? 0 : width.doubleValue;
             UIControl *function=FunctionColorControl(bar);CAShapeLayer *stroke=MaterialStrokeLayer(function);
             CSTabBarMaterialView *effect=(id)FunctionColorMaterial(function);CAShapeLayer *mainStroke=MaterialStrokeLayer(MaterialMainSurface(bar));
-            MaterialCheck(function && stroke && equal(stroke.lineWidth,width.doubleValue));
-            MaterialCheck(equal(effect.edgeHighlightWidth,width.doubleValue) && equal(mainStroke.lineWidth,3.25));
-            MaterialCheck(!material.boolValue || (effect.usingNativeGlass && [effect.effect isKindOfClass:UIGlassEffect.class]));
+            MaterialCheck(function && stroke && equal(stroke.lineWidth,effectiveWidth));
+            MaterialCheck(!glass || stroke.path==NULL || stroke.hidden);
+            MaterialCheck(equal(effect.edgeHighlightWidth,effectiveWidth) && equal(mainStroke.lineWidth,3.25));
+            MaterialCheck(!glass || (effect.usingNativeGlass && [effect.effect isKindOfClass:UIGlassEffect.class]));
+            MaterialCheck(equal(CSTabBarPreferences.current.functionBorderWidth,width.doubleValue) && [width isEqual:[isolated objectForKey:kTabBarFunctionBorderWidthKey]]);
             UIView *snapshot=MaterialSnapshot(bar,items,modern);UIControl *copy=FunctionColorControl(snapshot);
-            MaterialCheck(copy && !copy.userInteractionEnabled && equal(MaterialStrokeLayer(copy).lineWidth,width.doubleValue));
-            MaterialCheck(equal([(CSTabBarMaterialView *)FunctionColorMaterial(copy) edgeHighlightWidth],width.doubleValue));
+            CAShapeLayer *copyStroke=MaterialStrokeLayer(copy);
+            MaterialCheck(copy && !copy.userInteractionEnabled && copyStroke && equal(copyStroke.lineWidth,effectiveWidth));
+            MaterialCheck(!glass || copyStroke.path==NULL || copyStroke.hidden);
+            MaterialCheck(equal([(CSTabBarMaterialView *)FunctionColorMaterial(copy) edgeHighlightWidth],effectiveWidth));
             MaterialCheck(equal(MaterialStrokeLayer(MaterialMainSurface(snapshot)).lineWidth,3.25));
             NSUInteger actions=functionActionCount;[function sendActionsForControlEvents:UIControlEventTouchUpInside];
             MaterialCheck(functionActionCount==actions+1 && lastFunctionSource==owner);
         }
         [isolated removeObjectForKey:kTabBarFunctionBorderWidthKey];[CSTabBarPreferences reload];CSTabBarUpdate(bar);
-        MaterialCheck(equal(MaterialStrokeLayer(FunctionColorControl(bar)).lineWidth,3.25));
+        MaterialCheck(equal(MaterialStrokeLayer(FunctionColorControl(bar)).lineWidth,glass ? 0 : 3.25));
     }
-    // Explicit zero removes our compatible rim, while a positive custom width
-    // updates that rim without changing the existing main-bar outline.
+    // Glass suppresses the fixed rim even when the system effect is unavailable.
     CSTestGlassAvailable=NO;
     for(NSNumber *width in @[@0,@2.5]) {
         [isolated setObject:width forKey:kTabBarFunctionBorderWidthKey];[CSTabBarPreferences reload];CSTabBarUpdate(bar);
         CSTabBarMaterialView *effect=(id)FunctionColorMaterial(FunctionColorControl(bar));
         CAGradientLayer *edge=MaterialEdgeLayer(effect);CAShapeLayer *mask=(id)edge.mask;
         MaterialCheck(!effect.usingNativeGlass && [effect.effect isKindOfClass:UIBlurEffect.class]);
-        MaterialCheck(edge && mask && equal(mask.lineWidth,width.doubleValue));
-        MaterialCheck((!edge.hidden && edge.opacity>0 && mask.path!=NULL)==(width.doubleValue>0));
+        MaterialCheck(edge && mask && equal(mask.lineWidth,0));
+        MaterialCheck(equal(edge.opacity,0) && mask.path==NULL);
         MaterialCheck(equal(MaterialStrokeLayer(MaterialMainSurface(bar)).lineWidth,3.25));
     }
     CSTestGlassAvailable=YES;
+    [isolated setInteger:CSTabBarMaterialStandard forKey:kTabBarMaterialKey];[CSTabBarPreferences reload];CSTabBarUpdate(bar);
+    CAShapeLayer *restoredStroke=MaterialStrokeLayer(FunctionColorControl(bar));
+    MaterialCheck(restoredStroke && !restoredStroke.hidden && restoredStroke.path!=NULL && equal(restoredStroke.lineWidth,2.5));
+    MaterialCheck(equal(MaterialStrokeLayer(MaterialMainSurface(bar)).lineWidth,3.25));
     [isolated removeObjectForKey:kTabBarFunctionBorderWidthKey];FunctionClearColor(@"com.wechat.enhance.tabbar_style.border_color");
     [CSTabBarPreferences reload];CSTabBarUpdate(bar);
     CGFloat fallback=CSTabBarPreferences.current.structure==CSTabBarStructureCentered ? .5 : 0;

@@ -158,8 +158,13 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     self.functionBorderWidth=CSTabBarPreferences.current.functionBorderWidth;
     if (!self.functionBorderWidthItem) return;
     self.functionBorderWidthItem.inputValue=[NSString stringWithFormat:@"%g",self.functionBorderWidth];
-    self.functionBorderWidthItem.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
+    self.functionBorderWidthItem.detail=[self functionBorderWidthDetail];
     [self refreshVisibleItems:@[self.functionBorderWidthItem]];
+}
+
+- (NSString *)functionBorderWidthDetail {
+    return self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原粗细已保留" :
+        [NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
 }
 
 - (void)saveColorSetting:(BOOL)border {
@@ -190,7 +195,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (BOOL)isItemUnavailable:(CSSettingItem *)item {
     return (item==self.indicatorColorItem && self.clickEffect==CSTabBarClickEffectNone) ||
-        (self.material==CSTabBarMaterialLiquidGlass && (item==self.bgColorItem || item==self.functionBackgroundColorItem));
+        (self.material==CSTabBarMaterialLiquidGlass &&
+         (item==self.bgColorItem || item==self.functionBackgroundColorItem || item==self.functionBorderWidthItem));
 }
 
 - (void)saveIndicatorColorSetting {
@@ -306,7 +312,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     else if (item==self.meTextItem) item.inputValue=self.meText ?: @"";
     if (item==self.contentWidthItem) item.detail=[item.inputValue stringByAppendingString:@"%"];
     else if (item==self.contentHeightItem) item.detail=[NSString stringWithFormat:@"%g pt",self.contentHeight];
-    else if (item==self.functionBorderWidthItem) item.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
+    else if (item==self.functionBorderWidthItem) item.detail=[self functionBorderWidthDetail];
     else item.detail=item.inputValue;
     [self refreshVisibleItems:@[item]];
 }
@@ -763,7 +769,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         inputValue:[NSString stringWithFormat:@"%g",self.functionBorderWidth]
         inputPlaceholder:@"0–6 pt，0 关闭描边，留空恢复默认" valueChangedBlock:^(NSString *value) {
             __strong typeof(weakSelf) strongSelf=weakSelf;
-            if (!strongSelf) return;
+            if (!strongSelf || strongSelf.material==CSTabBarMaterialLiquidGlass) return;
             NSString *text=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!text.length) {
                 [strongSelf saveValue:nil forKey:kTabBarFunctionBorderWidthKey];
@@ -777,7 +783,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
             }
             [strongSelf saveValue:@(CSTabBarClamp(width,0,6,.5)) forKey:kTabBarFunctionBorderWidthKey];
         }];
-    self.functionBorderWidthItem.detail=[NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
+    self.functionBorderWidthItem.detail=[self functionBorderWidthDetail];
     self.functionGapItem=[CSSettingItem inputItemWithTitle:@"功能键与主底栏间距"
         iconName:@"arrow.left.and.right" iconColor:UIColor.systemOrangeColor
         inputValue:[NSString stringWithFormat:@"%.0f",self.functionGap]
@@ -858,7 +864,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (void)showMaterialPicker {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景材质"
-        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽与选页交由系统处理。其他交互样式沿用相应路径；旧系统或能力不可用时使用兼容呈现。功能键同步切换材质。原有背景颜色保留，切回现有材质后恢复。"
+        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽与选页交由系统处理。其他交互样式沿用相应路径；旧系统或能力不可用时使用兼容呈现。功能键同步切换材质。切回现有材质后恢复已保存的背景颜色和功能键描边。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf=self;
     NSArray<NSString *> *titles=@[@"现有材质",@"液态玻璃"];
@@ -892,8 +898,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     }
     NSString *message=[NSString stringWithFormat:@"设置即时生效，关闭总开关后仍可配置与预览。红点与未读数字沿用微信原生显示，功能键入口独立于快捷面板。\n\n快速风格\n%@\n只有主动选择风格时才同时应用宽度比例和默认高度。\n\n自定义尺寸\n底栏宽度按可用宽度的百分比输入，支持 60–100%%，例如输入 80 表示 80%%；留空或输入 0 恢复 90%%，窄屏保留必要的最小宽度。高度支持 44–80 pt。旧版 pt 宽度继续生效，调整比例或选择风格后切换为比例设置。分离功能键大小支持 44–80 pt。手动修改即时保存，不匹配预设时显示“自定义”；再次进入本页保留当前设置。",[presets componentsJoinedByString:@"\n"]];
     message=[message stringByAppendingString:@"\n\n功能键配色\n背景和图标颜色可分别设置。默认背景使用微信原生底栏材质，默认图标随浅色和深色外观适配；两项均可单独恢复原生默认。配色即时保存并同步预览，支持备份与重置。"];
-    message=[message stringByAppendingString:@"\n\n功能键边框\n粗细支持 0–6 pt，0 关闭附加描边，留空恢复默认。未自定义时沿用已有边框配色与宽度；没有自定义边框颜色时，居中功能键默认使用 0.5 pt 细边，分离功能键默认不添加描边。玻璃自带的折射高光由系统呈现。设置即时保存并同步预览，支持备份与重置。"];
-    message=[message stringByAppendingString:@"\n\n液态玻璃\n在背景与边框中选择液态玻璃，再将切换点击特效设为胶囊。iOS 26 及以上且系统能力可用时，主栏使用原生底栏，静止透镜、按压、拖拽、选页及内部布局由系统呈现；透镜形状、颜色和动画遵循系统，指示器自定义颜色用于其他样式。功能键保留独立玻璃材质和边框设置。其他交互样式沿用相应路径，旧系统或能力不可用时使用兼容呈现。现有材质与兼容路径继续使用原按下预览、拖动跟随及松手确认规则。辅助功能跟随系统，兼容材质在降低透明度时使用更实的背景。玻璃模式保留已有背景颜色，切回现有材质后恢复。"];
+    message=[message stringByAppendingString:@"\n\n功能键边框\n现有材质支持 0–6 pt，0 关闭附加描边，留空恢复默认。未自定义时沿用已有边框配色与宽度。没有自定义边框颜色时，居中功能键默认使用 0.5 pt 细边，分离功能键默认关闭描边。液态玻璃使用系统边缘，切回现有材质时恢复原粗细。"];
+    message=[message stringByAppendingString:@"\n\n液态玻璃\n在背景与边框中选择液态玻璃，再将切换点击特效设为胶囊。iOS 26 及以上且系统能力可用时，主栏使用原生底栏，静止透镜、按压、拖拽、选页及内部布局由系统呈现；透镜形状、颜色和动画遵循系统，指示器自定义颜色用于其他样式。功能键使用独立玻璃材质，附加描边在液态玻璃下停用。其他交互样式沿用相应路径，旧系统或能力不可用时使用兼容呈现。现有材质与兼容路径继续使用原按下预览、拖动跟随及松手确认规则。辅助功能跟随系统，兼容材质在降低透明度时使用更实的背景。玻璃模式保留已有背景颜色，切回现有材质后恢复。"];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"功能说明" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1511,6 +1517,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)showInputDialogForItem:(CSSettingItem *)item {
+    if ([self isItemUnavailable:item]) return;
     if (item==self.contentWidthItem) item.inputValue=[self widthPercentageInputValue];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:item.title
                                                                    message:@"请输入数值"
@@ -1526,6 +1533,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [alert addAction:[UIAlertAction actionWithTitle:@"确定"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
+        if ([weakSelf isItemUnavailable:item]) return;
         UITextField *textField = alert.textFields.firstObject;
         NSString *value = textField.text;
         
@@ -1615,7 +1623,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     NSString *header=self.sections[section].header;
     if ([header isEqualToString:@"主设置"]) return @"设置即时生效；关闭后仍可配置与预览。";
-    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃支持三种结构。配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽、选页及透镜形状、颜色和动画由系统呈现；旧系统或能力不可用时使用兼容效果。功能键保留独立边框，已有背景颜色保留，切回现有材质后恢复。";
+    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃支持三种结构。配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽、选页及透镜形状、颜色和动画由系统呈现；旧系统或能力不可用时使用兼容效果。液态玻璃使用系统边缘，切回现有材质后恢复已保存的背景颜色和功能键描边。";
     if ([self.sections[section].items containsObject:self.structureItem]) {
         if (self.structure==CSTabBarStructureSeparated) return @"四个页面入口与功能键分离排列。";
         if (self.structure==CSTabBarStructureCentered) return @"功能键居中，两侧各保留两个页面入口。";

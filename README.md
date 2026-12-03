@@ -2,7 +2,7 @@
 
 面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、自动回复和配置备份等功能，可在插件设置中按需开启。
 
-**源码版本：`3.0-4`（含全部既有模块）** · **架构：`arm64` / `arm64e`** · **最低编译目标：iOS 15.0**
+**源码版本：`3.0-5`（含全部既有模块）** · **架构：`arm64` / `arm64e`** · **最低编译目标：iOS 15.0**
 
 [功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [源码编译](#源码编译) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
@@ -32,7 +32,7 @@
 
 需要能够向微信加载插件的 iOS 注入环境。近期适配参考为微信 `8.0.78`、`8.0.80`，广告净化等私有接口以 `8.0.80.34` 为核验依据；这不代表所有系统、微信版本及插件组合均已通过真机验证。安装包声明依赖 `mobilesubstrate >= 0.9.5000`。
 
-当前版本为 **3.0-4 正式版**。沿用 beta09 的液态玻璃底栏，发布前清理未使用状态、临时日志、测试专用入口和群成员调试快照写入。[液态玻璃说明](docs/features/tabbar-glass.md) · [发布核验](docs/audits/3.0-4/README.md)
+当前版本为 **3.0-5**。在 iOS 26 及以上开启液态玻璃后，居中和分离功能键使用 UIKit 的原生玻璃按钮，设置预览也支持按压。液态玻璃使用系统边缘，切回现有材质时恢复保存的功能键描边粗细。[本版说明](packages/3.0-5/README.md)
 
 延续 beta02 的反检测清理结果与旧版备份兼容行为，保留其余 25 项能力和其他模块。实际接口安装、触发及业务表现需要在原设备与原注入环境验收，详见[反检测说明](docs/features/client-guard.md)。
 
@@ -40,10 +40,10 @@
 
 | 环境／产物 | 下载 | 说明 |
 | --- | --- | --- |
-| Rootless · 3.0-4 | [安装包](packages/3.0-4/com.wechat.improve_3.0-4_iphoneos-arm64.deb) | 完整包，安装至 `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
-| Rootful · 3.0-4 | [安装包](packages/3.0-4/com.wechat.improve_3.0-4_iphoneos-arm.deb) | 完整包，安装至 `/Library/MobileSubstrate/DynamicLibraries/` |
-| 重签用动态库 · 3.0-4 | [WeChatImprove.dylib](packages/3.0-4/WeChatImprove.dylib) | 与本版 Rootful 包内动态库一致 |
-| 3.0-4 校验与调试 | [SHA-256 清单](packages/3.0-4/SHA256SUMS) · [调试符号](packages/3.0-4/symbols.zip) | 产物详情见[发布说明](packages/3.0-4/README.md) |
+| Rootless · 3.0-5 | [安装包](packages/3.0-5/com.wechat.improve_3.0-5_iphoneos-arm64.deb) | 完整包，安装至 `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
+| Rootful · 3.0-5 | [安装包](packages/3.0-5/com.wechat.improve_3.0-5_iphoneos-arm.deb) | 完整包，安装至 `/Library/MobileSubstrate/DynamicLibraries/` |
+| 重签用动态库 · 3.0-5 | [WeChatImprove.dylib](packages/3.0-5/WeChatImprove.dylib) | 与本版 Rootful 包内动态库一致 |
+| 3.0-5 校验与调试 | [SHA-256 清单](packages/3.0-5/SHA256SUMS) · [调试符号](packages/3.0-5/symbols.zip) | 产物详情见[发布说明](packages/3.0-5/README.md) |
 
 <br />
 
@@ -69,7 +69,7 @@
 - **气泡样式**：调整聊天气泡圆角和浅深色收发配色。
 - **连续消息合并**：合并连续消息的展示，设置头像保留方式和消息间距。
 - **列表圆角**：自定义会话、通讯录、发现和“我”页面的卡片圆角、边距及背景。
-- **底栏样式**：提供经典悬浮、分离功能键、居中功能键三种结构，可调整尺寸、图标、文字和配色。在 **背景与边框 → 背景材质** 中选择现有材质或液态玻璃，在 **功能键 → 功能键边框粗细** 中独立调节附加描边；支持预览及备份恢复。详见[液态玻璃说明](docs/features/tabbar-glass.md)。
+- **底栏样式**：提供经典悬浮、分离功能键、居中功能键三种结构，可调整尺寸、图标、文字和配色。在 **背景与边框 → 背景材质** 中选择现有材质或液态玻璃。现有材质支持在 **功能键 → 功能键边框粗细** 调节附加描边，液态玻璃由系统呈现玻璃边缘。支持预览及备份恢复。
 - **顶栏信息**：自定义聊天顶栏的显示内容，并通过预览查看效果。
 
 ### 消息与语音
@@ -154,7 +154,7 @@ for task_scheme in rootless rootful; do
 done
 ```
 
-Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用独立临时构建目录，完整产物写入 `packages/3.0-4/`，保留调试符号与 Logos 中间文件。本轮提供 Rootless、Rootful 完整包及与 Rootful 包内一致的重签动态库。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
+Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用独立临时构建目录，完整产物写入 `packages/3.0-5/`，保留调试符号与 Logos 中间文件。本轮提供 Rootless、Rootful 完整包及与 Rootful 包内一致的重签动态库。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
 
 > `make clean` 会删除整个 `.theos/` 和 `packages/`，包括已有安装包与调试符号。清理前先将需要保留的产物保存到这两个目录之外。
 

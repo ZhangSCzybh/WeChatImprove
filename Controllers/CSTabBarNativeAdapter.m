@@ -85,7 +85,7 @@ static void CSSetFrame(UIView *view, CGRect frame) {
 @property(nonatomic) NSUInteger itemGeneration, styleGeneration;
 @property(nonatomic, strong) CSTabBarPreferences *stylePreferences;
 @property(nonatomic) CGRect floatingRect, functionRect, configuredFunctionRect;
-@property(nonatomic, strong) UIControl *functionButton;
+@property(nonatomic, strong) UIButton *functionButton;
 @property(nonatomic, strong) CSTabBarMaterialView *functionMaterial;
 @property(nonatomic, strong) UIImageView *functionImage;
 @property(nonatomic, strong) CAShapeLayer *functionBorder;
@@ -725,7 +725,7 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
         return;
     }
     if (!s.functionButton) {
-        s.functionButton=[UIControl new];
+        s.functionButton=[UIButton buttonWithType:UIButtonTypeCustom];
         s.functionButton.isAccessibilityElement=YES;
         s.functionButton.accessibilityTraits=UIAccessibilityTraitButton;
         s.functionButton.accessibilityIdentifier=@"cs.tabbar.function";
@@ -746,10 +746,12 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
     CSSetFrame(s.functionMaterial,s.functionButton.bounds);
     CGFloat radius=MIN(s.functionRect.size.width,s.functionRect.size.height)/2;
     s.functionButton.layer.cornerRadius=radius;
-    s.functionMaterial.edgeHighlightWidth=p.functionBorderWidth;
-    [s.functionMaterial applyMaterial:p.material cornerRadius:radius traitCollection:s.bar.traitCollection];
     BOOL glass=p.material==CSTabBarMaterialLiquidGlass;
-    s.functionMaterial.hidden=!glass && p.functionBackgroundColor!=nil;
+    CGFloat line=glass ? 0 : p.functionBorderWidth;
+    s.functionMaterial.edgeHighlightWidth=line;
+    BOOL interactiveGlass=CSTabBarConfigureFunctionGlass(s.functionButton,glass && !s.snapshotSource);
+    if (!interactiveGlass) [s.functionMaterial applyMaterial:p.material cornerRadius:radius traitCollection:s.bar.traitCollection];
+    s.functionMaterial.hidden=interactiveGlass || (!glass && p.functionBackgroundColor!=nil);
     // A snapshot inherits the live native material, independently of the main
     // surface's custom background and the snapshot's temporary background.
     MMTabBar *nativeBar=s.snapshotSource ?: s.bar;
@@ -768,10 +770,9 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
     CGFloat edge=MIN(s.functionRect.size.width,s.functionRect.size.height);
     CGFloat icon=centered ? MIN(42,MAX(22,edge*.56)) : MIN(32,MAX(20,edge*.48));
     CSSetFrame(s.functionImage,CGRectMake((s.functionRect.size.width-icon)/2,(s.functionRect.size.height-icon)/2,icon,icon));
-    CGFloat line=p.functionBorderWidth;
     UIColor *stroke=p.borderColor ?: [UIColor colorWithRed:dark?1:0 green:dark?1:0 blue:dark?1:0 alpha:.18];
     s.functionBorder.frame=s.functionButton.bounds;
-    s.functionBorder.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(s.functionButton.bounds,line/2,line/2) cornerRadius:MAX(0,radius-line/2)].CGPath;
+    s.functionBorder.path=line>0 ? [UIBezierPath bezierPathWithRoundedRect:CGRectInset(s.functionButton.bounds,line/2,line/2) cornerRadius:MAX(0,radius-line/2)].CGPath : nil;
     s.functionBorder.strokeColor=[stroke resolvedColorWithTraitCollection:s.bar.traitCollection].CGColor;
     s.functionBorder.lineWidth=line;
     // The center key visibly bridges its two neighboring slots. Keep its
@@ -1368,7 +1369,9 @@ UIView *CSTabBarHitTest(MMTabBar *bar, CGPoint point, UIEvent *event, BOOL *hand
     if (self.snapshotSource || !self.applied || !self.geometryApplied || !p.enabled || p.structure==CSTabBarStructureClassic ||
         bar.hidden || bar.alpha<.01 || !bar.userInteractionEnabled || !self.functionButton.window ||
         self.functionButton.window!=bar.window || self.controller.viewIfLoaded.window!=bar.window) return;
-    if (!self.systemGlass) {
+    BOOL nativeButton=self.functionButton.configuration!=nil;
+    BOOL hasNativeBar=self.systemGlass!=nil;
+    if (!hasNativeBar && !nativeButton) {
         [CSQuickPanelActionRouter performActionWithIdentifier:p.functionAction fromViewController:(UIViewController *)self.controller];
         return;
     }
@@ -1381,16 +1384,16 @@ UIView *CSTabBarHitTest(MMTabBar *bar, CGPoint point, UIEvent *event, BOOL *hand
     __weak CSTabBarSystemGlass *glass=self.systemGlass;
     __weak UIWindow *window=bar.window;
     __weak MMTabBarController *controller=self.controller;
-    // A native lens can still own tracking while the separate control dispatches
-    // TouchUpInside. End that interaction, then navigate outside UIKit's current
-    // control-event dispatch so a push/presentation cannot rebuild it reentrantly.
+    // Release any main-bar lens tracking and let UIKit finish the button event
+    // before a push or presentation can rebuild the view hierarchy.
     [self.systemGlass invalidateInteraction];
     dispatch_async(dispatch_get_main_queue(), ^{
         CSTabBarState *state=weakState;
         if (!state || state.functionActionGeneration!=generation) return;
         state.functionActionPending=NO;
         CSTabBarPreferences *current=CSTabBarPreferences.current;
-        if (!glass || state.systemGlass!=glass || state.controller!=controller || !CSFeedbackVisible(state) ||
+        if ((hasNativeBar && !glass) || state.systemGlass!=glass || (state.functionButton.configuration!=nil)!=nativeButton ||
+            state.controller!=controller || !CSFeedbackVisible(state) ||
             !state.bar.userInteractionEnabled || state.bar.window!=window || state.functionButton.window!=window ||
             controller.viewIfLoaded.window!=window || controller.selectedIndex!=selected ||
             ![current.functionAction isEqualToString:action] || current.structure==CSTabBarStructureClassic) return;
