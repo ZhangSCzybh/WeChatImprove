@@ -137,6 +137,7 @@ static long long CSGroupReadInteger(id object,NSString *key,long long fallback) 
 }
 static void CSGroupWithDisplayIndices(id table,void (^body)(void)) { (void)table; body(); }
 static BOOL CSGroupSearchButtonVisible(NSUserDefaults *defaults) { (void)defaults; return YES; }
+static __attribute__((unused)) BOOL CSGroupNativeSearchHeaderHidden(NSUserDefaults *defaults) { return CSGroupSearchButtonVisible(defaults); }
 static id CSGroupReadObject(id object,NSString *key) {
     SEL selector=NSSelectorFromString(key);
     return [object respondsToSelector:selector] ? ((id (*)(id,SEL))[object methodForSelector:selector])(object,selector) : nil;

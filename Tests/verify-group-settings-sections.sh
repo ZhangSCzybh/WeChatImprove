@@ -5,6 +5,7 @@ test_dir="$(mktemp -d "${TMPDIR:-/tmp}/wechat-group-settings-sections.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
 python3 - "$project_dir" "$test_dir" <<'PY'
 from pathlib import Path
+import re
 import sys
 root, out=map(Path,sys.argv[1:])
 source=(root/'Controllers/CSChatGroupSettingsViewController.m').read_text()
@@ -27,6 +28,12 @@ bodies='\n'.join(method(marker) for marker in markers)
 swipe=method('- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:')
 swipe=swipe[:swipe.index('    NSString *accountID')]+ '    return [UISwipeActionsConfiguration new];\n}'
 (out/'GroupSettingsSectionBodies.h').write_text(bodies+'\n'+swipe+'\n')
+search_rows=list(re.finditer(r'    CSSettingItem \*(\w+)\s*=\s*\[CSSettingItem switchItemWithTitle:@"(?:分组搜索按钮|隐藏搜索图标)".*?^    }\];',source,re.M|re.S))
+assert len(search_rows)==2, "Expected both group search switches"
+variables=', '.join(row.group(1) for row in search_rows)
+rows_in_section=re.search(r'self\.appearanceSection\s*=\s*\[CSSettingSection sectionWithHeader:@"[^"]+" items:@\[([^\]]+)\]',source)
+assert rows_in_section and variables.replace(' ','') in rows_in_section.group(1).replace(' ',''), "Expected adjacent search switches in the appearance section"
+(out/'GroupSearchSwitchBody.h').write_text('\n'.join(row.group(0) for row in search_rows)+f'\n    return @[{variables}];\n')
 PY
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare \
     -framework Foundation -I"$test_dir" -I"$project_dir/Controllers" \

@@ -18,16 +18,19 @@ def method(marker):
             depth -= 1
             if not depth: return source[start:end+1]
     raise ValueError(marker)
-markers = ['- (void)traitCollectionDidChange:', '- (UIColor *)storedColorForKey:',
-           '- (UIColor *)currentIndicatorColor', '- (UIColor *)currentSelectedTextColor',
+markers = ['- (void)traitCollectionDidChange:', '- (UIColor *)customColorForKey:', '- (UIColor *)storedColorForKey:',
+           '- (UIColor *)currentIndicatorColor', '- (UIColor *)currentSelectedTextColor', '- (UIColor *)currentRegionBackgroundColor',
            '- (BOOL)isDarkMode', '- (NSString *)colorPreferenceKeyForType:',
-           '- (void)showColorPicker', '- (void)colorPickerViewControllerDidFinish:',
+           '- (void)showColorPicker', '- (void)restoreRegionBackgroundColorForKey:', '- (void)colorPickerViewControllerDidFinish:',
            '- (void)colorPickerViewControllerDidSelectColor:', '- (void)saveColor:']
+start = source.index('typedef NS_ENUM(NSInteger, CSGroupColorType)')
+end = source.index('};', start) + 2
+(out/'GroupColorSettingsTypes.h').write_text(source[start:end]+'\n')
 (out/'GroupColorSettingsBodies.h').write_text('\n'.join(map(method, markers))+'\n')
 start = source.index('    self.indicatorColorPreview.previewColor =')
 end = source.index('    CSSettingItem *indicatorAnimationItem', start)
 (out/'GroupColorSettingsRows.h').write_text(source[start:end])
 PY
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
-    -framework Foundation -I"$test_dir" "$project_dir/Tests/GroupColorSettingsTests.m" -o "$test_dir/tests"
+    -framework Foundation -I"$test_dir" -I"$project_dir/Controllers" "$project_dir/Tests/GroupColorSettingsTests.m" -o "$test_dir/tests"
 "$test_dir/tests"

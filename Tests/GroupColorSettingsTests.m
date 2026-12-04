@@ -1,4 +1,6 @@
 #import <Foundation/Foundation.h>
+#import "CSGroupAppearance.h"
+#include "GroupColorSettingsTypes.h"
 
 enum { UIUserInterfaceStyleLight=1, UIUserInterfaceStyleDark=2 };
 @interface UITraitCollection : NSObject
@@ -12,12 +14,18 @@ enum { UIUserInterfaceStyleLight=1, UIUserInterfaceStyleDark=2 };
 @property(nonatomic,copy) NSString *token,*darkToken;
 + (instancetype)color:(NSString *)token dark:(NSString *)darkToken;
 + (instancetype)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a;
++ (instancetype)systemBlueColor;
++ (instancetype)secondarySystemBackgroundColor;
++ (instancetype)colorWithWhite:(double)white alpha:(double)alpha;
 - (UIColor *)resolvedColorWithTraitCollection:(UITraitCollection *)traits;
 @end
 @implementation UIColor
 + (BOOL)supportsSecureCoding { return YES; }
 + (instancetype)color:(NSString *)token dark:(NSString *)darkToken { UIColor *c=[self new];c.token=token;c.darkToken=darkToken;return c; }
 + (instancetype)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a { (void)r;(void)g;(void)b;(void)a;return [self color:@"default-green" dark:nil]; }
++ (instancetype)systemBlueColor { return [self color:@"system-blue" dark:nil]; }
++ (instancetype)secondarySystemBackgroundColor { return [self color:@"secondary-system-background" dark:nil]; }
++ (instancetype)colorWithWhite:(double)white alpha:(double)alpha { return [self color:[NSString stringWithFormat:@"gray-%.3f-%.1f",white,alpha] dark:nil]; }
 - (instancetype)initWithCoder:(NSCoder *)coder { if ((self=[super init])) { _token=[coder decodeObjectOfClass:NSString.class forKey:@"token"];_darkToken=[coder decodeObjectOfClass:NSString.class forKey:@"dark"]; } return self; }
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.token forKey:@"token"];[coder encodeObject:self.darkToken forKey:@"dark"]; }
 - (UIColor *)resolvedColorWithTraitCollection:(UITraitCollection *)traits { return [UIColor color:traits.userInterfaceStyle==UIUserInterfaceStyleDark ? self.darkToken ?: self.token : self.token dark:nil]; }
@@ -51,7 +59,8 @@ enum { UIUserInterfaceStyleLight=1, UIUserInterfaceStyleDark=2 };
 @implementation UIColorPickerViewController @end
 @interface CSGroupColorPicker : UIColorPickerViewController
 @property(nonatomic,copy) NSString *preferenceKey;
-@property(nonatomic) NSInteger colorType;
+@property(nonatomic) CSGroupColorType colorType;
+@property(nonatomic) BOOL colorChanged;
 @end
 @implementation CSGroupColorPicker @end
 @interface WEColorPreviewView : NSObject
@@ -60,11 +69,12 @@ enum { UIUserInterfaceStyleLight=1, UIUserInterfaceStyleDark=2 };
 @implementation WEColorPreviewView @end
 @interface CSSettingItem : NSObject
 @property(nonatomic,strong) UIColor *iconColor;
+@property(nonatomic,copy) NSString *detail;
 @property(nonatomic,copy) void (^actionBlock)(void);
 + (instancetype)itemWithTitle:(NSString *)title iconName:(NSString *)iconName iconColor:(UIColor *)color detail:(NSString *)detail;
 @end
 @implementation CSSettingItem
-+ (instancetype)itemWithTitle:(NSString *)title iconName:(NSString *)iconName iconColor:(UIColor *)color detail:(NSString *)detail { (void)title;(void)iconName;(void)detail;CSSettingItem *item=[self new];item.iconColor=color;return item; }
++ (instancetype)itemWithTitle:(NSString *)title iconName:(NSString *)iconName iconColor:(UIColor *)color detail:(NSString *)detail { (void)title;(void)iconName;CSSettingItem *item=[self new];item.iconColor=color;item.detail=detail;return item; }
 @end
 
 static NSUserDefaults *colorDefaults;
@@ -79,17 +89,20 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 @interface CSChatGroupSettingsViewController : TestController
 @property(nonatomic,strong) id groupPreferences;
 @property(nonatomic,strong) TestTable *tableView;
-@property(nonatomic,strong) WEColorPreviewView *indicatorColorPreview,*selectedTextColorPreview;
-@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem;
-@property(nonatomic) NSInteger currentColorType;
+@property(nonatomic,strong) WEColorPreviewView *indicatorColorPreview,*selectedTextColorPreview,*regionBackgroundColorPreview;
+@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem,*regionItem;
+@property(nonatomic) CSGroupColorType currentColorType;
 @property(nonatomic,weak) CSGroupColorPicker *activeColorPicker;
 @property(nonatomic) NSUInteger setups,notifications;
 - (void)setupData;
 - (void)reloadChatGroupSettings;
 - (UIColor *)currentIndicatorColor;
 - (UIColor *)currentSelectedTextColor;
-- (NSString *)colorPreferenceKeyForType:(NSInteger)type;
+- (UIColor *)currentRegionBackgroundColor;
+- (NSString *)colorPreferenceKeyForType:(CSGroupColorType)type;
 - (void)showColorPicker;
+- (void)showRegionBackgroundColorOptions;
+- (void)restoreRegionBackgroundColorForKey:(NSString *)key;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker;
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker;
 - (void)saveColor:(UIColor *)color forKey:(NSString *)key;
@@ -103,7 +116,9 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
     __weak typeof(self) weakSelf=self;
 #include "GroupColorSettingsRows.h"
     self.indicatorItem=indicatorColorItem; self.selectedItem=selectedTextColorItem;
+    self.regionItem=regionBackgroundColorItem;
 }
+- (void)showRegionBackgroundColorOptions {}
 - (void)reloadChatGroupSettings { self.notifications++; }
 @end
 
@@ -112,7 +127,7 @@ static void Check(BOOL ok,NSString *message) { checks++;if(!ok){failures++;fprin
 static UITraitCollection *Traits(NSInteger style) { UITraitCollection *traits=[UITraitCollection new];traits.userInterfaceStyle=style;return traits; }
 static CSChatGroupSettingsViewController *Fixture(NSInteger style) {
     CSChatGroupSettingsViewController *vc=[CSChatGroupSettingsViewController new];vc.traitCollection=Traits(style);vc.isViewLoaded=YES;
-    vc.groupPreferences=[NSObject new];vc.tableView=[TestTable new];vc.indicatorColorPreview=[WEColorPreviewView new];vc.selectedTextColorPreview=[WEColorPreviewView new];return vc;
+    vc.groupPreferences=[NSObject new];vc.tableView=[TestTable new];vc.indicatorColorPreview=[WEColorPreviewView new];vc.selectedTextColorPreview=[WEColorPreviewView new];vc.regionBackgroundColorPreview=[WEColorPreviewView new];return vc;
 }
 int main(void) { @autoreleasepool {
     NSString *suite=[@"com.wechat.improve.tests.group-colors." stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -149,6 +164,36 @@ int main(void) { @autoreleasepool {
     Check(vc.notifications==notices && [[vc currentSelectedTextColor].token isEqual:@"chosen-dark"],@"late callbacks from a finished picker cannot overwrite saved colors");
     [colorDefaults setObject:@"invalid" forKey:kSelectedTextColorDarkKey];
     Check([[vc currentSelectedTextColor].token isEqual:@"default-green"],@"invalid saved color retains the existing default fallback");
+
+    [vc setupData];
+    Check(![vc currentRegionBackgroundColor] && !vc.regionBackgroundColorPreview.previewColor && vc.regionItem.detail.length,@"unset region background follows the original appearance");
+    vc.currentColorType=CSGroupColorTypeRegionBackground;
+    [vc showColorPicker];
+    picker=vc.presentedController;
+    Check([picker.preferenceKey isEqual:CSGroupRegionBackgroundColorDarkKey] && [picker.selectedColor.token isEqual:@"secondary-system-background"] && picker.supportsAlpha,@"region picker opens with the current dark appearance and supports alpha");
+    notices=vc.notifications;
+    [vc colorPickerViewControllerDidFinish:picker];
+    Check(![colorDefaults objectForKey:CSGroupRegionBackgroundColorDarkKey] && vc.notifications==notices,@"dismissing the region picker without a selection leaves the default active");
+
+    [vc saveColor:[UIColor color:@"light-region" dark:nil] forKey:CSGroupRegionBackgroundColorKey];
+    [vc showColorPicker];
+    picker=vc.presentedController;
+    picker.selectedColor=[UIColor color:@"dark-region" dark:nil];
+    [vc colorPickerViewControllerDidSelectColor:picker];
+    Check([vc.regionBackgroundColorPreview.previewColor.token isEqual:@"dark-region"],@"active region picker updates its own swatch");
+    previous=vc.traitCollection;vc.traitCollection=Traits(UIUserInterfaceStyleLight);[vc traitCollectionDidChange:previous];
+    [vc colorPickerViewControllerDidFinish:picker];
+    Check([[vc currentRegionBackgroundColor].token isEqual:@"light-region"],@"finishing a dark region picker preserves the light override");
+    vc.traitCollection=Traits(UIUserInterfaceStyleDark);
+    [vc setupData];
+    Check([vc.regionItem.iconColor.token isEqual:@"dark-region"] && [vc.regionBackgroundColorPreview.previewColor.token isEqual:@"dark-region"],@"settings reload displays the saved region swatch for the active appearance");
+    [vc restoreRegionBackgroundColorForKey:CSGroupRegionBackgroundColorDarkKey];
+    Check(![vc currentRegionBackgroundColor] && !vc.regionBackgroundColorPreview.previewColor && [colorDefaults objectForKey:CSGroupRegionBackgroundColorKey],@"restoring the default removes only the chosen appearance's region override");
+    vc.traitCollection=Traits(UIUserInterfaceStyleLight);
+    [vc restoreRegionBackgroundColorForKey:CSGroupRegionBackgroundColorKey];
+    [vc showColorPicker];
+    picker=vc.presentedController;
+    Check([picker.preferenceKey isEqual:CSGroupRegionBackgroundColorKey] && [picker.selectedColor.token isEqual:@"gray-0.929-1.0"],@"the light picker starts at the original group header tone");
     [colorDefaults removePersistentDomainForName:suite];
     printf("Group color settings: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;

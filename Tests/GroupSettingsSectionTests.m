@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "CSGroupAppearance.h"
 #import "WESessionTabItem.h"
 
 @interface NSIndexPath (TableRows)
@@ -23,10 +24,32 @@
 @end
 @interface UISwipeActionsConfiguration : NSObject @end
 @implementation UISwipeActionsConfiguration @end
+@interface UIColor : NSObject
++ (instancetype)systemBlueColor;
+@end
+@implementation UIColor
++ (instancetype)systemBlueColor { return [self new]; }
+@end
 @interface CSSettingItem : NSObject
 @property(nonatomic,copy) void (^actionBlock)(void);
+@property(nonatomic,copy) NSString *title;
+@property(nonatomic) BOOL switchValue;
+@property(nonatomic,copy) void (^valueChangedBlock)(BOOL);
++ (instancetype)switchItemWithTitle:(NSString *)title iconName:(NSString *)iconName
+                          iconColor:(UIColor *)iconColor switchValue:(BOOL)switchValue
+                  valueChangedBlock:(void (^)(BOOL))valueChangedBlock;
 @end
-@implementation CSSettingItem @end
+@implementation CSSettingItem
++ (instancetype)switchItemWithTitle:(NSString *)title iconName:(NSString *)iconName
+                          iconColor:(UIColor *)iconColor switchValue:(BOOL)switchValue
+                  valueChangedBlock:(void (^)(BOOL))valueChangedBlock {
+    CSSettingItem *item = [self new];
+    item.title = title;
+    item.switchValue = switchValue;
+    item.valueChangedBlock = valueChangedBlock;
+    return item;
+}
+@end
 @interface CSSettingSection : NSObject
 @property(nonatomic,strong) NSArray<CSSettingItem *> *items;
 @end
@@ -43,16 +66,23 @@
 @property(nonatomic,strong) NSMutableArray<NSString *> *tabOrder;
 @property(nonatomic,strong) NSArray<WESessionTabItem *> *customTabs;
 @property(nonatomic) BOOL accountChanged;
-@property(nonatomic) NSUInteger setups,memberPicks;
+@property(nonatomic) NSUInteger setups,memberPicks,settingsReloads;
 @property(nonatomic,strong) WESessionTabItem *pickedTab;
 - (BOOL)refreshAccountIfNeeded;
 - (void)setupData;
 - (void)showContactSelectForTab:(WESessionTabItem *)tab;
+- (void)reloadChatGroupSettings;
+- (NSArray<CSSettingItem *> *)searchItemsWithDefaults:(NSUserDefaults *)defaults;
 @end
 @implementation CSChatGroupSettingsViewController
 - (BOOL)refreshAccountIfNeeded { return self.accountChanged; }
 - (void)setupData { self.setups++; }
 - (void)showContactSelectForTab:(WESessionTabItem *)tab { self.memberPicks++;self.pickedTab=tab; }
+- (void)reloadChatGroupSettings { self.settingsReloads++; }
+- (NSArray<CSSettingItem *> *)searchItemsWithDefaults:(NSUserDefaults *)defaults {
+    __weak typeof(self) weakSelf = self;
+#include "GroupSearchSwitchBody.h"
+}
 #include "GroupSettingsSectionBodies.h"
 @end
 
@@ -65,6 +95,34 @@ static NSIndexPath *Path(NSInteger section,NSInteger row) { return [NSIndexPath 
 
 int main(void) { @autoreleasepool {
     CSChatGroupSettingsViewController *vc=[CSChatGroupSettingsViewController new];
+    NSString *suite = [@"com.wechat.improve.tests.group-search-switch." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NSArray<CSSettingItem *> *searchItems = [vc searchItemsWithDefaults:defaults];
+    CSSettingItem *searchButton = searchItems[0], *hideSearchIcon = searchItems[1];
+    Check([searchButton.title isEqual:@"分组搜索按钮"] && searchButton.switchValue &&
+          [hideSearchIcon.title isEqual:@"隐藏搜索图标"] && !hideSearchIcon.switchValue,
+          @"the original search button defaults on and the adjacent hide-icon switch defaults off");
+    hideSearchIcon.valueChangedBlock(YES);
+    Check(CSGroupSearchButtonVisible(defaults) && CSGroupSearchIconHidden(defaults) &&
+          !CSGroupSearchIconVisible(defaults) && CSGroupNativeSearchHeaderHidden(defaults) &&
+          ![defaults objectForKey:CSGroupSearchButtonVisibleKey] && vc.settingsReloads == 1,
+          @"the hide switch saves its preference and leaves the original switch unset");
+    searchItems = [vc searchItemsWithDefaults:defaults];
+    Check(searchItems[0].switchValue && searchItems[1].switchValue,
+          @"the two search switches reload their distinct states");
+    searchButton.valueChangedBlock(NO);
+    Check(!CSGroupSearchButtonVisible(defaults) && CSGroupSearchIconHidden(defaults) &&
+          !CSGroupSearchIconVisible(defaults) && CSGroupNativeSearchHeaderHidden(defaults) && vc.settingsReloads == 2,
+          @"disabling the original switch preserves the saved hide preference");
+    hideSearchIcon.valueChangedBlock(NO);
+    Check(!CSGroupSearchButtonVisible(defaults) && !CSGroupSearchIconHidden(defaults) &&
+          !CSGroupSearchIconVisible(defaults) && !CSGroupNativeSearchHeaderHidden(defaults) && vc.settingsReloads == 3,
+          @"clearing the hide switch preserves the disabled original switch");
+    searchButton.valueChangedBlock(YES);
+    Check(CSGroupSearchIconVisible(defaults) && CSGroupNativeSearchHeaderHidden(defaults) && vc.settingsReloads == 4,
+          @"switching back to the group search header restores the icon");
+    [defaults removePersistentDomainForName:suite];
+
     vc.groupPreferences=[TestGroupPreferences new]; vc.groupPreferences.accountID=@"account-A";
     WESessionTabItem *custom=[WESessionTabItem customTabWithName:@"测试分组" sessionUserNames:@[@"member"]];
     custom.tabId=@"custom-A";vc.customTabs=@[custom];

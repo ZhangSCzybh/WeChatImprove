@@ -59,7 +59,7 @@
 - (void)configureWithTabs:(NSArray<WESessionTabItem *> *)tabs {
     self.tabs=[tabs copy];
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    [self.tabBar applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchButtonVisible(defaults)];
+    [self.tabBar applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchIconVisible(defaults)];
     [self.tabBar updateTabs:self.tabs];
     [self.tabBar refreshAppearance];
     for (NSUInteger i=0;i<self.tabs.count;i++) {

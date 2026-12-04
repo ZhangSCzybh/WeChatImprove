@@ -1,9 +1,16 @@
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <math.h>
+
+NS_ASSUME_NONNULL_BEGIN
 
 // Appearance preferences follow the existing global group colors and haptics.
 static NSString *const CSGroupTabFontSizeKey = @"com.wechat.enhance.chat_group.tab_font_size";
 static NSString *const CSGroupSearchButtonVisibleKey = @"com.wechat.enhance.chat_group.show_search_button";
+static NSString *const CSGroupSearchIconHiddenKey = @"com.wechat.enhance.chat_group.hide_search_icon";
+static NSString *const CSGroupRegionBackgroundColorKey = @"com.wechat.enhance.chat_group.region_background_color";
+static NSString *const CSGroupRegionBackgroundColorDarkKey = @"com.wechat.enhance.chat_group.region_background_color_dark";
+static NSString *const CSGroupRegionCornerPercentKey = @"com.wechat.enhance.chat_group.region_corner_percent";
 static NSString *const CSGroupPageTransitionEnabledKey = @"com.wechat.enhance.chat_group.page_transition_enabled";
 static NSString *const CSGroupIndicatorAnimationEnabledKey = @"com.wechat.enhance.chat_group.indicator_animation_enabled";
 // Use a new key: an abandoned release used indicator_animation_style for other motions.
@@ -17,6 +24,18 @@ static NSInteger const CSGroupDefaultTabFontSize = 18;
 static NSInteger const CSGroupMinTabFontSize = 12;
 static NSInteger const CSGroupMaxTabFontSize = 28;
 
+NS_INLINE BOOL CSGroupValidRegionCornerPercent(id _Nullable value) {
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
+        return NO;
+    double percent = [value doubleValue];
+    return isfinite(percent) && percent >= 0 && percent <= 100;
+}
+
+NS_INLINE NSNumber * _Nullable CSGroupRegionCornerPercent(NSUserDefaults *defaults) {
+    id value = [defaults objectForKey:CSGroupRegionCornerPercentKey];
+    return CSGroupValidRegionCornerPercent(value) ? value : nil;
+}
+
 NS_INLINE NSInteger CSGroupTabFontSize(NSUserDefaults *defaults) {
     id stored = [defaults objectForKey:CSGroupTabFontSizeKey];
     if (![stored isKindOfClass:NSNumber.class]) return CSGroupDefaultTabFontSize;
@@ -29,6 +48,19 @@ NS_INLINE NSInteger CSGroupTabFontSize(NSUserDefaults *defaults) {
 NS_INLINE BOOL CSGroupSearchButtonVisible(NSUserDefaults *defaults) {
     id stored = [defaults objectForKey:CSGroupSearchButtonVisibleKey];
     return [stored isKindOfClass:NSNumber.class] ? [stored boolValue] : YES;
+}
+
+NS_INLINE BOOL CSGroupSearchIconHidden(NSUserDefaults *defaults) {
+    id stored = [defaults objectForKey:CSGroupSearchIconHiddenKey];
+    return [stored isKindOfClass:NSNumber.class] && [stored boolValue];
+}
+
+NS_INLINE BOOL CSGroupSearchIconVisible(NSUserDefaults *defaults) {
+    return CSGroupSearchButtonVisible(defaults) && !CSGroupSearchIconHidden(defaults);
+}
+
+NS_INLINE BOOL CSGroupNativeSearchHeaderHidden(NSUserDefaults *defaults) {
+    return CSGroupSearchButtonVisible(defaults) || CSGroupSearchIconHidden(defaults);
 }
 
 NS_INLINE BOOL CSGroupPageTransitionEnabled(NSUserDefaults *defaults) {
@@ -65,3 +97,5 @@ NS_INLINE void CSGroupSetIndicatorStyle(NSUserDefaults *defaults, CSGroupIndicat
     // Keep downgrades compatible with the original on/off setting.
     [defaults setBool:style != CSGroupIndicatorStyleNone forKey:CSGroupIndicatorAnimationEnabledKey];
 }
+
+NS_ASSUME_NONNULL_END

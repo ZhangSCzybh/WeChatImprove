@@ -10,17 +10,25 @@
 @property(nonatomic,strong) Label *unreadBadge;
 @property(nonatomic,copy) NSString *accessibilityValue;
 @property(nonatomic) NSUInteger layouts;
+- (CGFloat)badgeWidth;
 @end
 @implementation WETabButton
 - (void)setNeedsLayout { self.layouts++; }
+- (CGFloat)badgeWidth {
+    if (self.unreadBadge.hidden) return 0;
+    if (!self.unreadCount) return 7;
+    return 14 + self.unreadBadge.text.length;
+}
 #include "BadgeBody.h"
 @end
 @interface Container : NSObject
 @property(nonatomic,strong) NSArray<WETabButton *> *tabButtons;
 @property(nonatomic) NSUInteger layouts;
+@property(nonatomic) BOOL tabLayoutValid;
 @end
 @implementation Container
 - (void)setNeedsLayout { self.layouts++; }
+- (CGFloat)widthForTabButton:(WETabButton *)button { return 60 + [button badgeWidth]; }
 #include "ContainerBody.h"
 @end
 static NSUInteger checks,failures;

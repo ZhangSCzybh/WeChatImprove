@@ -1,5 +1,7 @@
 #import "WESessionTabContainerView.h"
 #import "CSGroupAppearance.h"
+#import "CSListCornerConfiguration.h"
+#import "CSListCornerRenderer.h"
 #import <QuartzCore/QuartzCore.h>
 
 static CGFloat const kTabContainerHeight = 52.0;
@@ -240,6 +242,9 @@ static UIImage *CSGroupSearchIcon(void) {
 @interface WESessionTabContainerView () <UIScrollViewDelegate>
 @property (nonatomic, copy) NSArray *renderedTabRecords;
 @property (nonatomic, strong, readwrite) UIScrollView *scrollView;
+@property (nonatomic, strong) UIView *regionBackground;
+@property (nonatomic, strong) UIView *regionContent;
+@property (nonatomic, strong) UIColor *regionBackgroundColor;
 @property (nonatomic, strong) NSMutableArray<WETabButton *> *tabButtons;
 @property (nonatomic, strong) UIView *indicatorView;
 @property (nonatomic, strong) UIButton *searchButton;
@@ -273,14 +278,21 @@ static UIImage *CSGroupSearchIcon(void) {
 - (void)setupUI {
     _selectedIndex = NSNotFound;
     _baseFontSize = CSGroupTabFontSize(NSUserDefaults.standardUserDefaults);
+    _regionBackground = [[UIView alloc] init];
+    _regionBackground.userInteractionEnabled = NO;
+    [self addSubview:_regionBackground];
+    _regionContent = [[UIView alloc] init];
+    _regionContent.clipsToBounds = YES;
+    [self addSubview:_regionContent];
     _scrollView = [[WEGroupTabScrollView alloc] init];
+    _scrollView.clipsToBounds = YES;
     _scrollView.showsHorizontalScrollIndicator = NO;
     _scrollView.showsVerticalScrollIndicator = NO;
     _scrollView.alwaysBounceHorizontal = YES;
     _scrollView.canCancelContentTouches = YES;
     _scrollView.delegate = self;
     _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    [self addSubview:_scrollView];
+    [_regionContent addSubview:_scrollView];
     _tabButtons = [NSMutableArray array];
     _indicatorView = [[UIView alloc] init];
     _indicatorView.layer.cornerRadius = kIndicatorHeight / 2;
@@ -289,11 +301,14 @@ static UIImage *CSGroupSearchIcon(void) {
     _indicatorView.hidden = YES;
     [_scrollView addSubview:_indicatorView];
     _searchButton = [self searchActionButton];
-    _searchButton.hidden = !CSGroupSearchButtonVisible(NSUserDefaults.standardUserDefaults);
-    [self addSubview:_searchButton];
+    _searchButton.clipsToBounds = YES;
+    _searchButton.hidden = !CSGroupSearchIconVisible(NSUserDefaults.standardUserDefaults);
+    [_regionContent addSubview:_searchButton];
     [self refreshAppearance];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reduceMotionChanged:)
         name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(regionLayoutSettingsChanged:)
+        name:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults];
 }
 
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
@@ -301,6 +316,21 @@ static UIImage *CSGroupSearchIcon(void) {
 - (void)reduceMotionChanged:(NSNotification *)notification {
     (void)notification;
     if (UIAccessibilityIsReduceMotionEnabled()) [self updateIndicatorPositionAnimated:NO];
+}
+
+- (void)regionLayoutSettingsChanged:(__unused NSNotification *)notification {
+    if (NSThread.isMainThread) {
+        [self setNeedsLayout];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf setNeedsLayout]; });
+}
+
+- (void)layoutRegionBackground {
+    CSListCornerSnapshot *configuration = CSListCornerConfiguration.sharedConfiguration.snapshot;
+    NSNumber *cornerPercent = CSGroupRegionCornerPercent(NSUserDefaults.standardUserDefaults);
+    CSListApplyGroupRegionBackground(self.regionBackground, self.bounds, configuration, cornerPercent, self.regionBackgroundColor);
 }
 
 - (UIButton *)searchActionButton {
@@ -344,8 +374,11 @@ static UIImage *CSGroupSearchIcon(void) {
         if (!capsule) self.indicatorView.layer.cornerRadius = kIndicatorHeight / 2;
     }
     self.scrollView.delaysContentTouches = !capsule;
-    self.backgroundColor = dark ? [UIColor.secondarySystemBackgroundColor resolvedColorWithTraitCollection:self.traitCollection] :
+    UIColor *defaultBackground = dark ? UIColor.secondarySystemBackgroundColor :
         [UIColor colorWithRed:0.929 green:0.929 blue:0.929 alpha:1];
+    NSString *backgroundKey = dark ? CSGroupRegionBackgroundColorDarkKey : CSGroupRegionBackgroundColorKey;
+    self.regionBackgroundColor = [self storedColorForKey:backgroundKey fallback:defaultBackground];
+    [self layoutRegionBackground];
     UIColor *normal = [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:self.traitCollection];
     for (WETabButton *button in self.tabButtons) {
         [button setTitleColor:normal forState:UIControlStateNormal];
@@ -399,18 +432,30 @@ static UIImage *CSGroupSearchIcon(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat width = MAX(0, CGRectGetWidth(self.bounds) - self.safeAreaInsets.left - self.safeAreaInsets.right);
-    CGFloat height = CGRectGetHeight(self.bounds);
+    [self layoutRegionBackground];
+    BOOL hasRegionBackground = self.regionBackground && !self.regionBackground.hidden;
+    CGRect region = hasRegionBackground ? self.regionBackground.frame : self.bounds;
+    CGFloat radius = hasRegionBackground ? self.regionBackground.layer.cornerRadius : 0;
+    if (!CGRectEqualToRect(self.regionContent.frame,region)) self.regionContent.frame = region;
+    if (self.regionContent.layer.cornerRadius != radius) self.regionContent.layer.cornerRadius = radius;
+
+    // The region and the safe area are both limits in the outer view's coordinates.
+    CGFloat safeLeft = CGRectGetMinX(self.bounds) + self.safeAreaInsets.left;
+    CGFloat safeRight = CGRectGetMaxX(self.bounds) - self.safeAreaInsets.right;
+    CGFloat left = MIN(CGRectGetMaxX(region), MAX(CGRectGetMinX(region), safeLeft));
+    CGFloat right = MIN(CGRectGetMaxX(region), safeRight);
+    CGFloat width = MAX(0, right - left);
+    CGFloat height = CGRectGetHeight(region);
     CGFloat actionWidth = self.searchButton.hidden ? 0 : MIN(kActionButtonWidth, width);
     CGFloat scrollWidth = MAX(0, width - actionWidth);
-    CGFloat left = self.safeAreaInsets.left;
-    CGRect scrollFrame = CGRectMake(left, 0, scrollWidth, height);
-    CGRect searchFrame = CGRectMake(left + scrollWidth, 0, actionWidth, height);
+    CGFloat localLeft = left - CGRectGetMinX(region);
+    CGRect scrollFrame = CGRectMake(localLeft, 0, scrollWidth, height);
+    CGRect searchFrame = CGRectMake(localLeft + scrollWidth, 0, actionWidth, height);
     if (!CGRectEqualToRect(self.scrollView.frame,scrollFrame)) self.scrollView.frame = scrollFrame;
     if (!CGRectEqualToRect(self.searchButton.frame,searchFrame)) self.searchButton.frame = searchFrame;
-    if (!CGSizeEqualToSize(self.indicatorLayoutSize,self.bounds.size)) {
+    if (!CGSizeEqualToSize(self.indicatorLayoutSize,scrollFrame.size)) {
         [self.indicatorView.layer removeAnimationForKey:kIndicatorAnimationKey];
-        self.indicatorLayoutSize=self.bounds.size;
+        self.indicatorLayoutSize=scrollFrame.size;
     }
     [self layoutTabButtons];
     if (self.revealSelectionAfterLayout) {

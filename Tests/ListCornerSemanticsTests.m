@@ -277,6 +277,70 @@ static void RendererTests(void) {
     CSListApplyCardBackground(view,CGRectMake(15,0,400,60),12,YES,YES,color);Check(((CAShapeLayer *)view.layer.mask).path!=NULL && view.frame.size.width==400,@"width and radius changes repair geometry");
     CGRect old=view.frame;CSListApplyCardBackground(view,CGRectMake(0,0,NAN,0),10,YES,YES,color);Check(CGRectEqualToRect(old,view.frame),@"invalid geometry is ignored");
 }
+static void GroupRegionBackgroundTests(void) {
+    CSListCornerConfiguration *configuration=[[CSListCornerConfiguration alloc] initWithDefaults:[MemoryDefaults new]];
+    UIView *region=View(UIView.class,CGRectMake(0,0,390,52));
+    UIView *background=View(UIView.class,CGRectZero);
+    CGRect tabFrame=CGRectMake(4,3,55,46);
+    UIView *tab=View(UIView.class,tabFrame);
+    [region addSubview:background];
+    [region addSubview:tab];
+    UIColor *color=[UIColor colorWithRed:.2 green:.3 blue:.4 alpha:.5];
+    CGRect regionBounds=CGRectMake(2,3,390,52);
+
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    Check(CGRectEqualToRect(background.frame,regionBounds) && [background.backgroundColor isEqual:color] &&
+          !background.hidden && !background.layer.mask && !background.userInteractionEnabled,
+          @"group background fills its existing bounds when list corners are disabled");
+    [configuration saveEnabled:YES];
+    [configuration saveNumber:12 forKey:kListCornerRadiusKey];
+    [configuration saveNumber:18 forKey:kListLeftMarginKey];
+    [configuration saveNumber:26 forKey:kListRightMarginKey];
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) &&
+          Near(background.layer.cornerRadius,12) && !Rounded(background,CGPointMake(1,1)) &&
+          !Rounded(background,CGPointMake(345,51)),
+          @"group background follows the configured left and right insets and rounds all corners");
+
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@50,color);
+    Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) && Near(background.layer.cornerRadius,13),
+          @"the custom ratio overrides only the list radius and retains the card margins");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@0,color);
+    Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) && !background.layer.mask && Near(background.layer.cornerRadius,0),
+          @"zero percent uses a rectangular group background inside the card margins");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    Check(Near(background.layer.cornerRadius,12), @"clearing the override restores the list radius");
+    CAShapeLayer *mask=(id)background.layer.mask;
+    CGPathRef path=mask.path;
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,UIColor.whiteColor);
+    Check(background.layer.mask==mask && mask.path==path && [background.backgroundColor isEqual:UIColor.whiteColor],
+          @"color changes reuse the existing mask and path");
+    [configuration saveNumber:30 forKey:kListCornerRadiusKey];
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,48,16),configuration.snapshot,nil,color);
+    Check(!background.hidden && Near(background.frame.size.width,4) && Near(background.layer.cornerRadius,2),
+          @"narrow group backgrounds clamp the radius to the physical content");
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,30,16),configuration.snapshot,nil,color);
+    Check(background.hidden,@"group background is hidden when insets consume all the width");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil);
+    Check(background.hidden,@"clearing the group background color hides only its background");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    Check(!background.hidden && Near(background.layer.cornerRadius,26) && background.layer.mask==mask,
+          @"valid bounds and color restore the rounded background");
+
+    [configuration saveEnabled:NO];
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    Check(CGRectEqualToRect(background.frame,regionBounds) && !background.layer.mask &&
+          !background.layer.masksToBounds && Near(background.layer.cornerRadius,0),
+          @"disabling list corners restores the rectangular group background");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@100,color);
+    Check(CGRectEqualToRect(background.frame,regionBounds) && Near(background.layer.cornerRadius,26),
+          @"custom rounding works at full width when list corners are off");
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,11,52),configuration.snapshot,@100,color);
+    Check(Near(background.layer.cornerRadius,5.5), @"the shortest side determines the maximum in narrow bounds");
+    Check(CGRectEqualToRect(tab.frame,tabFrame) && tab.userInteractionEnabled &&
+          !tab.layer.mask && !region.layer.mask && region.subviews.firstObject==background,
+          @"background changes leave the group container and interactive content untouched");
+}
 static CSGroupRow *CardRow(NSUInteger row,NSString *name) {
     return [[CSGroupRow alloc] initWithNativePath:Path(row,0) userName:name kind:CSGroupRowKindSession category:CSGroupRowCategoryGroup top:NO unreadCount:0 redDot:NO];
 }
@@ -631,7 +695,7 @@ int main(int argc,const char **argv) { @autoreleasepool {
     NSDictionary *baseline=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[1])] options:0 error:NULL];
     FixtureDefaults=[MemoryDefaults new];FixtureConfiguration=[[CSListCornerConfiguration alloc] initWithDefaults:FixtureDefaults];
     method_setImplementation(class_getClassMethod(CSListCornerConfiguration.class,@selector(sharedConfiguration)),(IMP)SharedConfiguration);
-    ConfigurationTests(baseline);ConfigurationBoundaryTests();HeightTests(baseline);RendererTests();OwnershipAndSessionTests();ContactsDiscoverMoreTests();ReviewCompatibilityTests();ScreenshotRegressionTests();ContactsCountFooterTests();SessionFirstLayoutTests();SessionViewportTests();FoldedCardIntegrationTests();SessionLifecycleRestoreTests();SessionRestoreBoundaryTests();SessionRestorePaintTests();ListCornerPageAppearanceTests();
+    ConfigurationTests(baseline);ConfigurationBoundaryTests();HeightTests(baseline);RendererTests();GroupRegionBackgroundTests();OwnershipAndSessionTests();ContactsDiscoverMoreTests();ReviewCompatibilityTests();ScreenshotRegressionTests();ContactsCountFooterTests();SessionFirstLayoutTests();SessionViewportTests();FoldedCardIntegrationTests();SessionLifecycleRestoreTests();SessionRestoreBoundaryTests();SessionRestorePaintTests();ListCornerPageAppearanceTests();
     fprintf(stdout,"List corners: %lu checks, %lu failures (production modules, extracted Hooks + group role function, real index scopes; host doubles, no device rendering claim)\n",(unsigned long)checks,(unsigned long)failures);
     return failures?1:0;
 } }

@@ -211,6 +211,7 @@ typedef NS_ENUM(NSInteger,UIGestureRecognizerState) { UIGestureRecognizerStatePo
 static BOOL enabled=YES,gestureEnabled=YES,nativeScope,searchButtonVisible=YES;
 static BOOL pageAnimationEnabled=YES,reducedMotion;
 static BOOL CSGroupSearchButtonVisible(NSUserDefaults *defaults) { (void)defaults; return searchButtonVisible; }
+static __attribute__((unused)) BOOL CSGroupNativeSearchHeaderHidden(NSUserDefaults *defaults) { return CSGroupSearchButtonVisible(defaults); }
 static BOOL CSGroupPageTransitionEnabled(NSUserDefaults *defaults) { (void)defaults; return pageAnimationEnabled; }
 static BOOL UIAccessibilityIsReduceMotionEnabled(void) { return reducedMotion; }
 static NSString *account=@"account-A";

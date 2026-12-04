@@ -140,16 +140,30 @@ int main(void){@autoreleasepool{
  [standard setObject:@"original" forKey:key];[legacy setBool:YES forKey:@"BackgroundRunEnabled"];[layout setDouble:1.2 forKey:@"global.scale"];
  NSError *error=nil;NSDictionary *snapshot=[engine save:@"original" error:&error];Check(snapshot!=nil,error.description?:@"capture");
  Check([store snapshots:NULL].count==1,@"snapshot listed without an index");
- NSMutableArray<NSString *> *functionColorKeys=[NSMutableArray array];
- for(NSString *color in @[@"function_background_color",@"function_icon_color"])for(NSString *component in @[@"red",@"green",@"blue",@"alpha"])
-  [functionColorKeys addObject:[NSString stringWithFormat:@"com.wechat.enhance.tabbar_style.%@.%@",color,component]];
- NSArray<NSNumber *> *functionColorValues=@[@0.12,@0.34,@0.56,@0.78,@0.88,@0.66,@0.44,@0];
- for(NSString *colorKey in functionColorKeys){
-  NSDictionary *field=StandardField(snapshot,colorKey);
-  Check(field!=nil&&![field[@"present"] boolValue]&&field[@"value"]==nil,@"unset function color exports as absence");
-  Check([standard objectForKey:colorKey]==nil,@"capturing defaults does not persist a function color");
+ NSMutableDictionary<NSString *,id> *appearanceValues=[@{
+  @"com.wechat.enhance.tabbar_style.swipe_switch":@NO,
+  @"com.wechat.enhance.tabbar_style.material":@1,
+  @"com.wechat.enhance.tabbar_style.structure":@2,
+  @"com.wechat.enhance.tabbar_style.content_width":@300,
+  @"com.wechat.enhance.tabbar_style.content_height":@65,
+  @"com.wechat.enhance.tabbar_style.function_border_width":@2.5,
+  @"com.wechat.enhance.tabbar_style.function_action":@"scan",
+  @"com.wechat.enhance.chat_group.show_search_button":@NO,
+  @"com.wechat.enhance.chat_group.hide_search_icon":@YES,
+  @"com.wechat.enhance.chat_group.region_corner_percent":@0,
+  @"com.wechat.enhance.chat_group.region_background_color":[@"light archive" dataUsingEncoding:NSUTF8StringEncoding],
+  @"com.wechat.enhance.chat_group.region_background_color_dark":[@"dark archive" dataUsingEncoding:NSUTF8StringEncoding],
+ } mutableCopy];
+ NSArray *components=@[@"red",@"green",@"blue",@"alpha"],*colorValues=@[@0.12,@0.34,@0.56,@0];
+ for(NSString *color in @[@"function_background_color",@"function_icon_color",@"indicator_color"])
+  for(NSUInteger i=0;i<components.count;i++)
+   appearanceValues[[NSString stringWithFormat:@"com.wechat.enhance.tabbar_style.%@.%@",color,components[i]]]=colorValues[i];
+ for(NSString *appearanceKey in appearanceValues){
+  NSDictionary *field=StandardField(snapshot,appearanceKey);
+  Check(field!=nil&&![field[@"present"] boolValue]&&field[@"value"]==nil,@"unset appearance preference exports as absence");
+  Check([standard objectForKey:appearanceKey]==nil,@"capturing defaults leaves the appearance preference unset");
+  [standard setObject:appearanceValues[appearanceKey] forKey:appearanceKey];
  }
- for(NSUInteger i=0;i<functionColorKeys.count;i++)[standard setObject:functionColorValues[i] forKey:functionColorKeys[i]];
  NSString *icon=@"com.wechat.enhance.tabbar_style.icon.chat",*stale=[engine.resourceRoot URLByAppendingPathComponent:@"old-icon.png"].path;
  [standard setObject:stale forKey:icon];error=nil;
  NSDictionary *withoutIcon=[engine save:@"native tab icons" error:&error];
@@ -159,10 +173,10 @@ int main(void){@autoreleasepool{
  Check(exported.length>0,@"backup without custom tab images remains exportable");
  NSDictionary *portableColors=[CSBackupCodec decode:exported error:&error];
  Check(portableColors!=nil,error.description?:@"function colors decode after export");
- for(NSUInteger i=0;i<functionColorKeys.count;i++){
-  NSDictionary *field=StandardField(portableColors,functionColorKeys[i]);
-  Check([field[@"present"] boolValue]&&[field[@"value"] isEqual:functionColorValues[i]],@"export preserves each independent RGBA component including zero alpha");
-  Check([[standard objectForKey:functionColorKeys[i]] isEqual:functionColorValues[i]],@"export leaves configured function colors unchanged");
+ for(NSString *appearanceKey in appearanceValues){
+  NSDictionary *field=StandardField(portableColors,appearanceKey);
+  Check([field[@"present"] boolValue]&&[field[@"value"] isEqual:appearanceValues[appearanceKey]],@"export preserves configured appearance, including false and zero alpha");
+  Check([[standard objectForKey:appearanceKey] isEqual:appearanceValues[appearanceKey]],@"export leaves configured appearance unchanged");
  }
  [legacy setBool:NO forKey:@"BackgroundRunEnabled"];[standard setObject:@"changed" forKey:key];[layout setDouble:1.5 forKey:@"global.scale"];
  NSSet *modules=[NSSet setWithArray:[CSBackupRegistry moduleTitles].allKeys];
@@ -170,7 +184,7 @@ int main(void){@autoreleasepool{
  Check([engine prepare:preview error:&error],error.description?:@"prepare");
  Check([[standard objectForKey:key]isEqual:@"changed"],@"prepare must not touch active preferences");
  Check([engine applyPending:&error],error.description?:@"apply");
- for(NSString *colorKey in functionColorKeys)Check([standard objectForKey:colorKey]==nil,@"restore of explicit color absence removes a current custom component");
+ for(NSString *appearanceKey in appearanceValues)Check([standard objectForKey:appearanceKey]==nil,@"restoring explicit absence removes the current appearance override");
  Check([[standard objectForKey:key]isEqual:@"original"],@"restore registered field");
  Check([layout doubleForKey:@"global.scale"]==1.2,@"restore original suite");Check([legacy boolForKey:@"BackgroundRunEnabled"],@"restore legacy suite");
  Check([[standard objectForKey:@"host.account"]isEqual:@"host-secret"],@"host account preserved");
@@ -184,22 +198,22 @@ int main(void){@autoreleasepool{
  NSDictionary *reset=[engine resetSnapshot:&error];preview=[engine preview:reset modules:[NSSet setWithObject:@"navigation"] accounts:[NSSet setWithObject:account] error:&error];
  Check([engine prepare:preview error:&error],@"prepare module reset");Check([engine applyPending:&error],@"apply module reset");Check([standard objectForKey:key]==nil,@"explicit absence deletes only covered field");Check([layout doubleForKey:@"global.scale"]==1.2,@"unselected module preserved");
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error],@"finish navigation reset before the function color restore");
- NSSet *tabbarModule=[NSSet setWithObject:@"tabbar"];
- preview=[engine preview:portableColors modules:tabbarModule accounts:[NSSet setWithObject:account] error:&error];
+ NSSet *appearanceModules=[NSSet setWithArray:@[@"tabbar",@"groups"]];
+ preview=[engine preview:portableColors modules:appearanceModules accounts:[NSSet setWithObject:account] error:&error];
  Check(preview!=nil,error.description?:@"preview exported function colors");
  Check([engine prepare:preview error:&error],error.description?:@"prepare exported function colors");
- for(NSString *colorKey in functionColorKeys)Check([standard objectForKey:colorKey]==nil,@"preparing function colors leaves current defaults untouched");
+ for(NSString *appearanceKey in appearanceValues)Check([standard objectForKey:appearanceKey]==nil,@"preparing appearance restore leaves current defaults untouched");
  Check([engine applyPending:&error],error.description?:@"restore exported function colors");
- for(NSUInteger i=0;i<functionColorKeys.count;i++)Check([[standard objectForKey:functionColorKeys[i]] isEqual:functionColorValues[i]],@"tabbar restore reapplies independent background and icon RGBA values");
+ for(NSString *appearanceKey in appearanceValues)Check([[standard objectForKey:appearanceKey] isEqual:appearanceValues[appearanceKey]],@"restore reapplies each saved tabbar and group appearance value");
  Check([standard objectForKey:key]==nil&&[layout doubleForKey:@"global.scale"]==1.2,@"function color restore preserves unselected modules");
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error],@"finish function color restore before reset");
  reset=[engine resetSnapshot:&error];
- for(NSString *colorKey in functionColorKeys){NSDictionary *field=StandardField(reset,colorKey);Check(field!=nil&&![field[@"present"] boolValue],@"tabbar reset includes each function color component as absence");}
- preview=[engine preview:reset modules:tabbarModule accounts:[NSSet setWithObject:account] error:&error];
+ for(NSString *appearanceKey in appearanceValues){NSDictionary *field=StandardField(reset,appearanceKey);Check(field!=nil&&![field[@"present"] boolValue],@"module reset includes each appearance setting as absence");}
+ preview=[engine preview:reset modules:appearanceModules accounts:[NSSet setWithObject:account] error:&error];
  Check(preview!=nil,error.description?:@"preview function color reset");
  Check([engine prepare:preview error:&error],error.description?:@"prepare function color reset");
  Check([engine applyPending:&error],error.description?:@"apply function color reset");
- for(NSString *colorKey in functionColorKeys)Check([standard objectForKey:colorKey]==nil,@"tabbar reset removes custom colors without persisting defaults");
+ for(NSString *appearanceKey in appearanceValues)Check([standard objectForKey:appearanceKey]==nil,@"module reset removes the appearance override");
  Check([[standard objectForKey:@"host.account"] isEqual:@"host-secret"]&&[standard integerForKey:@"kReceiveTransferTotalCountKey"]==99,@"function color reset preserves host identity and payment history");
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish color reset before retired guard compatibility cases");
  CheckRetiredGuardCompatibility(engine,standard,key);

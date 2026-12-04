@@ -26,6 +26,18 @@ int main(void) { @autoreleasepool {
     Check(CSGroupPageTransitionEnabled(defaults),@"disabling the indicator animation preserves the independent page transition choice");
     [defaults setBool:NO forKey:CSGroupPageTransitionEnabledKey];
     Check(CSGroupCurrentIndicatorStyle(defaults)==CSGroupIndicatorStyleNone,@"the page transition switch does not change the indicator style");
+    Check(!CSGroupRegionCornerPercent(defaults) && ![defaults objectForKey:CSGroupRegionCornerPercentKey],
+          @"the default follows list corners without writing a preference");
+    for (NSNumber *percent in @[@0,@42.5,@100]) {
+        [defaults setObject:percent forKey:CSGroupRegionCornerPercentKey];
+        Check([CSGroupRegionCornerPercent(defaults) isEqual:percent],@"explicit percentage preserves both boundaries and fractions");
+    }
+    for (id invalid in @[@YES,@NO,@"50",@(-0.01),@100.01,@(NAN),@(INFINITY)]) {
+        [defaults setObject:invalid forKey:CSGroupRegionCornerPercentKey];
+        Check(!CSGroupRegionCornerPercent(defaults),@"invalid percentages fall back to the list setting");
+    }
+    [defaults removeObjectForKey:CSGroupRegionCornerPercentKey];
+    Check(!CSGroupRegionCornerPercent(defaults),@"reset restores the default rather than imposing a fixed ratio");
     [defaults removePersistentDomainForName:suite];
     printf("Group page preferences: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;

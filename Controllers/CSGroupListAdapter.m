@@ -723,7 +723,7 @@ static BOOL Option(NSString *suffix) {
         // Keep the main-list header stable behind the native search page. Native
         // callers still obtain the original search object through header scope.
         self.searchChromeVisible=self.chromeVisible && self.headerContainer &&
-            Option(@"enabled") && CSGroupSearchButtonVisible(NSUserDefaults.standardUserDefaults);
+            Option(@"enabled") && CSGroupNativeSearchHeaderHidden(NSUserDefaults.standardUserDefaults);
     }
     self.searching=YES;
     [self refreshNavigationTitle];
@@ -731,7 +731,7 @@ static BOOL Option(NSString *suffix) {
 }
 - (BOOL)keepsGroupHeaderDuringSearch {
     return self.searching && self.searchChromeVisible && Option(@"enabled") &&
-        CSGroupSearchButtonVisible(NSUserDefaults.standardUserDefaults) &&
+        CSGroupNativeSearchHeaderHidden(NSUserDefaults.standardUserDefaults) &&
         [self.preferences.accountID isEqualToString:CSGroupCurrentAccountID()];
 }
 - (void)publishHeader:(UIView *)header {
@@ -769,12 +769,12 @@ static BOOL Option(NSString *suffix) {
     [self ensureChrome];
     if (!self.chrome.userInteractionEnabled) self.chrome.userInteractionEnabled=YES;
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    [self.chrome applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchButtonVisible(defaults)];
+    [self.chrome applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchIconVisible(defaults)];
     if (!self.headerContainer) self.headerContainer=[UIView new];
     CGFloat width=CGRectGetWidth(table.bounds);
     CGFloat nativeHeight=MAX(0,CGRectGetHeight(self.nativeHeader.frame));
     CGFloat height=self.chrome.intrinsicContentSize.height;
-    BOOL replacesNativeHeader=CSGroupSearchButtonVisible(defaults);
+    BOOL replacesNativeHeader=CSGroupNativeSearchHeaderHidden(defaults);
     CGFloat displayedNativeHeight=replacesNativeHeader ? 0 : nativeHeight;
     // The shortcut replaces the entire native search header, including decoration,
     // wrappers and padding. Keep its object and full height for native search/restore.

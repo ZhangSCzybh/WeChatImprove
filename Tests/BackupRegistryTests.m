@@ -18,6 +18,16 @@ int main(void) { @autoreleasepool {
     CHECK(Valid(@YES,groupPageTransition) && Valid(@NO,groupPageTransition));
     CHECK(!Valid(@"YES",groupPageTransition) && !Valid(@2,groupPageTransition) && !Valid(@0.5,groupPageTransition));
     CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"com.wechat.enhance.chat_group.page_transition_enabled"]==nil);
+    for (NSString *key in @[@"com.wechat.enhance.chat_group.region_background_color", @"com.wechat.enhance.chat_group.region_background_color_dark"]) {
+        NSDictionary *entry=Entry(key);
+        CHECK([entry[@"module"] isEqual:@"groups"] && [entry[@"scope"] isEqual:@"global"] && [entry[@"type"] isEqual:@"data"]);
+        CHECK(Valid([@"color archive" dataUsingEncoding:NSUTF8StringEncoding],entry) && !Valid(@"invalid",entry));
+    }
+    NSDictionary *regionCorner=Entry(@"com.wechat.enhance.chat_group.region_corner_percent");
+    CHECK([regionCorner[@"module"] isEqual:@"groups"] && [regionCorner[@"scope"] isEqual:@"global"] && [regionCorner[@"type"] isEqual:@"number"]);
+    CHECK(Valid(@0,regionCorner) && Valid(@42.5,regionCorner) && Valid(@100,regionCorner));
+    CHECK(!Valid(@YES,regionCorner) && !Valid(@NO,regionCorner) && !Valid(@"50",regionCorner));
+    CHECK(!Valid(@(-0.01),regionCorner) && !Valid(@100.01,regionCorner) && !Valid(@(NAN),regionCorner));
     NSDictionary *homeIndex=Entry(@"com.wechat.enhance.home_theme.index"),*homeRGB=Entry(@"com.wechat.enhance.home_theme.custom_rgb");
     CHECK([homeIndex[@"module"] isEqual:@"home_theme"] && [homeIndex[@"scope"] isEqual:@"global"]);
     CHECK([CSBackupRegistry.moduleTitles[@"home_theme"] isEqual:@"首页调色"]);
@@ -107,6 +117,9 @@ int main(void) { @autoreleasepool {
     CHECK([clickEffect[@"module"] isEqual:@"tabbar"] && [clickEffect[@"scope"] isEqual:@"global"]);
     CHECK(Valid(@0,clickEffect) && Valid(@1,clickEffect));
     CHECK(!Valid(@"1",clickEffect));
+    NSDictionary *tabbarSwipe=Entry(@"com.wechat.enhance.tabbar_style.swipe_switch");
+    CHECK([tabbarSwipe[@"module"] isEqual:@"tabbar"] && [tabbarSwipe[@"scope"] isEqual:@"global"] && [tabbarSwipe[@"type"] isEqual:@"bool"]);
+    CHECK(Valid(@YES,tabbarSwipe) && Valid(@NO,tabbarSwipe) && !Valid(@"YES",tabbarSwipe) && !Valid(@2,tabbarSwipe));
     for (NSString *component in @[@"red",@"green",@"blue",@"alpha"]) {
         NSString *key=[@"com.wechat.enhance.tabbar_style.selected_icon_color." stringByAppendingString:component];
         NSDictionary *entry=Entry(key);
@@ -116,7 +129,7 @@ int main(void) { @autoreleasepool {
         CHECK([CSBackupRegistry entryForDomain:@"legacy" key:key]==nil);
     }
     CHECK(Entry(@"com.wechat.enhance.tabbar_style.selected_icon_color.purple")==nil);
-    for (NSString *color in @[@"function_background_color",@"function_icon_color"]) {
+    for (NSString *color in @[@"function_background_color",@"function_icon_color",@"indicator_color"]) {
         NSString *colorPrefix=[@"com.wechat.enhance.tabbar_style." stringByAppendingString:color];
         for (NSString *component in @[@"red",@"green",@"blue",@"alpha"]) {
             NSString *key=[[colorPrefix stringByAppendingString:@"."] stringByAppendingString:component];

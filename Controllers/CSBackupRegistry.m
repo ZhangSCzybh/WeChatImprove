@@ -3,6 +3,7 @@
 #import "CSGroupChatStore.h"
 #import "CSAutomationStore.h"
 #import "CSAIReplyStore.h"
+#import "CSGroupAppearance.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 
@@ -179,10 +180,14 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.chat_group.indicator_color",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.indicator_color_dark",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.page_transition_enabled",@"groups",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.chat_group.region_background_color",@"groups",@"data",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.chat_group.region_background_color_dark",@"groups",@"data",@"global",@""],
+            @[@"standard",CSGroupRegionCornerPercentKey,@"groups",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selected_text_color",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selected_text_color_dark",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selection_indicator_style",@"groups",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.show_search_button",@"groups",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.chat_group.hide_search_icon",@"groups",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.swipe_gesture_enabled",@"groups",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.tab_font_size",@"groups",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.consecutive_messages.spacing",@"bubble",@"number",@"global",@""],
@@ -321,12 +326,17 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.tabbar_style.icon.selected.contacts",@"tabbar",@"string",@"global",@"file"],
             @[@"standard",@"com.wechat.enhance.tabbar_style.icon.selected.discover",@"tabbar",@"string",@"global",@"file"],
             @[@"standard",@"com.wechat.enhance.tabbar_style.icon.selected.me",@"tabbar",@"string",@"global",@"file"],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.indicator_color.alpha",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.indicator_color.blue",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.indicator_color.green",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.indicator_color.red",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.position_offset",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.scale",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.selected_icon_color.red",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.selected_icon_color.green",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.selected_icon_color.blue",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.selected_icon_color.alpha",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.swipe_switch",@"tabbar",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.text.chat",@"tabbar",@"string",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.text.contacts",@"tabbar",@"string",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.text.discover",@"tabbar",@"string",@"global",@""],
@@ -529,6 +539,7 @@ static BOOL CSContacts(id value) {
         if ([type isEqual:@"bool"]) valid=CSBoolean(value);
         else if ([type isEqual:@"number"]) {
             valid=CSNumber(value);
+            if (valid && [key isEqual:CSGroupRegionCornerPercentKey]) valid=CSGroupValidRegionCornerPercent(value);
             if (valid && [key isEqual:@"com.wechat.enhance.home_theme.index"]) valid=[value doubleValue]>=0 && [value doubleValue]<=4 && floor([value doubleValue])==[value doubleValue];
             if (valid && [key isEqual:@"com.wechat.enhance.home_theme.custom_rgb"]) valid=[value doubleValue]>=0 && [value doubleValue]<=0xffffff && floor([value doubleValue])==[value doubleValue];
             if (valid && [key isEqual:@"com.wechat.enhance.quick_panel.trigger_locations"]) valid=[value doubleValue]>=1 && [value doubleValue]<=3 && floor([value doubleValue])==[value doubleValue];
@@ -536,6 +547,7 @@ static BOOL CSContacts(id value) {
             if (valid && ([@[@"com.wechat.enhance.inputText.gesture.leftAction",@"com.wechat.enhance.inputText.gesture.rightAction"] containsObject:key]))
                 valid=[value doubleValue]>=0 && [value doubleValue]<=5 && floor([value doubleValue])==[value doubleValue];
             if (valid && ([key hasPrefix:@"com.wechat.enhance.tabbar_style.selected_icon_color."] ||
+                          [key hasPrefix:@"com.wechat.enhance.tabbar_style.indicator_color."] ||
                           [key hasPrefix:@"com.wechat.enhance.tabbar_style.function_background_color."] ||
                           [key hasPrefix:@"com.wechat.enhance.tabbar_style.function_icon_color."]))
                 valid=[value doubleValue]>=0 && [value doubleValue]<=1;

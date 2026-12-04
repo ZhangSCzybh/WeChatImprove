@@ -220,6 +220,8 @@ typedef NS_OPTIONS(NSUInteger, UIControlEvents) {
 @property(nonatomic,strong) NSArray<WETabButton *> *tabButtons;
 @property(nonatomic,copy) NSArray *renderedTabRecords;
 @property(nonatomic,strong) UIView *indicatorView;
+@property(nonatomic,strong) UIView *regionBackground;
+@property(nonatomic,strong) UIView *regionContent;
 @property(nonatomic,strong) UIView *searchButton;
 @property(nonatomic,strong) UIScrollView *scrollView;
 @property(nonatomic) CGFloat baseFontSize;
@@ -250,6 +252,7 @@ typedef NS_OPTIONS(NSUInteger, UIControlEvents) {
 - (void)setupTouchPolicy;
 - (void)initializeSelection;
 - (void)refreshAppearance;
+- (void)layoutRegionBackground;
 - (void)updateTabs:(NSArray<WESessionTabItem *> *)tabs;
 - (void)layoutTabButtons;
 - (CGFloat)widthForTabButton:(WETabButton *)button;
@@ -259,6 +262,7 @@ typedef NS_OPTIONS(NSUInteger, UIControlEvents) {
 @end
 @implementation WESessionTabContainerView
 - (instancetype)init { if ((self=[super init])) _selectedIndex=NSNotFound; return self; }
+- (void)layoutRegionBackground {}
 #define NSUserDefaults IndicatorTestDefaults
 #include "GroupIndicatorBodies.h"
 #include "GroupContainerLayoutBody.h"
@@ -372,6 +376,55 @@ static void CheckStartupViewport(void) {
 
     view=StartupFixture(); [view updateTabs:StartupTabs(2)]; FinishStartupLayout(view);
     Check(fabs(view.scrollView.contentOffset.x)<.001 && CGRectGetMinX(view.tabButtons[0].frame)>kTabMinGap,@"nonoverflowing groups keep their existing evenly distributed spacing");
+}
+
+static void CheckRoundedRegionViewport(void) {
+    WESessionTabContainerView *view=StartupFixture();
+    view.window=[NSObject new];
+    view.indicatorStyle=CSGroupIndicatorStyleUnderline;
+    view.regionBackground=[UIView new];
+    view.regionContent=[UIView new];
+    view.regionBackground.frame=CGRectMake(17,0,272,52);
+    view.regionBackground.layer.cornerRadius=21;
+    view.safeAreaInsets=(UIEdgeInsets){.left=29,.right=12};
+    [view updateTabs:StartupTabs(8)];
+    FinishStartupLayout(view);
+
+    Check(CGRectEqualToRect(view.regionContent.frame,view.regionBackground.frame) && view.regionContent.layer.cornerRadius==21,
+          @"content clipping matches the rendered background frame and corner radius");
+    Check(CGRectEqualToRect(view.scrollView.frame,CGRectMake(12,0,216,52)),
+          @"leading safe area and trailing card margin bound the scrolling labels");
+    Check(CGRectEqualToRect(view.searchButton.frame,CGRectMake(228,0,44,52)),
+          @"search reserves its full target within the trailing card margin");
+    Check(view.scrollView.contentSize.width>CGRectGetWidth(view.scrollView.bounds),
+          @"labels wider than the rounded viewport remain scrollable");
+
+    [view.indicatorView.layer addAnimation:[CABasicAnimation animation] forKey:kIndicatorAnimationKey];
+    view.safeAreaInsets=(UIEdgeInsets){.left=3,.right=43};
+    FinishStartupLayout(view);
+    Check(CGRectEqualToRect(view.scrollView.frame,CGRectMake(0,0,216,52)) &&
+          CGRectEqualToRect(view.searchButton.frame,CGRectMake(216,0,44,52)),
+          @"leading card margin and trailing safe area can each define the viewport edge");
+    Check([view.indicatorView.layer animationForKey:kIndicatorAnimationKey]!=nil,
+          @"shifting a viewport of the same width preserves its local indicator animation");
+    view.searchButton.hidden=YES;
+    FinishStartupLayout(view);
+    Check(CGRectEqualToRect(view.scrollView.frame,CGRectMake(0,0,260,52)) && CGRectGetWidth(view.searchButton.frame)==0,
+          @"hiding search frees its reserved width inside the rounded viewport");
+    Check(![view.indicatorView.layer animationForKey:kIndicatorAnimationKey] && view.indicatorLayoutSize.width==260,
+          @"changing viewport width clears stale indicator geometry");
+
+    view.safeAreaInsets=(UIEdgeInsets){0};
+    view.searchButton.hidden=NO;
+    view.regionBackground.frame=CGRectMake(12,0,36,52);
+    FinishStartupLayout(view);
+    Check(CGRectEqualToRect(view.searchButton.frame,CGRectMake(0,0,36,52)) && CGRectGetWidth(view.scrollView.frame)==0,
+          @"narrow cards contain the search target and clamp the label viewport to zero");
+    view.regionBackground.hidden=YES;
+    FinishStartupLayout(view);
+    Check(CGRectEqualToRect(view.regionContent.frame,view.bounds) && view.regionContent.layer.cornerRadius==0 &&
+          CGRectEqualToRect(view.searchButton.frame,CGRectMake(276,0,44,52)),
+          @"hidden background relinquishes its old frame and restores full-width content");
 }
 
 static WESessionTabContainerView *PublishedFixture(CSGroupIndicatorStyle style,NSArray<WESessionTabItem *> *tabs) {
@@ -501,6 +554,7 @@ int main(void) { @autoreleasepool {
     NSString *suite=[@"com.wechat.improve.tests.indicator." stringByAppendingString:NSUUID.UUID.UUIDString];
     testDefaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
     CheckStartupViewport();
+    CheckRoundedRegionViewport();
     Check(CSGroupCurrentIndicatorStyle(testDefaults)==CSGroupIndicatorStyleUnderline,@"fresh install preserves the original underline style");
     Check(![testDefaults objectForKey:CSGroupIndicatorStyleKey],@"reading preferences does not migrate or write user data");
     [testDefaults setInteger:2 forKey:@"com.wechat.enhance.chat_group.indicator_animation_style"];

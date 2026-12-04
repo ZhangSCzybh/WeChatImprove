@@ -120,6 +120,7 @@ static NSHashTable *Adapters(void) {
 }
 static BOOL Option(NSString *key) { (void)key; return enabled; }
 static BOOL CSGroupSearchButtonVisible(NSUserDefaults *defaults) { (void)defaults; return enabled; }
+static __attribute__((unused)) BOOL CSGroupNativeSearchHeaderHidden(NSUserDefaults *defaults) { return CSGroupSearchButtonVisible(defaults); }
 static NSString *CSGroupCurrentAccountID(void) { return account; }
 static id CSGroupReadObject(id owner,NSString *key) { return [owner valueForKey:key]; }
 static long long CSGroupReadInteger(id owner,NSString *key,long long fallback) { return owner ? [[owner valueForKey:key] longLongValue] : fallback; }

@@ -1,4 +1,5 @@
 #import "CSListCornerRenderer.h"
+#import "CSListCornerConfiguration.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -14,10 +15,14 @@ static char CardRenderStateKey;
 @end
 @implementation CSListCornerRenderState @end
 
+static BOOL CSListBackgroundFrameIsValid(CGRect frame) {
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) &&
+           isfinite(frame.size.width) && isfinite(frame.size.height) && frame.size.width>0 && frame.size.height>0;
+}
+
 void CSListApplyCardBackground(UIView *background, CGRect frame, CGFloat radius,
                                BOOL first, BOOL last, UIColor *color) {
-    if (!background || !isfinite(frame.origin.x) || !isfinite(frame.origin.y) ||
-        !isfinite(frame.size.width) || !isfinite(frame.size.height) || frame.size.width<=0 || frame.size.height<=0 || !isfinite(radius)) return;
+    if (!background || !CSListBackgroundFrameIsValid(frame) || !isfinite(radius)) return;
     radius=MAX(0,radius);
     background.userInteractionEnabled=NO;
     CSListCornerRenderState *state=objc_getAssociatedObject(background,&CardRenderStateKey);
@@ -68,4 +73,37 @@ BOOL CSListRefreshCardBackground(UIView *background, CGRect frame, CGFloat radiu
     BOOL last=(state.corners & UIRectCornerBottomLeft)!=0;
     CSListApplyCardBackground(background,frame,radius,first,last,color);
     return YES;
+}
+
+void CSListApplyGroupRegionBackground(UIView *background, CGRect bounds,
+                                      CSListCornerSnapshot *configuration, NSNumber *cornerPercent, UIColor *color) {
+    CGRect frame=bounds;
+    if (configuration.enabled) {
+        frame.origin.x+=configuration.leftMargin;
+        frame.size.width-=configuration.leftMargin+configuration.rightMargin;
+    }
+    BOOL hidden=!color || !CSListBackgroundFrameIsValid(frame);
+    if (background.hidden!=hidden) background.hidden=hidden;
+    if (hidden) return;
+
+    CGFloat maximumRadius=MIN(frame.size.width,frame.size.height)/2;
+    CGFloat radius=cornerPercent ? cornerPercent.doubleValue/100 * maximumRadius :
+        (configuration.enabled ? MIN(configuration.radius,maximumRadius) : 0);
+    if (radius>0) {
+        CSListApplyCardBackground(background,frame,radius,YES,YES,color);
+        return;
+    }
+
+    CALayer *layer=background.layer;
+    if (layer.mask || layer.cornerRadius || layer.masksToBounds) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer.mask=nil;
+        layer.cornerRadius=0;
+        layer.masksToBounds=NO;
+        [CATransaction commit];
+    }
+    if (background.userInteractionEnabled) background.userInteractionEnabled=NO;
+    if (![background.backgroundColor isEqual:color]) background.backgroundColor=color;
+    if (!CGRectEqualToRect(background.frame,frame)) background.frame=frame;
 }

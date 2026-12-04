@@ -69,6 +69,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @end
 @interface Chrome : UIView
 @property(nonatomic) CGSize intrinsicContentSize;
+@property(nonatomic) BOOL searchButtonShown;
 @property(nonatomic,copy) NSString *selectedTabID;
 - (void)applyAppearanceWithFontSize:(CGFloat)size showsSearchButton:(BOOL)visible;
 - (void)refreshAppearance;
@@ -76,7 +77,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 - (void)updateUnreadCount:(NSInteger)count hasRedDot:(BOOL)dot forTabIndex:(NSInteger)index;
 @end
 @implementation Chrome
-- (void)applyAppearanceWithFontSize:(CGFloat)size showsSearchButton:(BOOL)visible { (void)size; (void)visible; }
+- (void)applyAppearanceWithFontSize:(CGFloat)size showsSearchButton:(BOOL)visible { (void)size; self.searchButtonShown=visible; }
 - (void)refreshAppearance {}
 - (void)updateTabs:(NSArray *)tabs { (void)tabs; }
 - (void)updateUnreadCount:(NSInteger)count hasRedDot:(BOOL)dot forTabIndex:(NSInteger)index { (void)count; (void)dot; (void)index; }
@@ -361,6 +362,26 @@ int main(void) { @autoreleasepool {
     [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:@YES} forName:NSArgumentDomain];
     CSGroupListAdapter *a=List(); UIView *wrapper=a.table.tableHeaderView;
     Check(wrapper==a.headerContainer && !a.nativeHeader.superview,@"shortcut hides the original search header");
+    Check(a.chrome.searchButtonShown, @"the group search icon defaults to visible");
+    for (NSNumber *groupSearch in @[@YES, @NO]) {
+        [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:groupSearch, CSGroupSearchIconHiddenKey:@YES} forName:NSArgumentDomain];
+        a=List();
+        Check(!a.chrome.searchButtonShown && !a.nativeHeader.superview && NSHeight(a.headerContainer.frame)==52,
+              @"the hide preference suppresses both search positions and removes native header height");
+        [a prepareForNativeSearch];
+        Check(a.searchChromeVisible && a.table.tableHeaderView==a.headerContainer,
+              @"search transitions retain the group-only header when both search positions are hidden");
+        a.searching=NO;
+        a.searchChromeVisible=NO;
+        [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:groupSearch, CSGroupSearchIconHiddenKey:@NO} forName:NSArgumentDomain];
+        [a layout];
+        BOOL usesGroupSearch=groupSearch.boolValue;
+        Check(a.chrome.searchButtonShown==usesGroupSearch && (a.nativeHeader.superview==a.headerContainer)==!usesGroupSearch &&
+              NSHeight(a.headerContainer.frame)==(usesGroupSearch?52:99),
+              @"clearing the hide preference restores whichever search position the original switch selects");
+    }
+    [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:@YES} forName:NSArgumentDomain];
+    a=List(); wrapper=a.table.tableHeaderView;
     CGRect originalFrame=a.nativeHeader.frame;
     [a prepareForNativeSearch];
     Check(a.searching && a.searchChromeVisible && a.table.tableHeaderView==wrapper && !a.chrome.hidden,@"entry keeps the grouping header visible");

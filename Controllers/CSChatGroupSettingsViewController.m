@@ -27,6 +27,12 @@ static NSString * const kHideGroupBadgeKey = @"com.wechat.enhance.chat_group.hid
 static NSString * const kHideAllBadgeKey = @"com.wechat.enhance.chat_group.hide_all_badge";
 static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sensitivity";
 
+typedef NS_ENUM(NSInteger, CSGroupColorType) {
+    CSGroupColorTypeIndicator,
+    CSGroupColorTypeSelectedText,
+    CSGroupColorTypeRegionBackground,
+};
+
 @interface WEColorPreviewView : UIView
 @property (nonatomic, strong) UIColor *previewColor;
 @end
@@ -52,12 +58,14 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
 
 @interface CSGroupColorPicker : UIColorPickerViewController
 @property (nonatomic, copy) NSString *preferenceKey;
-@property (nonatomic) NSInteger colorType;
+@property (nonatomic) CSGroupColorType colorType;
+@property (nonatomic) BOOL colorChanged;
 @end
 @implementation CSGroupColorPicker @end
 
 @interface CSChatGroupSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIColorPickerViewControllerDelegate>
 @property (nonatomic, weak) UIAlertAction *fontSizeSaveAction;
+@property (nonatomic, weak) UIAlertAction *regionCornerSaveAction;
 
 @property (nonatomic, strong) NSArray<CSSettingSection *> *sections;
 @property (nonatomic, strong) NSMutableArray<WESessionTabItem *> *customTabs;
@@ -66,7 +74,8 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
 @property (nonatomic, strong) NSMutableSet<NSString *> *hiddenPresetTabs;
 @property (nonatomic, strong) WEColorPreviewView *indicatorColorPreview;
 @property (nonatomic, strong) WEColorPreviewView *selectedTextColorPreview;
-@property (nonatomic, assign) NSInteger currentColorType;
+@property (nonatomic, strong) WEColorPreviewView *regionBackgroundColorPreview;
+@property (nonatomic, assign) CSGroupColorType currentColorType;
 @property (nonatomic, weak) CSGroupColorPicker *activeColorPicker;
 @property (nonatomic, strong) CSGroupPreferences *groupPreferences;
 @property (nonatomic, strong) NSTimer *accountCheckTimer;
@@ -97,6 +106,7 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     
     self.indicatorColorPreview = [[WEColorPreviewView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
     self.selectedTextColorPreview = [[WEColorPreviewView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
+    self.regionBackgroundColorPreview = [[WEColorPreviewView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
     
     [self loadAccountPreferences];
     [self setupData];
@@ -323,6 +333,15 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
         [defaults synchronize];
         [weakSelf reloadChatGroupSettings];
     }];
+    CSSettingItem *hideSearchIconItem = [CSSettingItem switchItemWithTitle:@"隐藏搜索图标"
+                                                                iconName:@"eye.slash"
+                                                               iconColor:[UIColor systemBlueColor]
+                                                             switchValue:CSGroupSearchIconHidden(defaults)
+                                                       valueChangedBlock:^(BOOL isOn) {
+        [defaults setBool:isOn forKey:CSGroupSearchIconHiddenKey];
+        [defaults synchronize];
+        [weakSelf reloadChatGroupSettings];
+    }];
 
     self.indicatorColorPreview.previewColor = [self currentIndicatorColor];
     CSSettingItem *indicatorColorItem = [CSSettingItem itemWithTitle:@"指示器背景色"
@@ -330,7 +349,7 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
                                                           iconColor:[self currentIndicatorColor]
                                                              detail:@""];
     indicatorColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 0;
+        weakSelf.currentColorType = CSGroupColorTypeIndicator;
         [weakSelf showColorPicker];
     };
     
@@ -340,10 +359,25 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
                                                              iconColor:[self currentSelectedTextColor]
                                                                 detail:@""];
     selectedTextColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 1;
+        weakSelf.currentColorType = CSGroupColorTypeSelectedText;
         [weakSelf showColorPicker];
     };
-    
+
+    UIColor *regionBackgroundColor = [self currentRegionBackgroundColor];
+    self.regionBackgroundColorPreview.previewColor = regionBackgroundColor;
+    CSSettingItem *regionBackgroundColorItem = [CSSettingItem itemWithTitle:@"分组区域背景色"
+                                                                  iconName:@"paintpalette"
+                                                                 iconColor:regionBackgroundColor ?: UIColor.systemBlueColor
+                                                                    detail:regionBackgroundColor ? @"" : @"跟随原样式"];
+    regionBackgroundColorItem.actionBlock = ^{ [weakSelf showRegionBackgroundColorOptions]; };
+
+    NSNumber *regionCornerPercent = CSGroupRegionCornerPercent(defaults);
+    NSString *regionCornerDetail = regionCornerPercent ?
+        [[regionCornerPercent descriptionWithLocale:NSLocale.currentLocale] stringByAppendingString:@"%"] : @"跟随列表圆角";
+    CSSettingItem *regionCornerItem = [CSSettingItem itemWithTitle:@"分组区域圆角比例"
+        iconName:@"roundedrectangle" iconColor:UIColor.systemBlueColor detail:regionCornerDetail];
+    regionCornerItem.actionBlock = ^{ [weakSelf showRegionCornerPercentPicker]; };
+
     CSSettingItem *indicatorAnimationItem = [CSSettingItem itemWithTitle:@"分组指示器切换动画"
         iconName:@"wand.and.stars" iconColor:[UIColor systemPurpleColor]
         detail:CSGroupIndicatorStyleName(CSGroupCurrentIndicatorStyle(defaults))];
@@ -435,7 +469,7 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     self.previewItem=[CSSettingItem itemWithTitle:@"样式预览" iconName:nil iconColor:nil detail:nil];
     CSSettingSection *previewSection=[CSSettingSection sectionWithHeader:@"样式预览" items:@[self.previewItem]];
     self.groupSection=[CSSettingSection sectionWithHeader:@"分组管理" items:groupItems];
-    self.appearanceSection=[CSSettingSection sectionWithHeader:@"标签与指示器" items:@[fontSizeItem,searchButtonItem,indicatorColorItem,selectedTextColorItem,indicatorAnimationItem]];
+    self.appearanceSection=[CSSettingSection sectionWithHeader:@"标签与指示器" items:@[fontSizeItem,searchButtonItem,hideSearchIconItem,regionBackgroundColorItem,regionCornerItem,indicatorColorItem,selectedTextColorItem,indicatorAnimationItem]];
     self.badgeSection=[CSSettingSection sectionWithHeader:@"角标显示" items:@[hideGroupBadgeItem,hideAllBadgeItem]];
     self.interactionSection=[CSSettingSection sectionWithHeader:@"切换与手势" items:@[hapticFeedbackItem,swipeGestureItem,pageTransitionItem,scrollSensitivityItem]];
     self.filterSection=[CSSettingSection sectionWithHeader:@"会话筛选" items:@[filterDuplicateItem]];
@@ -492,6 +526,8 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
         cell.accessoryView = self.indicatorColorPreview;
     } else if ([item.title isEqualToString:@"选中文本颜色"]) {
         cell.accessoryView = self.selectedTextColorPreview;
+    } else if ([item.title isEqualToString:@"分组区域背景色"] && self.regionBackgroundColorPreview.previewColor) {
+        cell.accessoryView = self.regionBackgroundColorPreview;
     }
     
     return cell;
@@ -513,7 +549,7 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
         if (!self.groupPreferences.accountID.length) return @"当前账号尚未确认，账号分组暂不可编辑；确认登录账号后将自动载入。";
         return @"点击右上角\"排序\"可拖拽调整分组顺序，左滑可编辑或隐藏或删除";
     } else if (model==self.appearanceSection) {
-        return @"字号支持 12–28 pt，并随系统文字大小缩放。搜索按钮开启时收起聊天列表整块原生搜索区域，关闭时恢复。颜色按浅色／深色分别保存。指示器可选下划线、胶囊包裹或关闭，关闭后保留静态下划线。";
+        return @"字号支持 12–28 pt，并随系统文字大小缩放。开启「隐藏搜索图标」会收起两个位置的搜索入口。关闭后，使用「分组搜索按钮」在分组右侧和微信原生位置之间切换。颜色按浅色／深色分别保存。指示器可选下划线、胶囊包裹或关闭，关闭后保留静态下划线。";
     } else if (model==self.badgeSection) {
         return @"分组角标与“全部”角标分别控制；预览数字仅为示例，不代表实际未读数。";
     } else if (model==self.interactionSection) {
@@ -606,9 +642,62 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (NSNumber *)parsedRegionCornerPercent:(NSString *)text {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSScanner *scanner = [NSScanner scannerWithString:trimmed ?: @""];
+    scanner.locale = NSLocale.currentLocale;
+    double value = 0;
+    if (![scanner scanDouble:&value] || !scanner.isAtEnd) return nil;
+    NSNumber *percent = @(value);
+    return CSGroupValidRegionCornerPercent(percent) ? percent : nil;
+}
+
+- (void)regionCornerInputChanged:(UITextField *)field {
+    self.regionCornerSaveAction.enabled = [self parsedRegionCornerPercent:field.text] != nil;
+}
+
+- (void)saveRegionCornerPercent:(NSNumber *)percent {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (percent) [defaults setObject:percent forKey:CSGroupRegionCornerPercentKey];
+    else [defaults removeObjectForKey:CSGroupRegionCornerPercentKey];
+    [defaults synchronize];
+    [self setupData];
+    [self.tableView reloadData];
+    [self reloadChatGroupSettings];
+}
+
+- (void)showRegionCornerPercentPicker {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"分组区域圆角比例"
+        message:@"输入 0–100。0% 为直角，100% 为最大圆角。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    NSNumber *current = CSGroupRegionCornerPercent(NSUserDefaults.standardUserDefaults);
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeDecimalPad;
+        field.text = [current descriptionWithLocale:NSLocale.currentLocale];
+        field.placeholder = @"0–100";
+        field.accessibilityLabel = @"分组区域圆角比例";
+        [field addTarget:weakSelf action:@selector(regionCornerInputChanged:) forControlEvents:UIControlEventEditingChanged];
+    }];
+    __weak UIAlertController *weakAlert = alert;
+    UIAlertAction *save = [UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        CSChatGroupSettingsViewController *self = weakSelf;
+        NSNumber *percent = [self parsedRegionCornerPercent:weakAlert.textFields.firstObject.text];
+        if (percent) [self saveRegionCornerPercent:percent];
+    }];
+    save.enabled = current != nil;
+    self.regionCornerSaveAction = save;
+    [alert addAction:save];
+    [alert addAction:[UIAlertAction actionWithTitle:@"跟随列表圆角" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf saveRegionCornerPercent:nil];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 #pragma mark - Color Settings
 
-- (UIColor *)storedColorForKey:(NSString *)key {
+- (UIColor *)customColorForKey:(NSString *)key {
     id data=[NSUserDefaults.standardUserDefaults objectForKey:key];
     if ([data isKindOfClass:NSData.class]) {
         @try {
@@ -616,7 +705,11 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
             if ([color isKindOfClass:UIColor.class]) return [color resolvedColorWithTraitCollection:self.traitCollection];
         } @catch (__unused NSException *exception) {}
     }
-    return [UIColor colorWithRed:0.102 green:0.678 blue:0.098 alpha:1.0];
+    return nil;
+}
+
+- (UIColor *)storedColorForKey:(NSString *)key {
+    return [self customColorForKey:key] ?: [UIColor colorWithRed:0.102 green:0.678 blue:0.098 alpha:1.0];
 }
 
 - (UIColor *)currentIndicatorColor {
@@ -627,18 +720,40 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     return [self storedColorForKey:[self isDarkMode] ? kSelectedTextColorDarkKey : kSelectedTextColorKey];
 }
 
+- (UIColor *)currentRegionBackgroundColor {
+    return [self customColorForKey:[self colorPreferenceKeyForType:CSGroupColorTypeRegionBackground]];
+}
+
 - (BOOL)isDarkMode {
     return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
 }
 
-- (NSString *)colorPreferenceKeyForType:(NSInteger)type {
-    if (type == 0) return [self isDarkMode] ? kIndicatorColorDarkKey : kIndicatorColorKey;
+- (NSString *)colorPreferenceKeyForType:(CSGroupColorType)type {
+    if (type == CSGroupColorTypeIndicator) return [self isDarkMode] ? kIndicatorColorDarkKey : kIndicatorColorKey;
+    if (type == CSGroupColorTypeRegionBackground)
+        return [self isDarkMode] ? CSGroupRegionBackgroundColorDarkKey : CSGroupRegionBackgroundColorKey;
     return [self isDarkMode] ? kSelectedTextColorDarkKey : kSelectedTextColorKey;
 }
 
 - (void)showColorPicker {
-    NSString *title = self.currentColorType == 0 ? @"指示器背景色" : @"选中文本颜色";
-    UIColor *currentColor = self.currentColorType == 0 ? [self currentIndicatorColor] : [self currentSelectedTextColor];
+    NSString *title;
+    UIColor *currentColor;
+    switch (self.currentColorType) {
+        case CSGroupColorTypeIndicator:
+            title = @"指示器背景色";
+            currentColor = [self currentIndicatorColor];
+            break;
+        case CSGroupColorTypeSelectedText:
+            title = @"选中文本颜色";
+            currentColor = [self currentSelectedTextColor];
+            break;
+        case CSGroupColorTypeRegionBackground:
+            title = @"分组区域背景色";
+            currentColor = [self currentRegionBackgroundColor] ?: ([self isDarkMode]
+                ? UIColor.secondarySystemBackgroundColor
+                : [UIColor colorWithWhite:0.929 alpha:1.0]);
+            break;
+    }
     
     CSGroupColorPicker *colorPicker = [[CSGroupColorPicker alloc] init];
     colorPicker.colorType = self.currentColorType;
@@ -651,6 +766,31 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     [self presentViewController:colorPicker animated:YES completion:nil];
 }
 
+- (void)showRegionBackgroundColorOptions {
+    NSString *key = [self colorPreferenceKeyForType:CSGroupColorTypeRegionBackground];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"分组区域背景色"
+                                                                    message:@"浅色与深色外观分别保存。"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"选择颜色" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        weakSelf.currentColorType = CSGroupColorTypeRegionBackground;
+        [weakSelf showColorPicker];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf restoreRegionBackgroundColorForKey:key];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)restoreRegionBackgroundColorForKey:(NSString *)key {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    [self reloadChatGroupSettings];
+    [self setupData];
+    [self.tableView reloadData];
+}
+
 #pragma mark - UIColorPickerViewControllerDelegate
 
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
@@ -658,7 +798,8 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
     CSGroupColorPicker *picker = (CSGroupColorPicker *)viewController;
     // A system appearance change while the picker is open must not write the
     // light color into the dark preference, or the reverse.
-    [self saveColor:picker.selectedColor forKey:picker.preferenceKey];
+    if (picker.colorType != CSGroupColorTypeRegionBackground || picker.colorChanged)
+        [self saveColor:picker.selectedColor forKey:picker.preferenceKey];
     self.activeColorPicker = nil;
     [self setupData];
     [self.tableView reloadData];
@@ -667,12 +808,19 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
     if (viewController != self.activeColorPicker || ![viewController isKindOfClass:CSGroupColorPicker.class]) return;
     CSGroupColorPicker *picker = (CSGroupColorPicker *)viewController;
+    picker.colorChanged = YES;
     if (![picker.preferenceKey isEqualToString:[self colorPreferenceKeyForType:picker.colorType]]) return;
     UIColor *selectedColor = [picker.selectedColor resolvedColorWithTraitCollection:self.traitCollection];
-    if (picker.colorType == 0) {
-        self.indicatorColorPreview.previewColor = selectedColor;
-    } else {
-        self.selectedTextColorPreview.previewColor = selectedColor;
+    switch (picker.colorType) {
+        case CSGroupColorTypeIndicator:
+            self.indicatorColorPreview.previewColor = selectedColor;
+            break;
+        case CSGroupColorTypeSelectedText:
+            self.selectedTextColorPreview.previewColor = selectedColor;
+            break;
+        case CSGroupColorTypeRegionBackground:
+            self.regionBackgroundColorPreview.previewColor = selectedColor;
+            break;
     }
 }
 
@@ -1176,7 +1324,7 @@ static NSString * const kScrollSensitivityKey = @"com.wechat.enhance.scroll_sens
 
 - (void)showInfoAlert {
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"聊天分组功能说明"
-                                                                            message:@"聊天分组功能在聊天列表顶部显示会话分组标签，方便您快速切换查看不同类型的会话。开启分组栏搜索按钮后，使用该按钮搜索，并收起整块原生搜索区域。\n\n【主要功能】\n• 预设分组：全部、群聊、私聊、服务\n• 自定义分组：在设置页点击“添加自定义分组”创建\n• 分组排序：拖拽调整分组顺序\n• 分组隐藏：可隐藏不需要的分组\n\n【高级设置】\n• 分组标签字号：默认 18 pt，可自定义 12–28 pt\n• 显示分组栏搜索按钮：开启时收起整块原生搜索区域及占位，关闭时恢复\n• 指示器背景色：自定义选中指示器颜色\n• 选中文本颜色：自定义选中文本颜色\n• 切换触感：切换分组时的触感反馈\n• 过滤重复会话：避免会话重复显示\n• 分组切换手势：会话区域左侧 85% 起手横滑切组，右侧 15% 起手左滑展开菜单，按起点区分；菜单展开时暂停切组。分组栏也可横滑，标签过多时优先滚动标签\n• 页面转场动画：默认关闭，开启后横滑时两页跟随手指移动，取消回弹，松手确认进入新页，遵循系统减弱动态效果\n• 隐藏角标：隐藏分组角标\n• 滑动灵敏度：调整列表滑动速度\n• 分组指示器切换动画：下划线、胶囊包裹或关闭；胶囊按下采用 Neo 的0.12秒 EaseOut背景预览，标题和角标不缩放，松手单次选择，取消或滑出标签时恢复，选中及横滑过渡沿用0.28秒；胶囊沿用指示器颜色与选中文本颜色，深浅色分别配置；关闭保留静态下划线，遵循系统减弱动态效果\n\n设置将在当前滚动或编辑结束后更新。"
+                                                                            message:@"聊天分组功能在聊天列表顶部显示会话分组标签，方便您快速切换查看不同类型的会话。搜索入口可显示在原生位置、分组栏右侧，或完全隐藏。\n\n【主要功能】\n• 预设分组：全部、群聊、私聊、服务\n• 自定义分组：在设置页点击“添加自定义分组”创建\n• 分组排序：拖拽调整分组顺序\n• 分组隐藏：可隐藏不需要的分组\n\n【高级设置】\n• 分组标签字号：默认 18 pt，可自定义 12–28 pt\n• 分组搜索按钮：开启时显示在分组右侧，关闭时使用微信原生位置\n• 隐藏搜索图标：开启时收起两处搜索入口。关闭后恢复所选位置\n• 指示器背景色：自定义选中指示器颜色\n• 选中文本颜色：自定义选中文本颜色\n• 切换触感：切换分组时的触感反馈\n• 过滤重复会话：避免会话重复显示\n• 分组切换手势：会话区域左侧 85% 起手横滑切组，右侧 15% 起手左滑展开菜单，按起点区分；菜单展开时暂停切组。分组栏也可横滑，标签过多时优先滚动标签\n• 页面转场动画：默认关闭，开启后横滑时两页跟随手指移动，取消回弹，松手确认进入新页，遵循系统减弱动态效果\n• 隐藏角标：隐藏分组角标\n• 滑动灵敏度：调整列表滑动速度\n• 分组指示器切换动画：下划线、胶囊包裹或关闭；胶囊按下采用 Neo 的0.12秒 EaseOut背景预览，标题和角标不缩放，松手单次选择，取消或滑出标签时恢复，选中及横滑过渡沿用0.28秒；胶囊沿用指示器颜色与选中文本颜色，深浅色分别配置；关闭保留静态下划线，遵循系统减弱动态效果\n\n设置将在当前滚动或编辑结束后更新。"
                                                                      preferredStyle:UIAlertControllerStyleAlert];
     
     UIAlertAction *okAction = [UIAlertAction actionWithTitle:@"了解了"
