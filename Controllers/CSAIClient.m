@@ -1,6 +1,8 @@
 #import "CSAIClient.h"
 #import "CSAIReplyStore.h"
+#import <math.h>
 
+static NSTimeInterval const CSAIDefaultTimeout = 60;
 static NSUInteger const CSAIMaxResponseBytes=1024*1024;
 static NSUInteger const CSAIMaxRequestBytes=4*1024*1024;
 static NSUInteger const CSAIMaxImageBytes=2*1024*1024;
@@ -10,6 +12,7 @@ static NSUInteger const CSAIMaxReplyCharacters=4000;
 
 static NSError *SafeHTTPError(NSInteger status) {
     if(status==401 || status==403) return CSAIError(status,@"API Key 无效或没有访问权限");
+    if(status==408 || status==504) return CSAIError(status,@"AI 服务响应超时，请稍后再试");
     if(status==429) return CSAIError(status,@"请求过于频繁，请稍后再试");
     if(status>=300 && status<400) return CSAIError(status,@"请求地址发生重定向，请填写最终 HTTPS 地址");
     return CSAIError(status,@"AI 服务暂时不可用，请稍后再试");
@@ -211,7 +214,19 @@ static BOOL ValidateImages(NSArray *messages) {
 @end
 @implementation CSAIClient
 - (instancetype)init { return [self initWithSessionConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration]; }
-- (instancetype)initWithSessionConfiguration:(NSURLSessionConfiguration *)configuration { if((self=[super init])) _configuration=[configuration copy]; return self; }
+- (instancetype)initWithSessionConfiguration:(NSURLSessionConfiguration *)configuration {
+    return [self initWithSessionConfiguration:configuration timeoutInterval:CSAIDefaultTimeout];
+}
+- (instancetype)initWithSessionConfiguration:(NSURLSessionConfiguration *)configuration
+                             timeoutInterval:(NSTimeInterval)timeoutInterval {
+    if ((self = [super init])) {
+        _configuration = [configuration copy];
+        NSTimeInterval timeout = isfinite(timeoutInterval) && timeoutInterval > 0 ? timeoutInterval : CSAIDefaultTimeout;
+        _configuration.timeoutIntervalForRequest = timeout;
+        _configuration.timeoutIntervalForResource = timeout;
+    }
+    return self;
+}
 - (id<CSAICancellable>)generateWithConfiguration:(NSDictionary *)configuration apiKey:(NSString *)apiKey messages:(NSArray<NSDictionary *> *)messages completion:(CSAICompletion)completion {
     CSAIRequest *operation=[CSAIRequest new]; operation.completion=completion; operation.data=[NSMutableData data]; operation.eventData=[NSMutableString string]; operation.reply=[NSMutableString string];
     if(![configuration isKindOfClass:NSDictionary.class]) { [operation finish:nil error:InvalidMessages()]; return operation; }
@@ -235,9 +250,11 @@ static BOOL ValidateImages(NSArray *messages) {
         }
         NSData *body=[NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
         if(!body || body.length>CSAIMaxRequestBytes) { [operation finish:nil error:InvalidMessages()]; return; }
-        NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:60]; request.HTTPMethod=@"POST"; request.HTTPBody=body; request.HTTPShouldHandleCookies=NO;
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]
+            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:sessionConfig.timeoutIntervalForRequest];
+        request.HTTPMethod=@"POST"; request.HTTPBody=body; request.HTTPShouldHandleCookies=NO;
         [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"]; [request setValue:bailian?@"text/event-stream":@"application/json" forHTTPHeaderField:@"Accept"]; [request setValue:[@"Bearer " stringByAppendingString:secret] forHTTPHeaderField:@"Authorization"];
-        sessionConfig.URLCache=nil; sessionConfig.HTTPCookieStorage=nil; sessionConfig.HTTPShouldSetCookies=NO; sessionConfig.URLCredentialStorage=nil; sessionConfig.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData; sessionConfig.timeoutIntervalForRequest=60; sessionConfig.timeoutIntervalForResource=60; sessionConfig.HTTPAdditionalHeaders=@{};
+        sessionConfig.URLCache=nil; sessionConfig.HTTPCookieStorage=nil; sessionConfig.HTTPShouldSetCookies=NO; sessionConfig.URLCredentialStorage=nil; sessionConfig.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData; sessionConfig.HTTPAdditionalHeaders=@{};
         @synchronized(operation) {
             if(operation.finished || operation.cancelled) return;
             operation.streaming=bailian; operation.session=[NSURLSession sessionWithConfiguration:sessionConfig delegate:operation delegateQueue:nil]; operation.task=[operation.session dataTaskWithRequest:request]; [operation.task resume];

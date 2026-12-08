@@ -2,6 +2,8 @@
 #import "CSListCornerSectionPolicy.h"
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT UITableView * _Nullable CSListCornerTableForView(UIView *view);
+// Snapshot only cells already attached to this table's view hierarchy.
+FOUNDATION_EXPORT NSArray<UITableViewCell *> *CSListCornerAttachedCells(UITableView *table);
 FOUNDATION_EXPORT UITableView * _Nullable CSListCornerOwnedTable(id owner, CSListCornerPage page);
 FOUNDATION_EXPORT BOOL CSListCornerOwnsTable(id owner, UITableView *table, CSListCornerPage page);
 FOUNDATION_EXPORT id _Nullable CSListCornerOwnerForTable(UITableView *table, CSListCornerPage page);
@@ -14,7 +16,7 @@ FOUNDATION_EXPORT void CSListCornerPrepareTable(id owner, CSListCornerPage page,
 FOUNDATION_EXPORT BOOL CSListCornerRefreshPageAppearance(id owner, CSListCornerPage page);
 // Register only plugin-created noninteractive canvas views, including native-cached footers.
 FOUNDATION_EXPORT void CSListCornerTrackPageCanvas(UITableView *table, UIView *view);
-FOUNDATION_EXPORT void CSListCornerRepairCellSeparators(UITableViewCell *cell, UITableView *table);
+FOUNDATION_EXPORT void CSListCornerRepairCellLayout(UITableViewCell *cell);
 FOUNDATION_EXPORT void CSListCornerRepairCellSelection(UITableViewCell *cell, UITableView *table);
 FOUNDATION_EXPORT UIView * _Nullable CSListCornerViewIvar(id object, const char *name, UIView *container);
 FOUNDATION_EXPORT BOOL CSListCornerBeginOperation(id _Nullable object);

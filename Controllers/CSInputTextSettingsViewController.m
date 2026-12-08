@@ -1,4 +1,5 @@
 #import "CSInputTextStyle.h"
+#import "CSInputTextDimensions.h"
 #import "CSInputTextGesturePreferences.h"
 #import "CSInputTextSettingsViewController.h"
 #import "CSInputTextPreviewView.h"
@@ -29,9 +30,35 @@ static CGFloat const kDefaultCornerRadius = 18.0f;
 // 输入框边框默认值
 static CGFloat const kDefaultBorderWidth = 1.0f;
 
+static double CSInputDimensionValue(NSString *key, id value) {
+    if ([key isEqualToString:CSInputTextWidthPercentKey]) return CSInputTextWidthPercent(value);
+    if ([key isEqualToString:CSInputTextBaseHeightKey]) return CSInputTextBaseHeight(value);
+    return CSInputTextIconSize(value);
+}
+
+static double CSInputDimensionFromText(NSString *text, NSString *key) {
+    NSScanner *scanner = [NSScanner scannerWithString:text ?: @""];
+    scanner.locale = NSLocale.currentLocale;
+    double value = 0;
+    if (![scanner scanDouble:&value] || !scanner.isAtEnd) return 0;
+    return CSInputDimensionValue(key, @(value));
+}
+
+static NSString *CSInputDimensionText(double value) {
+    return [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
+}
+
 @interface CSInputTextSettingsViewController ()
 @property(nonatomic, strong) CSSettingItem *previewItem;
 @property(nonatomic, strong) CSInputTextPreviewView *stylePreview;
+@property(nonatomic, strong) CSSettingItem *backgroundColorItem;
+@property(nonatomic, strong) CSSettingItem *inputWidthItem, *inputHeightItem;
+@property(nonatomic, strong) CSSettingItem *voicePlaceholderItem;
+@property(nonatomic, copy) NSArray<CSSettingItem *> *iconSizeItems;
+@property(nonatomic, strong) UIColor *inputBackgroundColor;
+@property(nonatomic, copy) NSString *colorPickerKey;
+@property(nonatomic) BOOL colorPickerChanged;
+@property(nonatomic) BOOL liquidGlassEnabled;
 @end
 
 @implementation CSInputTextSettingsViewController
@@ -59,7 +86,10 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
 }
 
 - (void)refreshInputPreview {
-    [self.stylePreview reloadWithDefaults:NSUserDefaults.standardUserDefaults textColor:self.textColor borderColor:self.borderColor];
+    [self.stylePreview reloadWithDefaults:NSUserDefaults.standardUserDefaults
+                                textColor:self.textColor
+                              borderColor:self.borderColor
+                          backgroundColor:self.inputBackgroundColor];
 }
 
 - (void)loadSavedColors {
@@ -94,10 +124,19 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
         // 默认边框颜色为系统灰色
         self.borderColor = [UIColor systemGrayColor];
     }
+
+    id backgroundData = [defaults objectForKey:CSInputTextBackgroundColorKey];
+    self.inputBackgroundColor = nil;
+    if ([backgroundData isKindOfClass:NSData.class] && [backgroundData length] <= 1048576) {
+        @try {
+            self.inputBackgroundColor = [NSKeyedUnarchiver unarchivedObjectOfClass:UIColor.class fromData:backgroundData error:NULL];
+        } @catch (__unused NSException *exception) {}
+    }
 }
 
 - (void)setupData {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    self.liquidGlassEnabled = [defaults boolForKey:CSInputTextLiquidGlassEnabledKey];
     
     // 基本设置组
     __weak typeof(self) weakSelf = self; // 使用弱引用避免循环引用
@@ -150,14 +189,28 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
         [weakSelf.tableView reloadData];
     }];
     
-    // 基本设置组始终显示
-    CSSettingSection *basicSection = [CSSettingSection sectionWithHeader:@"基本设置" 
-                                                                 items:@[enableItem, roundedCornersItem, borderEnabledItem]];
+    CSSettingItem *glassItem = [CSSettingItem switchItemWithTitle:@"启用输入区液态玻璃"
+                                                       iconName:@"capsule"
+                                                      iconColor:UIColor.systemCyanColor
+                                                    switchValue:self.liquidGlassEnabled
+                                              valueChangedBlock:^(BOOL isOn) {
+        [defaults setBool:isOn forKey:CSInputTextLiquidGlassEnabledKey];
+        CSInputTextStylePreferencesChanged();
+        [weakSelf setupData];
+        [weakSelf.tableView reloadData];
+    }];
+    self.backgroundColorItem = [CSSettingItem itemWithTitle:@"输入栏背景色"
+                                                  iconName:@"paintpalette"
+                                                 iconColor:UIColor.systemIndigoColor
+                                                    detail:self.inputBackgroundColor ? @"" : @"跟随微信"];
+    NSMutableArray *basicItems = [NSMutableArray arrayWithArray:@[enableItem, glassItem, self.backgroundColorItem, roundedCornersItem]];
+    if (!self.liquidGlassEnabled) [basicItems addObject:borderEnabledItem];
+    CSSettingSection *basicSection = [CSSettingSection sectionWithHeader:@"基本设置" items:basicItems];
     
     // 判断是否启用了功能
     BOOL isInputTextEnabled = [defaults boolForKey:kInputTextEnabledKey];
     BOOL isRoundedCornersEnabled = [defaults boolForKey:kInputTextRoundedCornersKey];
-    BOOL isBorderEnabled = [defaults boolForKey:kInputTextBorderEnabledKey];
+    BOOL isBorderEnabled = !self.liquidGlassEnabled && [defaults boolForKey:kInputTextBorderEnabledKey];
     
     // 准备可能的section数组
     if (!self.stylePreview) self.stylePreview=[CSInputTextPreviewView new];
@@ -165,6 +218,31 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     NSMutableArray *sectionsArray = [NSMutableArray arrayWithObjects:basicSection,
         [CSSettingSection sectionWithHeader:@"样式预览" items:@[self.previewItem]],nil];
     [self refreshInputPreview];
+
+    double inputWidth = CSInputTextWidthPercent([defaults objectForKey:CSInputTextWidthPercentKey]);
+    double inputHeight = CSInputTextBaseHeight([defaults objectForKey:CSInputTextBaseHeightKey]);
+    self.inputWidthItem = [CSSettingItem itemWithTitle:@"输入框宽度"
+                                              iconName:@"arrow.left.and.right"
+                                             iconColor:UIColor.systemTealColor
+                                                detail:inputWidth>0 ? [CSInputDimensionText(inputWidth) stringByAppendingString:@"%"] : @"跟随微信"];
+    self.inputHeightItem = [CSSettingItem itemWithTitle:@"输入框基础高度"
+                                               iconName:@"arrow.up.and.down"
+                                              iconColor:UIColor.systemTealColor
+                                                 detail:inputHeight>0 ? [CSInputDimensionText(inputHeight) stringByAppendingString:@" pt"] : @"跟随微信"];
+    [sectionsArray addObject:[CSSettingSection sectionWithHeader:@"输入框尺寸" items:@[self.inputWidthItem, self.inputHeightItem]]];
+
+    NSArray<NSString *> *iconSizeKeys = CSInputTextIconSizePreferences();
+    NSArray<NSString *> *iconTitles = @[@"语音与键盘切换图标", @"麦克风图标", @"表情图标", @"加号图标"];
+    NSArray<NSString *> *iconSymbols = @[@"keyboard", @"mic", @"face.smiling", @"plus.circle"];
+    NSMutableArray<CSSettingItem *> *iconSizeItems = [NSMutableArray arrayWithCapacity:iconSizeKeys.count];
+    for (NSUInteger index = 0; index < iconSizeKeys.count; index++) {
+        double size = CSInputTextIconSize([defaults objectForKey:iconSizeKeys[index]]);
+        NSString *detail = size>0 ? [CSInputDimensionText(size) stringByAppendingString:@" pt"] : @"跟随微信";
+        [iconSizeItems addObject:[CSSettingItem itemWithTitle:iconTitles[index] iconName:iconSymbols[index]
+                                                   iconColor:UIColor.systemTealColor detail:detail]];
+    }
+    self.iconSizeItems = iconSizeItems;
+    [sectionsArray addObject:[CSSettingSection sectionWithHeader:@"输入栏图标大小" items:self.iconSizeItems]];
 
     // Input gestures are independent of placeholder and border appearance.
     CSSettingItem *gestureEnabledItem = [CSSettingItem switchItemWithTitle:@"启用输入框滑动"
@@ -239,24 +317,19 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
         [sectionsArray addObject:borderSection];
     }
     
-    // 如果启用了占位文本功能，添加相关设置组
-    if (isInputTextEnabled) {
-        // 创建内容设置组
-        NSString *savedText = [defaults objectForKey:kInputTextContentKey];
-        if (!savedText) {
-            savedText = kDefaultInputText;
-        }
-        
-        CSSettingItem *textContentItem = [CSSettingItem itemWithTitle:@"输入框占位文本" 
-                                                          iconName:@"text.quote" 
-                                                         iconColor:[UIColor systemGreenColor] 
-                                                           detail:savedText];
-        
-        CSSettingSection *contentSection = [CSSettingSection sectionWithHeader:@"内容设置" 
-                                                                     items:@[textContentItem]];
-        
-        [sectionsArray addObject:contentSection];
-        
+    id savedText = [defaults objectForKey:kInputTextContentKey];
+    CSSettingItem *textContentItem = [CSSettingItem itemWithTitle:@"输入框占位文本"
+                                                       iconName:@"text.quote"
+                                                      iconColor:UIColor.systemGreenColor
+                                                         detail:[savedText isKindOfClass:NSString.class] && [savedText length] ? savedText : kDefaultInputText];
+    NSString *voiceText = CSInputTextVoicePlaceholder([defaults objectForKey:CSInputTextVoicePlaceholderKey]);
+    self.voicePlaceholderItem = [CSSettingItem itemWithTitle:@"语音占位文本"
+                                                     iconName:@"waveform"
+                                                    iconColor:UIColor.systemBlueColor
+                                                       detail:voiceText ?: @"跟随微信"];
+    [sectionsArray addObject:[CSSettingSection sectionWithHeader:@"内容设置" items:@[textContentItem, self.voicePlaceholderItem]]];
+
+    if (isInputTextEnabled || voiceText.length>0) {
         // 添加样式设置组
         CSSettingItem *boldFontItem = [CSSettingItem switchItemWithTitle:@"占位文本粗体字" 
                                                             iconName:@"bold" 
@@ -325,7 +398,8 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.sections[indexPath.section].items[indexPath.row]==self.previewItem) {
         CSSettingsPreviewCell *previewCell=[tableView dequeueReusableCellWithIdentifier:CSSettingsPreviewCell.reuseIdentifier forIndexPath:indexPath];
-        [previewCell configureWithPreview:self.stylePreview caption:@"示例输入栏，按聊天比例展示占位、圆角和边框"];
+        NSString *caption = self.stylePreview.showsModeSelector ? @"切换打字或语音，预览输入框尺寸和样式" : @"示例输入栏，按聊天比例展示占位、圆角、边框和背景色";
+        [previewCell configureWithPreview:self.stylePreview caption:caption];
         return previewCell;
     }
     CSSettingTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:[CSSettingTableViewCell reuseIdentifier]];
@@ -344,6 +418,18 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     }
     
     [cell configureWithItem:item];
+    if (item == self.backgroundColorItem) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        if (self.inputBackgroundColor) {
+            [self addColorIndicator:cell forColor:self.inputBackgroundColor alpha:CGColorGetAlpha(self.inputBackgroundColor.CGColor)];
+        }
+        return cell;
+    }
+    if (item == self.inputWidthItem || item == self.inputHeightItem || item == self.voicePlaceholderItem ||
+        [self.iconSizeItems containsObject:item]) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     
     // 为所有可调整选项添加披露指示器
     if ([sectionHeader isEqualToString:@"圆角设置"] || 
@@ -366,7 +452,7 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.sections[indexPath.section].items[indexPath.row]==self.previewItem) return 128;
+    if (self.sections[indexPath.section].items[indexPath.row]==self.previewItem) return self.stylePreview.preferredRowHeight;
     return tableView.rowHeight;
 }
 
@@ -409,7 +495,7 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
-        return @"开启显示占位文本可在聊天输入框中显示自定义文本，开启输入框圆角可使输入框两侧呈现圆润效果，开启边框可为输入框添加自定义边框";
+        return self.liquidGlassEnabled ? @"液态玻璃使用材质自带的边缘。关闭后恢复已保存的边框设置。" : nil;
     }
     
     // 获取当前部分的头部标题
@@ -417,14 +503,18 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     
     if ([sectionHeader isEqualToString:@"输入框滑动"]) {
         return @"在当前聊天输入框内单指左滑或右滑执行操作。清空、复制、剪切针对全部输入内容；粘贴插入光标处或替换选区；发送等同点击微信发送按钮。输入法选词期间不触发，左右滑默认禁用。";
+    } else if ([sectionHeader isEqualToString:@"输入框尺寸"]) {
+        return @"宽度按两侧按钮之间的可用空间计算。基础高度适用于单行输入和按住说话，文字换行时输入框仍会自动增高。";
+    } else if ([sectionHeader isEqualToString:@"输入栏图标大小"]) {
+        return @"分别设置四个图标的大小，支持 16–36 pt。点击区域沿用微信的按钮范围。";
     } else if ([sectionHeader isEqualToString:@"圆角设置"]) {
         return @"调整输入框圆角的大小，数值越大圆角越明显";
     } else if ([sectionHeader isEqualToString:@"边框设置"]) {
         return @"自定义输入框边框的宽度和颜色";
     } else if ([sectionHeader isEqualToString:@"内容设置"]) {
-        return @"设置要显示在输入框中的占位文本";
+        return @"输入框占位文本需开启「启用输入框占位」。语音占位文本留空时跟随微信。";
     } else if ([sectionHeader isEqualToString:@"样式设置"]) {
-        return @"调整文本的显示样式";
+        return @"样式设置和高级样式会同时用于已启用的输入框占位文本与自定义语音占位文本。";
     } else if ([sectionHeader isEqualToString:@"高级样式"]) {
         return @"进一步自定义文本的外观";
     }
@@ -439,9 +529,23 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     
     // 获取当前部分的头部标题
     NSString *sectionHeader = self.sections[indexPath.section].header;
+    CSSettingItem *item = self.sections[indexPath.section].items[indexPath.row];
     
     // 根据部分标题判断
-    if ([sectionHeader isEqualToString:@"输入框滑动"] && indexPath.row > 0) {
+    if (item == self.backgroundColorItem) {
+        [self showBackgroundColorOptions];
+    } else if (item == self.voicePlaceholderItem) {
+        [self showInputTextAlertForVoice:YES];
+    } else if (item == self.inputWidthItem) {
+        [self showDimensionInputAlertForItem:item key:CSInputTextWidthPercentKey
+                                     message:@"输入 50–100。100 表示使用两侧按钮之间的全部可用宽度。"];
+    } else if (item == self.inputHeightItem) {
+        [self showDimensionInputAlertForItem:item key:CSInputTextBaseHeightKey
+                                     message:@"输入 30–64 pt。此高度用于单行输入和按住说话。"];
+    } else if ([sectionHeader isEqualToString:@"输入栏图标大小"]) {
+        [self showDimensionInputAlertForItem:item key:CSInputTextIconSizePreferences()[indexPath.row]
+                                     message:@"输入 16–36 pt。"];
+    } else if ([sectionHeader isEqualToString:@"输入框滑动"] && indexPath.row > 0) {
         [self showInputGestureActionPickerAtIndexPath:indexPath];
     } else if ([sectionHeader isEqualToString:@"圆角设置"] && indexPath.row == 0) {
         [self showCornerRadiusInputAlert];
@@ -449,19 +553,17 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
         if (indexPath.row == 0) { // 边框宽度
             [self showBorderWidthInputAlert];
         } else if (indexPath.row == 1) { // 边框颜色
-            self.colorTagTextColor = NO; // 不是文字颜色标记
-            [self showColorPicker:self.borderColor];
+            [self showColorPicker:self.borderColor key:kInputTextBorderColorKey title:@"选择边框颜色"];
         }
     } else if ([sectionHeader isEqualToString:@"内容设置"] && indexPath.row == 0) {
-        [self showInputTextAlert];
+        [self showInputTextAlertForVoice:NO];
     } else if ([sectionHeader isEqualToString:@"高级样式"]) {
         switch (indexPath.row) {
             case 0: // 字体大小
                 [self showFontSizeInputAlert];
                 break;
             case 1: // 文字颜色
-                self.colorTagTextColor = YES; // 是文字颜色标记
-                [self showColorPicker:self.textColor];
+                [self showColorPicker:self.textColor key:kInputTextColorKey title:@"选择文字颜色"];
                 break;
             case 2: // 文字透明度
                 [self showAlphaInputAlert];
@@ -471,6 +573,46 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
 }
 
 #pragma mark - 辅助方法
+
+- (void)showDimensionInputAlertForItem:(CSSettingItem *)item key:(NSString *)key message:(NSString *)message {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id stored = [defaults objectForKey:key];
+    double current = CSInputDimensionValue(key, stored);
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:item.title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeDecimalPad;
+        field.placeholder = @"跟随微信";
+        if (current>0) field.text = CSInputDimensionText(current);
+    }];
+    __weak typeof(self) weakSelf = self;
+    UITextField *field = alert.textFields.firstObject;
+    __weak UITextField *weakField = field;
+    void (^reload)(void) = ^{
+        CSInputTextStylePreferencesChanged();
+        [weakSelf setupData];
+        [weakSelf.tableView reloadData];
+    };
+    UIAlertAction *save = [UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        double value = CSInputDimensionFromText(weakField.text, key);
+        if (value<=0) return;
+        [defaults setDouble:value forKey:key];
+        reload();
+    }];
+    save.enabled = current>0;
+    __weak UIAlertAction *weakSave = save;
+    [field addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
+        weakSave.enabled = CSInputDimensionFromText(weakField.text, key)>0;
+    }] forControlEvents:UIControlEventEditingChanged];
+    if (stored) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"跟随微信" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [defaults removeObjectForKey:key];
+            reload();
+        }]];
+    }
+    [alert addAction:save];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 
 - (void)showInputGestureActionPickerAtIndexPath:(NSIndexPath *)indexPath {
     NSString *key = indexPath.row == 1 ? CSInputTextGestureLeftActionKey : CSInputTextGestureRightActionKey;
@@ -499,46 +641,33 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)showInputTextAlert {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *currentText = [defaults objectForKey:kInputTextContentKey];
-    if (!currentText) {
-        currentText = kDefaultInputText;
-    }
-    
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"设置占位文本"
-                                                                   message:@"请输入要在输入框中显示的文本"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
+- (void)showInputTextAlertForVoice:(BOOL)voice {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *key = voice ? CSInputTextVoicePlaceholderKey : kInputTextContentKey;
+    id stored = [defaults objectForKey:key];
+    NSString *currentText = voice ? CSInputTextVoicePlaceholder(stored) : ([stored isKindOfClass:NSString.class] ? stored : kDefaultInputText);
+    NSString *title = voice ? @"语音占位文本" : @"设置占位文本";
+    NSString *message = voice ? @"请输入语音按钮在空闲时显示的文字。留空恢复微信默认文字。" : @"请输入要在输入框中显示的文本";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.text = currentText;
-        textField.placeholder = @"请输入文本";
+        textField.placeholder = voice ? @"按住说话" : @"请输入文本";
     }];
-    
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-        NSString *inputValue = alert.textFields.firstObject.text;
-        if (inputValue.length > 0) {
-            // 保存设置
-            [defaults setObject:inputValue forKey:kInputTextContentKey];
-            [defaults synchronize];
-            CSInputTextStylePreferencesChanged();
-            [self refreshInputPreview];
-            
-            // 更新UI
-            // 找到内容设置组的索引
-            for (NSUInteger i = 0; i < self.sections.count; i++) {
-                CSSettingSection *section = self.sections[i];
-                if ([section.header isEqualToString:@"内容设置"]) {
-                    CSSettingItem *textContentItem = section.items[0];
-                    textContentItem.detail = inputValue;
-                    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:i] withRowAnimation:UITableViewRowAnimationNone];
-                    break;
-                }
-            }
-        }
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        NSString *inputValue = weakAlert.textFields.firstObject.text;
+        if (voice) inputValue = CSInputTextVoicePlaceholder(inputValue);
+        if (inputValue.length) [defaults setObject:inputValue forKey:key];
+        else if (voice) [defaults removeObjectForKey:key];
+        else return;
+        CSInputTextStylePreferencesChanged();
+        [weakSelf setupData];
+        [weakSelf.tableView reloadData];
     }]];
-    
+
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -640,72 +769,71 @@ static CGFloat const kDefaultBorderWidth = 1.0f;
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)showColorPicker:(UIColor *)initialColor {
-    {
-        UIColorPickerViewController *colorPicker = [[UIColorPickerViewController alloc] init];
-        colorPicker.delegate = self;
-        colorPicker.selectedColor = initialColor ?: [UIColor blackColor];
-        colorPicker.supportsAlpha = YES; // 启用透明度选择
-        
-        // 设置标题
-        colorPicker.title = @"选择文字颜色";
-        
-        [self presentViewController:colorPicker animated:YES completion:nil];
+- (void)showBackgroundColorOptions {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"输入栏背景色"
+                                                                   message:@"调整输入栏和底部安全区域的底色，覆盖输入框及两侧按钮下方。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"选择颜色" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf showColorPicker:weakSelf.inputBackgroundColor ?: UIColor.secondarySystemBackgroundColor
+                              key:CSInputTextBackgroundColorKey title:@"选择输入栏背景色"];
+    }]];
+    if (self.inputBackgroundColor) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:CSInputTextBackgroundColorKey];
+            weakSelf.inputBackgroundColor = nil;
+            CSInputTextStylePreferencesChanged();
+            [weakSelf setupData];
+            [weakSelf.tableView reloadData];
+        }]];
     }
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showColorPicker:(UIColor *)initialColor key:(NSString *)key title:(NSString *)title {
+    UIColorPickerViewController *colorPicker = [[UIColorPickerViewController alloc] init];
+    self.colorPickerKey = key;
+    self.colorPickerChanged = NO;
+    colorPicker.delegate = self;
+    colorPicker.selectedColor = initialColor ?: UIColor.blackColor;
+    colorPicker.supportsAlpha = YES;
+    colorPicker.title = title;
+    [self presentViewController:colorPicker animated:YES completion:nil];
+}
+
+- (void)updatePreviewColor:(UIColor *)color forKey:(NSString *)key {
+    if ([key isEqualToString:kInputTextColorKey]) self.textColor = color;
+    else if ([key isEqualToString:kInputTextBorderColorKey]) self.borderColor = color;
+    else if ([key isEqualToString:CSInputTextBackgroundColorKey]) self.inputBackgroundColor = color;
+    [self refreshInputPreview];
 }
 
 #pragma mark - UIColorPickerViewControllerDelegate
 
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
-    // 获取选择的颜色
-    UIColor *selectedColor = viewController.selectedColor;
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
+    NSString *key = self.colorPickerKey;
+    self.colorPickerKey = nil;
+    if (!key || ([key isEqualToString:CSInputTextBackgroundColorKey] && !self.colorPickerChanged)) return;
+    UIColor *color = viewController.selectedColor;
     NSError *error = nil;
-    
-    // 保存颜色设置
-    NSData *colorData = [NSKeyedArchiver archivedDataWithRootObject:selectedColor requiringSecureCoding:NO error:&error];
-    if (error || !colorData) {
-        NSLog(@"归档颜色数据时出错: %@", error);
-        return;
-    }
-    
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    
-    if (self.colorTagTextColor) {
-        // 保存文字颜色
-        self.textColor = selectedColor;
-        [defaults setObject:colorData forKey:kInputTextColorKey];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:color requiringSecureCoding:YES error:&error];
+    if (data && !error) {
+        [NSUserDefaults.standardUserDefaults setObject:data forKey:key];
+        [self updatePreviewColor:color forKey:key];
+        CSInputTextStylePreferencesChanged();
     } else {
-        // 保存边框颜色
-        self.borderColor = selectedColor;
-        [defaults setObject:colorData forKey:kInputTextBorderColorKey];
+        [self loadSavedColors];
     }
-    
-    [defaults synchronize];
-    CSInputTextStylePreferencesChanged();
-    [self refreshInputPreview];
-    
-    // 重新加载颜色指示器显示 - 根据section标题来刷新
-    for (NSUInteger i = 0; i < self.sections.count; i++) {
-        if ([self.sections[i].header isEqualToString:@"高级样式"] && self.colorTagTextColor) {
-            [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:i] withRowAnimation:UITableViewRowAnimationNone];
-            break;
-        } else if ([self.sections[i].header isEqualToString:@"边框设置"] && !self.colorTagTextColor) {
-            [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:i] withRowAnimation:UITableViewRowAnimationNone];
-            break;
-        }
-    }
+    [self setupData];
+    [self.tableView reloadData];
 }
 
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
-    // 实时更新颜色选择
-    UIColor *selectedColor = viewController.selectedColor;
-    
-    if (self.colorTagTextColor) {
-        self.textColor = selectedColor;
-    } else {
-        self.borderColor = selectedColor;
-    }
-    [self refreshInputPreview];
+- (void)colorPickerViewController:(__unused UIColorPickerViewController *)viewController
+                  didSelectColor:(UIColor *)color continuously:(__unused BOOL)continuously {
+    if (!self.colorPickerKey) return;
+    self.colorPickerChanged = YES;
+    [self updatePreviewColor:color forKey:self.colorPickerKey];
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {

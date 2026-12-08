@@ -1,5 +1,6 @@
 #import "CSPluginFeatureSummary.h"
 #import "CSBackupBootstrap.h"
+#import "CSInputTextDimensions.h"
 #import <objc/message.h>
 #include <math.h>
 
@@ -15,6 +16,15 @@ static BOOL FeatureBool(id value) {
 static BOOL AnyFeature(id (^reader)(NSString *, NSString *), NSString *domain, NSArray<NSString *> *keys) {
     for (NSString *key in keys) if (FeatureBool(reader(domain, key))) return YES;
     return NO;
+}
+static BOOL IsArchivedColor(id value) {
+    Class colorClass=NSClassFromString(@"UIColor");
+    if (!colorClass || ![value isKindOfClass:NSData.class] || ![value length] || [value length]>1048576) return NO;
+    @try {
+        return [NSKeyedUnarchiver unarchivedObjectOfClass:colorClass fromData:value error:NULL]!=nil;
+    } @catch (__unused NSException *exception) {
+        return NO;
+    }
 }
 static NSDictionary *Dictionary(id value) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
@@ -141,7 +151,7 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"tabbar", @"standard", @[@"com.wechat.enhance.tabbar_style.enabled"]],
         @[@"quick_panel", @"standard", @[@"com.wechat.enhance.quick_panel.enabled"]],
         @[@"attachments", @"standard", @[@"com.wechat.tweak.chat.attachment.layout.enabled"]],
-        @[@"input", @"standard", @[@"com.wechat.enhance.inputText.enabled", @"com.wechat.enhance.inputText.roundedCorners", @"com.wechat.enhance.inputText.border.enabled", @"com.wechat.enhance.inputText.gesture.enabled"]],
+        @[@"input", @"standard", @[@"com.wechat.enhance.inputText.enabled", @"com.wechat.enhance.inputText.roundedCorners", @"com.wechat.enhance.inputText.border.enabled", @"com.wechat.enhance.inputText.gesture.enabled", @"com.wechat.enhance.inputText.liquidGlass.enabled"]],
         @[@"groups", @"standard", @[@"com.wechat.enhance.chat_group.enabled"]],
         @[@"message_time", @"standard", @[@"com.wechat.enhance.messageTime.enabled"]],
         @[@"background_blur", @"legacy", @[@"com.wechat.tweak.background.blur.enabled"]],
@@ -159,6 +169,20 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"clown", @"standard", @[@"com.wechat.enhance.clown.enabled"]]
     ];
     for (NSArray *row in rules) states[row[0]]=@(AnyFeature(reader, row[1], row[2]));
+    if (![states[@"input"] boolValue]) {
+        states[@"input"]=@(CSInputTextWidthPercent(reader(@"standard", CSInputTextWidthPercentPreference))>0 ||
+                           CSInputTextBaseHeight(reader(@"standard", CSInputTextBaseHeightPreference))>0 ||
+                           CSInputTextVoicePlaceholder(reader(@"standard", CSInputTextVoicePlaceholderPreference)).length>0 ||
+                           IsArchivedColor(reader(@"standard", @"com.wechat.enhance.inputText.backgroundColor")));
+    }
+    if (![states[@"input"] boolValue]) {
+        for (NSString *key in CSInputTextIconSizePreferences()) {
+            if (CSInputTextIconSize(reader(@"standard", key))>0) {
+                states[@"input"]=@YES;
+                break;
+            }
+        }
+    }
 
     NSMutableArray *cleanKeys=[NSMutableArray array];
     for (NSString *suffix in @[@"qrcode", @"chat_time", @"pat_message", @"voice_hint", @"moments", @"favorite", @"wallet", @"sticker", @"settings", @"service", @"channels", @"works"])

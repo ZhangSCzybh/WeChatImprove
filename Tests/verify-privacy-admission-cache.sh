@@ -16,7 +16,8 @@ def method(text,marker):
             depth-=1
             if not depth:return text[start:end+1]
     raise AssertionError(marker)
-markers=['- (void)performSessionListLayout:','- (void)prepareForVisibility {','- (void)invalidateNativeSnapshot']
+markers=['- (void)performSessionListLayout:','- (void)prepareForVisibility {','- (void)invalidateNativeSnapshot',
+         '+ (void)closeFriendPolicyChanged:', '- (void)shieldVisiblePrivateRows {']
 bodies=[method(adapter,marker) for marker in markers]
 (output/'AdmissionProductionBody.h').write_text('\n\n'.join(bodies)+'\n')
 shield=(source/'Controllers/CSCloseFriendListShield.m').read_text()

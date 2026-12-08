@@ -95,17 +95,17 @@ static id CSFoldedFreezeThemeValue(id value,NSUInteger depth) {
     return [copy copy];
 }
 static NSArray *CSFoldedNativeRenderState(UIView *item,UILabel *message,UILabel *prefix) {
-    // quoteMessageLable: reads these two native theme properties (8.0.78).
+    // quoteMessageLable: reads head-image metrics and, on 8.0.81, the name margin.
     // Copy their values: retaining a mutable theme collection cannot detect an
-    // in-place change. Unknown accessors/values disable reuse; rendering still
-    // delegates to the native quote method.
+    // in-place change. Missing private theme APIs still retain the observed
+    // native geometry, typography and traits. Otherwise every layout removes
+    // and recreates the prefix, invalidating the same host layout again.
     id context=CSFoldedThemeValue(NSClassFromString(@"MMContext"),@"currentContext",@[]);
     Class themeClass=NSClassFromString(@"MMThemeManager");
     id manager=themeClass ? CSFoldedThemeValue(context,@"getService:",@[themeClass]) : nil;
-    if (!manager) return nil;
     id margin=CSFoldedFreezeThemeValue(CSFoldedThemeValue(manager,@"getValueOfProperty:inRuleSet:",@[@"cell_headimg_left_margin",@"#mainframe_table"]),0);
     id size=CSFoldedFreezeThemeValue(CSFoldedThemeValue(manager,@"getValueOfProperty:inRuleSet:",@[@"cell_headimg_size",@"#mainframe_table"]),0);
-    if (!margin || !size) return nil;
+    id nameMargin=CSFoldedFreezeThemeValue(CSFoldedThemeValue(manager,@"getValueOfProperty:inRuleSet:",@[@"cell_namelabel_left_margin",@"#mainframe_table"]),0);
     id null=NSNull.null;
     CGRect bounds=item.bounds,itemFrame=item.frame,messageFrame=message.frame,prefixFrame=prefix.frame;
     return @[[NSValue value:&bounds withObjCType:@encode(CGRect)],[NSValue value:&itemFrame withObjCType:@encode(CGRect)],
@@ -116,7 +116,7 @@ static NSArray *CSFoldedNativeRenderState(UIView *item,UILabel *message,UILabel 
         @(message.adjustsFontSizeToFitWidth),@(message.minimumScaleFactor),
         prefix.font ?: null,prefix.textColor ?: null,prefix.backgroundColor ?: null,prefix.highlightedTextColor ?: null,
         @(prefix.textAlignment),@(prefix.numberOfLines),@(prefix.lineBreakMode),@(prefix.adjustsFontSizeToFitWidth),@(prefix.minimumScaleFactor),
-        item.traitCollection ?: null,message.traitCollection ?: null,margin,size];
+        item.traitCollection ?: null,message.traitCollection ?: null,@(manager!=nil),margin ?: null,size ?: null,nameMargin ?: null];
 }
 static void CSFoldedReleaseNativeSummary(CSCloseFriendSessionCover *cover) {
     // Never restore a saved global digest. On ordinary reuse, preserve a fresh

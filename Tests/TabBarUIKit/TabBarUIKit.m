@@ -106,9 +106,11 @@ static NSUInteger CSTestAnimationKind;
 @implementation UIEvent
 - (NSSet<UITouch *> *)touchesForView:(UIView *)view { return self.allTouches; }
 @end
+#ifndef CS_INPUT_GESTURE_RUNTIME_TEST
 @implementation UIGestureRecognizer
 - (instancetype)init { if((self=[super init]))_enabled=YES;return self; }
 @end
+#endif
 @implementation UIImage
 - (instancetype)init { if((self=[super init])) _scale=1;return self; }
 + (instancetype)systemImageNamed:(NSString *)name { UIImage *image=[self new];image.path=name;return image; }
@@ -184,8 +186,66 @@ static NSUInteger CSTestAnimationKind;
     return configuration;
 }
 @end
-@implementation UIButton
+@implementation UIButton {
+    NSMutableDictionary<NSNumber *, UIImage *> *_backgroundImages;
+    NSMutableDictionary<NSNumber *, UIImage *> *_images;
+    NSMutableDictionary<NSNumber *, NSString *> *_titles;
+    NSMutableDictionary<NSNumber *, NSAttributedString *> *_attributedTitles;
+    UIImageView *_imageView;
+}
 + (instancetype)buttonWithType:(UIButtonType)type { return [self new]; }
+- (UIImageView *)imageView {
+    if (!_imageView) {
+        _imageView = [UIImageView new];
+        [self addSubview:_imageView];
+    }
+    return _imageView;
+}
+- (void)setImage:(UIImage *)image forState:(UIControlState)state {
+    if (!_images) _images = [NSMutableDictionary dictionary];
+    _images[@(state)] = image;
+    self.imageView.image = self.currentImage;
+}
+- (UIImage *)imageForState:(UIControlState)state {
+    return _images[@(state)] ?: _images[@(UIControlStateNormal)];
+}
+- (UIImage *)currentImage {
+    return [self imageForState:self.isHighlighted ? UIControlStateHighlighted : UIControlStateNormal];
+}
+- (void)setTitle:(NSString *)title forState:(UIControlState)state {
+    if (!_titles) _titles = [NSMutableDictionary dictionary];
+    _titles[@(state)] = [title copy];
+}
+- (NSString *)titleForState:(UIControlState)state {
+    return _titles[@(state)] ?: _titles[@(UIControlStateNormal)];
+}
+- (NSString *)currentTitle {
+    return [self titleForState:self.state];
+}
+- (UIControlState)state {
+    if (!self.enabled) return UIControlStateDisabled;
+    return self.isHighlighted ? UIControlStateHighlighted : UIControlStateNormal;
+}
+- (void)setAttributedTitle:(NSAttributedString *)title forState:(UIControlState)state {
+    if (!_attributedTitles) _attributedTitles = [NSMutableDictionary dictionary];
+    _attributedTitles[@(state)] = [title copy];
+}
+- (NSAttributedString *)attributedTitleForState:(UIControlState)state {
+    return _attributedTitles[@(state)];
+}
+- (NSAttributedString *)currentAttributedTitle {
+    return [self attributedTitleForState:self.state] ?: [self attributedTitleForState:UIControlStateNormal];
+}
+- (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
+    if (!_backgroundImages) _backgroundImages=[NSMutableDictionary dictionary];
+    _backgroundImages[@(state)]=image;
+}
+- (UIImage *)backgroundImageForState:(UIControlState)state {
+    return _backgroundImages[@(state)] ?: _backgroundImages[@(UIControlStateNormal)];
+}
+- (UIImage *)currentBackgroundImage {
+    return [self backgroundImageForState:self.isHighlighted ? UIControlStateHighlighted : UIControlStateNormal];
+}
 @end
 @implementation UITabBarItem {
     NSMutableDictionary *_titleAttributes,*_badgeAttributes;

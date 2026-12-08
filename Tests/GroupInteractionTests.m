@@ -20,6 +20,7 @@ static char TitleContextKey,CellRowKey;
 - (void)removeFromSuperview;
 - (UIView *)hitTest:(CGPoint)point withEvent:(id)event;
 - (BOOL)isDescendantOfView:(UIView *)view;
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
 @end
 @implementation UIView
 - (instancetype)init { return [self initWithFrame:CGRectZero]; }
@@ -42,6 +43,11 @@ static char TitleContextKey,CellRowKey;
     for (UIView *p=self;p;p=p.superview) if (p==view) return YES;
     return NO;
 }
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view {
+    for (UIView *node=self; node && node!=view; node=node.superview)
+        rect=CGRectOffset(rect,node.frame.origin.x-node.bounds.origin.x,node.frame.origin.y-node.bounds.origin.y);
+    return rect;
+}
 @end
 @interface UIControl : UIView @end
 @implementation UIControl @end
@@ -50,6 +56,7 @@ static char TitleContextKey,CellRowKey;
 @property(nonatomic,weak) id adapter;
 @property(nonatomic) NSUInteger closes;
 @property(nonatomic,strong) NSArray *visibleCells;
+@property(nonatomic,strong) UIView *backgroundView,*tableHeaderView,*tableFooterView;
 - (void)setEditing:(BOOL)editing animated:(BOOL)animated;
 @end
 @implementation UITableView
@@ -92,6 +99,7 @@ typedef NS_ENUM(NSInteger,UIGestureRecognizerState) { UIGestureRecognizerStatePo
 @implementation UISwipeGestureRecognizer @end
 @interface UITableViewCell : UIView @end
 @implementation UITableViewCell @end
+#include "GroupInteractionAttachedCells.h"
 @interface MMBaseMultiMenuTableViewCell : UITableViewCell {
 @public
     UIGestureRecognizer *_panGestureRecognizer;
@@ -256,6 +264,7 @@ CS_GROUP_REFRESH_TEST_PROPERTIES
 @property(nonatomic,strong) Host *controller;
 @property(nonatomic,strong) CSGroupRow *swipeRow;
 @property(nonatomic,copy) NSString *swipeAccount,*publishedTabID;
+@property(nonatomic) NSUInteger privacyNotificationDepth;
 @property(nonatomic,strong) NSIndexPath *swipeDisplayPath;
 @property(nonatomic) BOOL active,swipeActive,dirty,scheduled,publishing,chromeVisible,searching,searchChromeVisible,barTouchAllowed,listTouchAllowed,privacyRefreshPending;
 @property(nonatomic) NSUInteger changeDepth,refreshRequests,refreshCount;
@@ -671,7 +680,14 @@ int main(void) { @autoreleasepool {
     Check(![a nativeMenuState],@"previous account custom menu cannot block the new account"); account=@"account-A";
     a.chromeVisible=NO; Check(![a nativeMenuState],@"hidden grouping leaves native menu presentation untouched");
     a.chromeVisible=YES; a.table.visibleCells=@[[UITableViewCell new]];
+    [menu removeFromSuperview];
+    [a.table addSubview:a.table.visibleCells.firstObject];
     Check(![a nativeMenuState],@"ordinary cells do not create false menu blockers");
+    menu=MenuFixture(a); menu.menuHidden=NO;
+    menu.frame=CGRectOffset(menu.frame,0,1000);
+    Check(![a nativeMenuState],@"an attached offscreen menu cannot block publication");
+    a.table.editing=YES; [a closeMenusForGroupSwitch];
+    Check(!menu.menuHidden && !a.table.editing,@"closing visible menus leaves attached offscreen menu presentation alone");
     UITableView *otherTable=[UITableView new];
     menu=[HookedMenuCell new]; menu.superview=otherTable;
     [menu handlePan:nil];

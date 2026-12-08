@@ -1,6 +1,7 @@
 #import "CSListCornerSessionRestore.h"
 #import "CSListCornerPageContext.h"
 #import "CSCloseFriendSessionPresentation.h"
+#import "CSGroupListAdapter.h"
 #import <objc/runtime.h>
 
 static char RestoreKey;
@@ -19,8 +20,8 @@ static char RestoreKey;
     // Identical section/color policy to CSListCornerSectionView; no new spacing or colors.
     if (self.footer) return CSListCornerCanvasColor();
     UIUserInterfaceStyle style=self.table.traitCollection.userInterfaceStyle;
-    return self.section==0 ? [configuration pinnedColorForStyle:style] :
-        (self.section==1 || self.section==2 ? [configuration normalColorForStyle:style] : UIColor.clearColor);
+    return CSListCornerSessionUsesPinnedGap(self.section) ? [configuration pinnedColorForStyle:style] :
+        (self.section==2 ? [configuration normalColorForStyle:style] : UIColor.clearColor);
 }
 - (void)repairPaint {
     if (!CSListCornerOwnerForTable(self.table,CSListCornerPageSession)) return;
@@ -35,6 +36,8 @@ static char RestoreKey;
 @property(nonatomic,strong) NSHashTable<CSListCornerSessionGap *> *gaps;
 @property(nonatomic) BOOL restoring,inactive;
 @property(nonatomic) NSUInteger tableLayoutDepth;
+@property(nonatomic) BOOL spacingEnabled;
+@property(nonatomic) CGFloat pinnedGap,normalGap;
 - (void)activityChanged:(NSNotification *)notification;
 @end
 @implementation CSListCornerSessionRestore
@@ -69,7 +72,7 @@ static char RestoreKey;
     // Invalidate existing surfaces without replacing views or rebuilding the list.
     [table setNeedsDisplay];[table.backgroundView setNeedsDisplay];
     for (CSListCornerSessionGap *gap in self.gaps) if ([gap isDescendantOfView:table]) [gap setNeedsDisplay];
-    for (UITableViewCell *cell in table.visibleCells) {
+    for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
         [cell.contentView setNeedsDisplay];
         [CSListCornerExistingSessionBackground(cell) setNeedsDisplay];
     }
@@ -85,8 +88,31 @@ void CSListCornerTrackSessionTable(UITableView *table) {
     CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
     if (!state) {
         state=[CSListCornerSessionRestore new];state.table=table;
+        CSListCornerSnapshot *configuration=CSListCornerConfiguration.sharedConfiguration.snapshot;
+        state.spacingEnabled=configuration.enabled;state.pinnedGap=configuration.pinnedGap;state.normalGap=configuration.normalGap;
         objc_setAssociatedObject(table,&RestoreKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+}
+
+void CSListCornerRefreshSessionSpacing(id owner) {
+    if (!NSThread.isMainThread) return;
+    UITableView *table=CSListCornerOwnedTable(owner,CSListCornerPageSession);
+    CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
+    if (!state || !table.window || state.inactive || state.restoring || state.tableLayoutDepth || table.hasUncommittedUpdates) return;
+    CSGroupListAdapter *adapter=[CSGroupListAdapter adapterForTable:table];
+    // The compatibility projection intercepts empty table updates as model changes.
+    // It retains the existing restart-to-apply path rather than opening a native transaction.
+    if (adapter.changeDepth || (adapter.active && !adapter.usesNativeSessionModel)) return;
+    CSListCornerSnapshot *configuration=CSListCornerConfiguration.sharedConfiguration.snapshot;
+    BOOL changed=state.spacingEnabled!=configuration.enabled ||
+        (configuration.enabled && (state.pinnedGap!=configuration.pinnedGap || state.normalGap!=configuration.normalGap));
+    // Commit before UIKit invokes delegates; nested appearance/layout cannot repeat the update.
+    state.spacingEnabled=configuration.enabled;state.pinnedGap=configuration.pinnedGap;state.normalGap=configuration.normalGap;
+    if (!changed) return;
+    [UIView performWithoutAnimation:^{
+        [table beginUpdates];
+        [table endUpdates];
+    }];
 }
 
 BOOL CSListCornerSessionTableLayoutInProgress(UITableView *table) {
@@ -136,7 +162,7 @@ void CSListCornerRestoreSessionTable(UITableView *table, BOOL refreshGeometry) {
         CSListCornerPrepareTable(owner,CSListCornerPageSession,NO);
         for (CSListCornerSessionGap *gap in state.gaps) if ([gap isDescendantOfView:table]) [gap repairPaint];
         if (refreshGeometry) {
-            for (UITableViewCell *cell in table.visibleCells) {
+            for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
                 // Reuse the last native-delivered row role; never query rows or projection here.
                 CSListCornerRefreshSessionGeometry(cell);
                 // Child layout may have masked the folded entry before its final

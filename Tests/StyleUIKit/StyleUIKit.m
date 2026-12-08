@@ -14,7 +14,7 @@ static char tagKey, ownerKey;
 - (id)testOwner { return [objc_getAssociatedObject(self,&ownerKey) value]; }
 - (void)setTestOwner:(id)owner { CSWeakOwner *weak=[CSWeakOwner new];weak.value=owner;objc_setAssociatedObject(self,&ownerKey,weak,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 - (id)nextResponder { return self.testOwner ?: self.superview; }
-- (void)layoutSubviews {} - (void)didMoveToWindow {} - (void)didMoveToSuperview {}
+- (void)didMoveToSuperview {}
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {}
 @end
 @implementation UIViewController (StyleTest)
@@ -39,14 +39,17 @@ NSUInteger CSStyleTestColorResolutions;
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeDouble:self.red forKey:@"r"];[c encodeDouble:self.green forKey:@"g"];[c encodeDouble:self.blue forKey:@"b"];[c encodeDouble:self.alpha forKey:@"a"]; }
 - (instancetype)initWithCoder:(NSCoder *)c { return [UIColor colorWithRed:[c decodeDoubleForKey:@"r"] green:[c decodeDoubleForKey:@"g"] blue:[c decodeDoubleForKey:@"b"] alpha:[c decodeDoubleForKey:@"a"]]; }
 + (instancetype)systemGrayColor { return [CSStyleDynamicGray new]; }
-+ (instancetype)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha { return [self colorWithRed:white green:white blue:white alpha:alpha]; }
 + (instancetype)colorWithCGColor:(CGColorRef)c { const CGFloat *v=CGColorGetComponents(c);return CGColorGetNumberOfComponents(c)==4?[self colorWithRed:v[0] green:v[1] blue:v[2] alpha:v[3]]:[self colorWithWhite:v[0] alpha:v[1]]; }
 - (instancetype)colorWithAlphaComponent:(CGFloat)alpha { return [UIColor colorWithRed:self.red green:self.green blue:self.blue alpha:alpha]; }
 @end
 NSUInteger CSStyleTestFonts;
 @implementation UIFont (StyleTest)
 + (instancetype)systemFontOfSize:(CGFloat)size { CSStyleTestFonts++;UIFont *f=[self new];f.lineHeight=size;return f; }
-+ (instancetype)boldSystemFontOfSize:(CGFloat)size { return [self systemFontOfSize:size]; }
++ (instancetype)boldSystemFontOfSize:(CGFloat)size {
+    UIFont *font = [self systemFontOfSize:size];
+    font.testBold = YES;
+    return font;
+}
 @end
 @implementation NSMutableParagraphStyle
 - (id)copyWithZone:(NSZone *)zone { NSMutableParagraphStyle *p=[NSMutableParagraphStyle new];p.alignment=self.alignment;return p; }

@@ -26,15 +26,21 @@ typedef NS_ENUM(NSInteger,UIModalPresentationStyle){UIModalPresentationFullScree
 @property(nonatomic) SEL action;
 @end
 @class UINavigationController;
+typedef NS_ENUM(NSInteger, UIBarButtonItemStyle) { UIBarButtonItemStylePlain, UIBarButtonItemStyleDone };
 @interface UIBarButtonItem : NSObject
 @property(nonatomic) BOOL enabled;
 @property(nonatomic,weak) id target;
 @property(nonatomic) SEL action;
 @property(nonatomic,copy) NSString *title;
 @property(nonatomic,strong) UIView *customView;
+- (instancetype)initWithTitle:(NSString *)title style:(UIBarButtonItemStyle)style target:(id)target action:(SEL)action;
+@end
+@interface UISearchController : NSObject
+@property(nonatomic) BOOL hidesNavigationBarDuringPresentation;
 @end
 @interface UINavigationItem : NSObject
 @property(nonatomic,strong) UIBarButtonItem *rightBarButtonItem;
+@property(nonatomic,strong) UISearchController *searchController;
 @end
 @interface UIViewController : NSObject
 @property(nonatomic,strong) UIView *view;
@@ -51,6 +57,7 @@ typedef NS_ENUM(NSInteger,UIModalPresentationStyle){UIModalPresentationFullScree
 @property(nonatomic,strong) id<UIViewControllerTransitionCoordinator> transitionCoordinator;
 @property(nonatomic,strong) UISheetPresentationController *sheetPresentationController;
 - (void)viewDidLoad;
+- (void)viewDidAppear:(BOOL)animated;
 - (void)loadViewIfNeeded;
 - (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void(^)(void))completion;
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void(^)(void))completion;
@@ -70,7 +77,9 @@ typedef NS_ENUM(NSInteger,UIAlertActionStyle){UIAlertActionStyleDefault,UIAlertA
 @interface UINavigationController : UIViewController
 @property(nonatomic,strong) UIViewController *topViewController;
 @property(nonatomic,copy) NSArray<UIViewController *> *viewControllers;
+@property(nonatomic,getter=isNavigationBarHidden) BOOL navigationBarHidden;
 - (instancetype)initWithRootViewController:(UIViewController *)root;
+- (void)setNavigationBarHidden:(BOOL)hidden animated:(BOOL)animated;
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated;
 @end
 @interface UITableViewController : UIViewController @end

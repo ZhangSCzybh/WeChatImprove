@@ -181,6 +181,7 @@ int main(void) { @autoreleasepool {
     CHECK([functionAction[@"module"] isEqual:@"tabbar"] && [functionAction[@"type"] isEqual:@"string"]);
     for (NSString *identifier in @[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search"]) CHECK(Valid(identifier,functionAction));
     CHECK(!Valid(@"unknown",functionAction) && !Valid(@"",functionAction) && !Valid(@1,functionAction) && !Valid(@[@"scan"],functionAction));
+    CHECK(Valid(@"message_statistics",functionAction));
     NSDictionary *panelEnabled=Entry(@"com.wechat.enhance.quick_panel.enabled");
     NSDictionary *panelLocations=Entry(@"com.wechat.enhance.quick_panel.trigger_locations");
     NSDictionary *panelActions=Entry(@"com.wechat.enhance.quick_panel.selected_actions");
@@ -237,6 +238,9 @@ int main(void) { @autoreleasepool {
     CHECK(nineteenPanelIdentifiers.count==19 && Valid(nineteenPanelIdentifiers,panelActions));
     NSArray *twentyOnePanelIdentifiers=[nineteenPanelIdentifiers arrayByAddingObjectsFromArray:@[@"dark_mode",@"global_search"]];
     CHECK(twentyOnePanelIdentifiers.count==21 && Valid(twentyOnePanelIdentifiers,panelActions));
+    CHECK(Valid([twentyOnePanelIdentifiers arrayByAddingObject:@"message_statistics"],panelActions));
+    CHECK(Valid(@[@"message_statistics",@"scan"],panelActions));
+    CHECK(!Valid(@[@"message_statistics",@"message_statistics"],panelActions) && !Valid(@[@"message_statistics.extra"],panelActions));
     CHECK(Valid(@[@"dark_mode"],panelActions) && Valid(@[@"global_search"],panelActions));
     CHECK(Valid(@[@"global_search",@"dark_mode"],panelActions));
     CHECK(!Valid(@[@"dark_mode",@"dark_mode"],panelActions) && !Valid(@[@"global_search",@"global_search"],panelActions));
@@ -275,6 +279,38 @@ int main(void) { @autoreleasepool {
     CHECK(Valid([@"opaque UIColor archive" dataUsingEncoding:NSUTF8StringEncoding],Entry(@"com.wechat.enhance.inputText.color")));
     CHECK(!Valid(NSData.data,Entry(@"com.wechat.enhance.inputText.color")));
     CHECK(!Valid(@"not data",Entry(@"com.wechat.enhance.inputText.color")));
+    NSDictionary *inputGlass=Entry(@"com.wechat.enhance.inputText.liquidGlass.enabled");
+    CHECK([inputGlass[@"module"] isEqual:@"input"] && [inputGlass[@"scope"] isEqual:@"global"] &&
+          [inputGlass[@"type"] isEqual:@"bool"] && [inputGlass[@"domain"] isEqual:@"standard"]);
+    CHECK(Valid(@YES,inputGlass) && Valid(@NO,inputGlass) && !Valid(@2,inputGlass));
+    NSDictionary *inputBackground=Entry(@"com.wechat.enhance.inputText.backgroundColor");
+    CHECK([inputBackground[@"module"] isEqual:@"input"] && [inputBackground[@"scope"] isEqual:@"global"] &&
+          [inputBackground[@"type"] isEqual:@"data"] && [inputBackground[@"domain"] isEqual:@"standard"]);
+    CHECK(Valid([@"opaque UIColor archive" dataUsingEncoding:NSUTF8StringEncoding],inputBackground));
+    CHECK(!Valid(NSData.data,inputBackground) && !Valid(@"not data",inputBackground));
+    NSDictionary *inputWidth=Entry(@"com.wechat.enhance.inputText.dimensions.widthPercent");
+    NSDictionary *inputHeight=Entry(@"com.wechat.enhance.inputText.dimensions.baseHeight");
+    CHECK(inputWidth!=nil && inputHeight!=nil);
+    for (NSDictionary *entry in @[inputWidth,inputHeight]) {
+        CHECK([entry[@"module"] isEqual:@"input"] && [entry[@"scope"] isEqual:@"global"] &&
+              [entry[@"type"] isEqual:@"number"] && [entry[@"domain"] isEqual:@"standard"]);
+        for (id invalid in @[@YES,@0,@"50",@(NAN),@(INFINITY)]) CHECK(!Valid(invalid,entry));
+    }
+    CHECK(Valid(@50,inputWidth) && Valid(@75.5,inputWidth) && Valid(@100,inputWidth));
+    CHECK(!Valid(@49.9,inputWidth) && !Valid(@100.1,inputWidth));
+    CHECK(Valid(@30,inputHeight) && Valid(@48.5,inputHeight) && Valid(@64,inputHeight));
+    CHECK(!Valid(@29.9,inputHeight) && !Valid(@64.1,inputHeight));
+    for (NSString *suffix in @[@"modeSize", @"microphoneSize", @"emojiSize", @"attachmentSize"]) {
+        NSDictionary *entry=Entry([@"com.wechat.enhance.inputText.icons." stringByAppendingString:suffix]);
+        CHECK([entry[@"module"] isEqual:@"input"] && [entry[@"scope"] isEqual:@"global"] &&
+              [entry[@"type"] isEqual:@"number"] && [entry[@"domain"] isEqual:@"standard"]);
+        CHECK(Valid(@16,entry) && Valid(@22.5,entry) && Valid(@36,entry));
+        for (id invalid in @[@YES,@0,@15.9,@36.1,@"22",@(NAN),@(INFINITY)]) CHECK(!Valid(invalid,entry));
+    }
+    NSDictionary *voicePlaceholder=Entry(@"com.wechat.enhance.inputText.voicePlaceholder");
+    CHECK([voicePlaceholder[@"module"] isEqual:@"input"] && [voicePlaceholder[@"scope"] isEqual:@"global"] &&
+          [voicePlaceholder[@"type"] isEqual:@"string"] && [voicePlaceholder[@"domain"] isEqual:@"standard"]);
+    CHECK(Valid(@"按住录音",voicePlaceholder) && Valid(@"",voicePlaceholder) && !Valid(@42,voicePlaceholder));
     NSDictionary *inputGestureEnabled=Entry(@"com.wechat.enhance.inputText.gesture.enabled");
     CHECK([inputGestureEnabled[@"module"] isEqual:@"input"] && [inputGestureEnabled[@"scope"] isEqual:@"global"] &&
           [inputGestureEnabled[@"type"] isEqual:@"bool"] && [inputGestureEnabled[@"domain"] isEqual:@"standard"]);

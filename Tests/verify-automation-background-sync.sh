@@ -18,6 +18,7 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
   -I"$project_dir/Controllers" -I"$project_dir/Headers" -framework Foundation \
   "$project_dir/Controllers/CSAutomationStore.m" \
   "$project_dir/Controllers/CSBackgroundSyncBudget.m" \
+  "$project_dir/Controllers/CSMessageStatisticsCommand.m" \
   "${CS_AUTOMATION_MANAGER_SOURCE:-$project_dir/Controllers/CSAutomationManager.m}" \
   "$test_dir/NativeDispatchUnderTest.m" \
   "$project_dir/Tests/AutomationBackgroundSyncTests.m" -o "$test_dir/tests"

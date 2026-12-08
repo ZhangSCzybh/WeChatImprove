@@ -144,7 +144,7 @@ static BOOL CSKeychainRemove(NSString *account, NSString *kind, NSError **error)
             if(!window.hidden) CSCFReturnProtectedChatToList(window.rootViewController,self.recoveryPage);
     } @finally { self.routingProtectedChat=NO; }
 }
-- (void)lockAndReturnToSafePage {
+- (void)lockAndReturnToSafePageRefreshingAccount:(BOOL)refreshAccount {
     NSAssert(NSThread.isMainThread,@"UI on main");
     [self.shakeMonitor stop]; [self.timer invalidate]; self.timer=nil;
     CSCloseFriendSnapshot *snapshot=CSCloseFriendCurrentSnapshot();
@@ -154,13 +154,19 @@ static BOOL CSKeychainRemove(NSString *account, NSString *kind, NSError **error)
         [self.runtime lock]; self.lastRevealed=NO;
         [self cancelBiometricAuthentication]; self.authenticating=NO; self.passwordFallbackReason=nil;
         if(sensitive) [self returnToChatListIfNeeded];
+        // The epoch already hides stale policy. Publish after loading the new
+        // account so observers only rebuild for the final state of this handoff.
+        if(refreshAccount) [self refreshAccount];
         // Complete policy publication in this lifecycle callback rather than
         // deferring past snapshot preparation. The queued coalescer becomes a no-op.
         [self flushPolicyRefresh];
-        for(UIWindow *window in [self windows]) if(!window.hidden) [window layoutIfNeeded];
+        if(!refreshAccount || sensitive) {
+            for(UIWindow *window in [self windows]) if(!window.hidden) [window layoutIfNeeded];
+        }
         if(!self.backgroundCoverRequired && UIApplication.sharedApplication.applicationState==UIApplicationStateActive) [self uncover];
     }];
 }
+- (void)lockAndReturnToSafePage { [self lockAndReturnToSafePageRefreshingAccount:NO]; }
 - (void)start {
     NSAssert(NSThread.isMainThread,@"UI on main"); if(self.started)return; self.started=YES;
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
@@ -233,7 +239,7 @@ static BOOL CSKeychainRemove(NSString *account, NSString *kind, NSError **error)
     [self flushPolicyRefresh];
     [self uncover];
 }
-- (void)accountChanged:(NSNotification *)note { [self lockAndReturnToSafePage]; [self refreshAccount]; }
+- (void)accountChanged:(NSNotification *)note { [self lockAndReturnToSafePageRefreshingAccount:YES]; }
 - (void)refreshAccount {
     NSAssert(NSThread.isMainThread,@"Account service on main");
     NSUInteger epoch=CSBackupAccountEpoch(); BOOL suspended=CSBackupAccountIsSuspended(); NSString *account=@"";

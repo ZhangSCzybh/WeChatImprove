@@ -7,7 +7,7 @@ typedef NS_ENUM(NSUInteger, CSCloseFriendSurface) {
     CSCloseFriendSurfaceSession, CSCloseFriendSurfaceContact, CSCloseFriendSurfaceForward,
     CSCloseFriendSurfaceTag, CSCloseFriendSurfaceSearch, CSCloseFriendSurfaceTimeline,
     CSCloseFriendSurfaceInteraction, CSCloseFriendSurfaceStatus, CSCloseFriendSurfaceProfile,
-    CSCloseFriendSurfaceScheduledTasks, CSCloseFriendSurfaceAIReply
+    CSCloseFriendSurfaceScheduledTasks, CSCloseFriendSurfaceAIReply, CSCloseFriendSurfaceMessageStatistics
 };
 FOUNDATION_EXPORT NSDictionary *CSCloseFriendDefaultOptions(void);
 /// Rejects unknown fields, malformed booleans, invalid names and oversized profiles. Returns a deep immutable value.

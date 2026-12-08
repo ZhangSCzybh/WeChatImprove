@@ -703,6 +703,9 @@ static void CSSettingsAfterDismissingSheet(UIAlertController *sheet,void (^compl
 }
 @end
 
+@interface CSMessageStatisticsViewController : UIViewController @end
+@implementation CSMessageStatisticsViewController @end
+
 static BOOL CSQuickFailure(UIViewController *source, NSString *message);
 // Production main-queue turns stay real. Only delayed observation is held in
 // memory so lifecycle and timeout boundaries can advance without wall-clock waits.
@@ -1802,14 +1805,27 @@ static void VerifyPluginRoutes(void) {
         "finishing privacy-sheet dismissal resumes a single real home presentation and releases its request");
     quickFailureMessage=nil;
 }
+static void VerifyMessageStatisticsChatRoutes(void) {
+    UIWindow *window=[UIWindow new];
+    window.windowScene=[UIWindowScene new];
+    UIViewController *home=RouteSource(window);
+    UINavigationController *navigation=home.navigationController;
+    BaseMsgContentViewController *chat=[BaseMsgContentViewController new];
+    chat.contactThrows=YES;
+    [navigation pushViewController:chat animated:NO];
+    Check([CSQuickPanelActionRouter performActionWithIdentifier:@"message_statistics" fromViewController:chat] &&
+        [navigation.topViewController isKindOfClass:CSMessageStatisticsViewController.class] &&
+        !objc_getAssociatedObject(window,&CSQuickRouteRequestKey),
+        "chat shortcut opens statistics settings without reading the chat contact and releases its route lock");
+}
 static void VerifyPublicDispatch(void) {
     NSDictionary *pages=@{@"scan":@"CameraScanViewController",@"wallet":@"WCPayMainViewControllerV2",@"moments":@"WCTimeLineViewController",
         @"my_qrcode":@"CameraQRCodeListViewController",@"favorites":@"MyFavoritesViewController",@"profile":@"SettingMyProfileViewController",@"add_friend":@"AddFriendEntryViewController",@"emoji_store":@"MMEmotionStoreViewController",@"chat_background":@"ChatBackgroundEntranceViewController"};
     for (NSString *name in pages.allValues) if (!NSClassFromString(name)) {
         Class cls=objc_allocateClassPair(UIViewController.class,name.UTF8String,0); objc_registerClassPair(cls);
     }
-    NSSet *expected=[NSSet setWithArray:@[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search"]];
-    Check(QuickPreferenceIDs().count==21 && [[NSSet setWithArray:QuickPreferenceIDs()] isEqual:expected],"all 21 production preference identifiers agree with the router dispatch contract");
+    NSSet *expected=[NSSet setWithArray:@[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search",@"message_statistics"]];
+    Check(QuickPreferenceIDs().count==22 && [[NSSet setWithArray:QuickPreferenceIDs()] isEqual:expected],"all 22 production preference identifiers agree with the router dispatch contract");
     UIWindow *window=[UIWindow new]; window.windowScene=[UIWindowScene new];
     CContactMgr *contacts=[CContactMgr new]; contacts.fileContact=Contact(@"filehelper");
     MMMsgLogicManager *messages=[MMMsgLogicManager new]; QuickServiceCenter *center=[QuickServiceCenter new];
@@ -1850,6 +1866,7 @@ static void VerifyPublicDispatch(void) {
         else if ([identifier isEqual:@"switch_account"]) routed=quickSettingShowCalls==oldSettingShowCalls+1 && quickSettingGotoCalls==oldSettingGotoCalls+1 && [source.navigationController.topViewController isKindOfClass:WCAccountLoginUsersViewController.class];
         else if ([identifier isEqual:@"plugin_home"]) routed=PluginHomePresented(source);
         else if ([identifier isEqual:@"panel_settings"]) routed=[source.navigationController.topViewController isKindOfClass:CSQuickPanelSettingsViewController.class];
+        else if ([identifier isEqual:@"message_statistics"]) routed=[source.navigationController.topViewController isKindOfClass:CSMessageStatisticsViewController.class];
         Check(routed && !quickFailureMessage && !objc_getAssociatedObject(window,&CSQuickRouteRequestKey),[[NSString stringWithFormat:@"public identifier %@ reaches its intended route and releases the request lock",identifier] UTF8String]);
     }
     UIViewController *source=RouteSource(window);
@@ -2023,6 +2040,7 @@ int main(void) { @autoreleasepool {
     VerifyCreateNoteAndFavorites();
     VerifySwitchAccountRoutes();
     VerifyPluginRoutes();
+    VerifyMessageStatisticsChatRoutes();
     VerifyPublicDispatch();
     printf("Quick panel router: %lu checks passed.\n",(unsigned long)checks);
 } return 0; }

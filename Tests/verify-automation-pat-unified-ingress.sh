@@ -23,7 +23,7 @@ assert fixture.count('int main(int argc,const char **argv)')==1
 PY
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
  -Wno-incomplete-implementation -Wno-unused-function -ITests/AIDetailUIKit -ITests -IControllers -IHeaders -I"$test_dir" -framework Foundation \
- Controllers/CSAutomationStore.m Controllers/CSAutomationManager.m Controllers/CSBackgroundSyncBudget.m "$test_dir/EventAdapterUnderTest.m" \
+ Controllers/CSAutomationStore.m Controllers/CSAutomationManager.m Controllers/CSBackgroundSyncBudget.m Controllers/CSMessageStatisticsCommand.m "$test_dir/EventAdapterUnderTest.m" \
  "$test_dir/NativeDispatchUnderTest.m" "$test_dir/AutomationIngressUnderTest.m" \
  Tests/AutomationPatUnifiedIngressTests.m -o "$test_dir/tests"
 CS_AUTOMATION_TEST_ROOT="$test_dir/resources" "$test_dir/tests" "$test_dir/resources"

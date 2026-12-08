@@ -8,7 +8,7 @@ typedef struct { CGFloat top,leading,bottom,trailing; } NSDirectionalEdgeInsets;
 static const NSDirectionalEdgeInsets NSDirectionalEdgeInsetsZero={0,0,0,0};
 typedef NSUInteger UIAccessibilityTraits;
 static const UIAccessibilityTraits UIAccessibilityTraitButton=1;
-typedef NS_ENUM(NSInteger, UIViewContentMode) { UIViewContentModeScaleToFill, UIViewContentModeScaleAspectFit };
+typedef NS_ENUM(NSInteger, UIViewContentMode) { UIViewContentModeScaleToFill, UIViewContentModeScaleAspectFit, UIViewContentModeCenter=4 };
 typedef NS_ENUM(NSInteger, UIUserInterfaceLayoutDirection) { UIUserInterfaceLayoutDirectionLeftToRight, UIUserInterfaceLayoutDirectionRightToLeft };
 typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleUnspecified,UIUserInterfaceStyleLight,UIUserInterfaceStyleDark };
 typedef NS_ENUM(NSInteger, UIImpactFeedbackStyle) { UIImpactFeedbackStyleLight,UIImpactFeedbackStyleMedium,UIImpactFeedbackStyleHeavy,UIImpactFeedbackStyleSoft };
@@ -21,7 +21,9 @@ typedef NS_OPTIONS(NSUInteger, UIControlEvents) {
     UIControlEventTouchCancel=1<<8,
     UIControlEventAllEvents=0xFFFFFFFFU,
 };
-typedef NS_OPTIONS(NSUInteger, UIControlState) { UIControlStateNormal=0, UIControlStateSelected=1<<2 };
+typedef NS_OPTIONS(NSUInteger, UIControlState) {
+    UIControlStateNormal=0, UIControlStateHighlighted=1<<0, UIControlStateDisabled=1<<1, UIControlStateSelected=1<<2
+};
 typedef NS_ENUM(NSInteger, UITabBarItemPositioning) { UITabBarItemPositioningAutomatic,UITabBarItemPositioningFill,UITabBarItemPositioningCentered };
 static const UIEdgeInsets UIEdgeInsetsZero={0,0,0,0};
 typedef NS_OPTIONS(NSUInteger, UIViewAnimationOptions) {
@@ -144,9 +146,11 @@ typedef NS_ENUM(NSInteger, UITouchPhase) { UITouchPhaseBegan, UITouchPhaseMoved,
 @property(nonatomic,copy) NSSet<UITouch *> *allTouches;
 - (NSSet<UITouch *> *)touchesForView:(UIView *)view;
 @end
+#ifndef CS_INPUT_GESTURE_RUNTIME_TEST
 @interface UIGestureRecognizer : NSObject
 @property(nonatomic) BOOL enabled;
 @end
+#endif
 typedef NS_ENUM(NSInteger, UIImageRenderingMode) { UIImageRenderingModeAutomatic,UIImageRenderingModeAlwaysOriginal,UIImageRenderingModeAlwaysTemplate };
 @interface UIImage : NSObject
 @property(nonatomic,copy) NSString *path;
@@ -180,6 +184,7 @@ typedef NS_ENUM(NSInteger, UIImageRenderingMode) { UIImageRenderingModeAutomatic
 @end
 @interface UIFont : NSObject
 @property(nonatomic) CGFloat lineHeight;
+@property(nonatomic) BOOL testBold;
 @end
 @interface UILabel : UIView
 @property(nonatomic,strong) UIFont *font;
@@ -208,7 +213,22 @@ typedef NS_ENUM(NSInteger, UIButtonConfigurationCornerStyle) {
 @end
 @interface UIButton : UIControl
 @property(nonatomic,strong) UIButtonConfiguration *configuration;
+@property(nonatomic,getter=isHighlighted) BOOL highlighted;
+@property(nonatomic,readonly) UIControlState state;
+@property(nonatomic,readonly) UIImageView *imageView;
+@property(nonatomic,readonly) UIImage *currentImage;
+@property(nonatomic,readonly) UIImage *currentBackgroundImage;
+@property(nonatomic,readonly) NSString *currentTitle;
+@property(nonatomic,readonly) NSAttributedString *currentAttributedTitle;
 + (instancetype)buttonWithType:(UIButtonType)type;
+- (void)setImage:(UIImage *)image forState:(UIControlState)state;
+- (UIImage *)imageForState:(UIControlState)state;
+- (void)setTitle:(NSString *)title forState:(UIControlState)state;
+- (NSString *)titleForState:(UIControlState)state;
+- (void)setAttributedTitle:(NSAttributedString *)title forState:(UIControlState)state;
+- (NSAttributedString *)attributedTitleForState:(UIControlState)state;
+- (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state;
+- (UIImage *)backgroundImageForState:(UIControlState)state;
 @end
 @interface UITabBarItem : NSObject
 @property(nonatomic,copy) NSString *title,*badgeValue,*accessibilityLabel,*accessibilityHint,*accessibilityValue,*accessibilityIdentifier;

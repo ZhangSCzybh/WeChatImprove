@@ -15,7 +15,7 @@ static void SessionLifecycleRestoreTests(void) {
         UITableViewCell *first=Cell(table,0,0),*last=Cell(table,1,0);
         first.contentView.traitCollection.userInterfaceStyle=style;last.contentView.traitCollection.userInterfaceStyle=style;
         CSListCornerSessionDecorate(first,table,first.path,owner);CSListCornerSessionDecorate(last,table,last.path,owner);
-        UIView *gap=CSListCornerSectionView(owner,table,nil,0,CSListCornerPageSession,NO);[table addSubview:gap];CGRect gapFrame=gap.frame;
+        UIView *gap=CSListCornerSectionView(owner,table,nil,1,CSListCornerPageSession,NO);[table addSubview:gap];CGRect gapFrame=gap.frame;
         HookSessionViewportLayout(owner,^{});
         UIColor *canvas=dark.boolValue ? UIColor.blackColor : CSListCornerCanvasColor(),*wrong=dark.boolValue ? UIColor.whiteColor : UIColor.blackColor;
         for(NSUInteger cycle=0;cycle<2;cycle++) {
@@ -93,7 +93,76 @@ static void SessionRestoreBoundaryTests(void) {
     Check([table.backgroundColor isEqual:UIColor.blackColor],@"offscreen table waits for own appearance or layout");
     table.window=[UIWindow new];HookSessionTableLayout(table,^{});
     Check([table.backgroundColor isEqual:CSListCornerCanvasColor()],@"offscreen pending restore completes on reattachment layout");
+    Check(table.visibleCellReads==0 && search.visibleCellReads==0,@"layout and foreground restore never ask UIKit to materialize visible cells");
     Configure();
+}
+
+static void SessionAttachedCellTests(void) {
+    Configure();
+    UITableView *table=Table();
+    id owner=Owner(CSListCornerPageSession,table);
+    table.window=[UIWindow new];
+    UITableViewCell *cell=Cell(table,0,0);
+    CSListCornerSessionDecorate(cell,table,cell.path,owner);
+    UIView *wrapper=View(UIView.class,table.bounds);
+    [table addSubview:wrapper];
+    [wrapper addSubview:cell];
+
+    UITableView *nested=Table();
+    id nestedOwner=Owner(CSListCornerPageSession,nested);
+    nested.window=table.window;
+    [wrapper addSubview:nested];
+    UITableViewCell *nestedCell=Cell(nested,0,0);
+    CSListCornerSessionDecorate(nestedCell,nested,nestedCell.path,nestedOwner);
+
+    HookSessionViewportLayout(owner,^{});
+    HookSessionTableLayout(table,^{
+        cell.contentView.frame=CGRectMake(0,0,390,84);
+        nestedCell.contentView.frame=CGRectMake(0,0,390,92);
+    });
+    Check(Background(cell).frame.size.height==84,@"post-layout repair reaches an attached cell inside the native wrapper");
+    Check(Background(nestedCell).frame.size.height==60,@"post-layout repair stops at a separately owned nested table");
+    Check(table.visibleCellReads==0 && nested.visibleCellReads==0,@"wrapped cells are repaired without a visible-cell query");
+}
+
+@interface ListOwnerProbeTable : UITableView
+@property(nonatomic) NSUInteger responderReads;
+@end
+@implementation ListOwnerProbeTable
+- (id)nextResponder {
+    self.responderReads++;
+    return [super nextResponder];
+}
+@end
+
+@interface ListSelectionProbeCell : UITableViewCell
+@property(nonatomic,strong) UIView *selectedBackgroundView;
+@end
+@implementation ListSelectionProbeCell @end
+
+static void SharedCellLayoutScopeTests(void) {
+    Configure();
+    ListOwnerProbeTable *session=[[ListOwnerProbeTable alloc] initWithFrame:CGRectMake(0,0,390,700)];
+    Owner(CSListCornerPageSession,session);
+    UITableViewCell *cell=Cell(session,0,0);
+    UIView *line=View(UIView.class,CGRectMake(0,59.5,390,.5));
+    [cell.contentView addSubview:line];
+    HookMMTableViewCellLayout(cell);
+    Check(session.responderReads<=1 && !line.hidden && session.queries==0,@"shared cell layout excludes the session page after one ownership check");
+
+    UITableView *discover=Table();
+    Owner(CSListCornerPageDiscover,discover);
+    ListSelectionProbeCell *selection=[[ListSelectionProbeCell alloc] initWithFrame:cell.frame];
+    selection.path=Path(0,0);
+    selection.contentView.frame=selection.bounds;
+    selection.selectedBackgroundView=View(UIView.class,selection.bounds);
+    [selection addSubview:selection.selectedBackgroundView];
+    [discover addSubview:selection];
+    HookMMTableViewCellLayout(selection);
+    Check(selection.selectedBackgroundView.layer.mask!=nil,@"Discover cell fills only its rounded selection surface");
+    [session addSubview:selection];
+    HookMMTableViewCellLayout(selection);
+    Check(selection.selectedBackgroundView.layer.mask==nil,@"reuse on the session page releases the plugin selection mask");
 }
 
 @interface RestoreHookedTable : UITableView
@@ -117,7 +186,7 @@ static void SessionRestorePaintTests(void) {
     table.backgroundColor=UIColor.blackColor;
     UIView *replacement=View(UIView.class,table.bounds);replacement.backgroundColor=UIColor.blackColor;table.backgroundView=replacement;
     Check(table.paintCalls-count<8 && [table.backgroundColor isEqual:CSListCornerCanvasColor()] && [replacement.backgroundColor isEqual:CSListCornerCanvasColor()],@"real hooked setter recursion is bounded and original background identity is retained");
-    UIView *normal=CSListCornerSectionView(owner,table,nil,1,CSListCornerPageSession,NO);[table addSubview:normal];
+    UIView *normal=CSListCornerSectionView(owner,table,nil,2,CSListCornerPageSession,NO);[table addSubview:normal];
     UIColor *custom=[UIColor colorWithRed:.2 green:.3 blue:.4 alpha:.5];
     [FixtureConfiguration saveColor:custom redKey:kNormalSessionTopMarginLightBgColorRedKey greenKey:kNormalSessionTopMarginLightBgColorGreenKey blueKey:kNormalSessionTopMarginLightBgColorBlueKey alphaKey:kNormalSessionTopMarginLightBgColorAlphaKey];
     RestorePost(UIApplicationWillResignActiveNotification,nil);RestorePost(UIApplicationDidBecomeActiveNotification,nil);

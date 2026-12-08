@@ -10,6 +10,7 @@
 #import "CSGroupNativeBridge.h"
 #import "CSGroupNativeModel.h"
 #import "CSGroupNativeSessionCoordinator.h"
+#import "CSListCornerPageContext.h"
 #import "WESessionTabContainerView.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -81,6 +82,8 @@ static BOOL Option(NSString *suffix) {
 @property (nonatomic, copy) NSString *swipeAccount;
 @property (nonatomic, copy) NSIndexPath *swipeDisplayPath;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *,CSGroupTableProxy *> *proxies;
+@property (nonatomic, strong) NSMutableSet<CSGroupTableProxy *> *delegatePublicationCandidates;
+@property (nonatomic) NSUInteger delegatePublicationDepth;
 @property (nonatomic, strong) NSMutableDictionary<NSString *,NSDictionary *> *anchors;
 @property (nonatomic, strong) NSMutableArray *completions;
 @property (nonatomic, copy) NSArray<WESessionTabItem *> *displayedTabs;
@@ -173,6 +176,7 @@ static BOOL Option(NSString *suffix) {
 - (void)cancelScheduledRefresh;
 @property (nonatomic) BOOL nativePresentation, scheduled, dirty, searching;
 @property (nonatomic) BOOL snapshotRetryAttempted;
+@property (nonatomic) NSUInteger privacyPolicyGeneration,privacyNotificationDepth;
 @property (nonatomic) NSUInteger snapshotRetryGeneration;
 @property (nonatomic, readwrite) BOOL publishing;
 @property (atomic, readwrite) NSUInteger changeDepth;
@@ -186,38 +190,144 @@ static BOOL Option(NSString *suffix) {
 @property (nonatomic, weak) id target;
 @property (nonatomic, strong) NSMutableDictionary<NSString *,NSMethodSignature *> *signatures;
 @end
+
+typedef NS_ENUM(NSUInteger, CSGroupProxyCallKind) {
+    CSGroupProxyCapability, CSGroupProxyProtocol, CSGroupProxySignature, CSGroupProxyForwarding
+};
+typedef struct CSGroupProxyCall {
+    const void *proxy;
+    const void *key;
+    CSGroupProxyCallKind kind;
+    struct CSGroupProxyCall *previous;
+} CSGroupProxyCall;
+static _Thread_local CSGroupProxyCall *CSGroupCurrentProxyCall;
+
+static BOOL CSGroupEnterProxyCall(CSGroupProxyCall *call, CSGroupTableProxy *proxy,
+                                  const void *key, CSGroupProxyCallKind kind) {
+    const void *identity=(__bridge const void *)proxy;
+    for (CSGroupProxyCall *active=CSGroupCurrentProxyCall; active; active=active->previous)
+        if (active->proxy==identity && active->key==key && active->kind==kind) return NO;
+    *call=(CSGroupProxyCall){identity,key,kind,CSGroupCurrentProxyCall};
+    CSGroupCurrentProxyCall=call;
+    return YES;
+}
+
 @implementation CSGroupTableProxy
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    (void)table; return [self.adapter cellForDisplayPath:path target:self.target];
+    (void)table;
+    CSGroupProxyCall call;
+    if (!CSGroupEnterProxyCall(&call,self,_cmd,CSGroupProxyForwarding)) return nil;
+    @try { return [self.adapter cellForDisplayPath:path target:self.target]; }
+    @finally { CSGroupCurrentProxyCall=call.previous; }
 }
 - (BOOL)respondsToSelector:(SEL)selector {
     if ([super respondsToSelector:selector]) return YES;
     if (self.adapter.isActive && !CSGroupUsesNativeIndices(self.adapter.table) && !CSGroupInvocationIsSupported(selector)) return NO;
     id target=self.target;
-    BOOL responds=[target respondsToSelector:selector];
-    // UITableView caches optional delegate capabilities. Animation completion
-    // can arrive after the weak native owner has gone away or been replaced.
-    if (responds) {
-        NSMethodSignature *signature=[target methodSignatureForSelector:selector];
-        if (signature) {
-            if (!self.signatures) self.signatures=[NSMutableDictionary dictionary];
-            self.signatures[NSStringFromSelector(selector)]=signature;
+    CSGroupProxyCall call;
+    if (!target || !CSGroupEnterProxyCall(&call,self,selector,CSGroupProxyCapability)) return NO;
+    @try {
+        BOOL responds=[target respondsToSelector:selector];
+        // UITableView can retain the callback capability after a weak target leaves.
+        if (responds) {
+            NSMethodSignature *signature=[target methodSignatureForSelector:selector];
+            if (signature) {
+                if (!self.signatures) self.signatures=[NSMutableDictionary dictionary];
+                self.signatures[NSStringFromSelector(selector)]=signature;
+            }
         }
-    }
-    return responds;
+        return responds;
+    } @finally { CSGroupCurrentProxyCall=call.previous; }
 }
-- (BOOL)conformsToProtocol:(Protocol *)protocol { return [self.target conformsToProtocol:protocol] || [super conformsToProtocol:protocol]; }
+- (BOOL)conformsToProtocol:(Protocol *)protocol {
+    if ([super conformsToProtocol:protocol]) return YES;
+    id target=self.target;
+    CSGroupProxyCall call;
+    if (!target || !CSGroupEnterProxyCall(&call,self,(__bridge const void *)protocol,CSGroupProxyProtocol)) return NO;
+    @try { return [target conformsToProtocol:protocol]; }
+    @finally { CSGroupCurrentProxyCall=call.previous; }
+}
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
-    return [self.target methodSignatureForSelector:selector] ?: self.signatures[NSStringFromSelector(selector)] ?: [super methodSignatureForSelector:selector];
+    NSMethodSignature *own=[super methodSignatureForSelector:selector];
+    if (own) return own;
+    NSMethodSignature *cached=self.signatures[NSStringFromSelector(selector)];
+    id target=self.target;
+    CSGroupProxyCall call;
+    if (!target || !CSGroupEnterProxyCall(&call,self,selector,CSGroupProxySignature)) return cached;
+    @try { return [target methodSignatureForSelector:selector] ?: cached; }
+    @finally { CSGroupCurrentProxyCall=call.previous; }
 }
 - (void)forwardInvocation:(NSInvocation *)invocation {
     NSUInteger length=invocation.methodSignature.methodReturnLength;
     if (length) { void *zero=calloc(1,length); [invocation setReturnValue:zero]; free(zero); }
     id target=self.target;
     CSGroupListAdapter *adapter=self.adapter;
-    if (adapter && [target respondsToSelector:invocation.selector]) [adapter forwardInvocation:invocation target:target];
+    SEL selector=invocation.selector;
+    CSGroupProxyCall call;
+    if (!adapter || !target || !CSGroupEnterProxyCall(&call,self,selector,CSGroupProxyForwarding)) return;
+    @try {
+        if ([target respondsToSelector:selector]) [adapter forwardInvocation:invocation target:target];
+    } @finally { CSGroupCurrentProxyCall=call.previous; }
 }
 @end
+
+static Method CSGroupObjectGetter(id object, SEL selector) {
+    Method method=class_getInstanceMethod(object_getClass(object),selector);
+    if (!method || method_getNumberOfArguments(method)!=2) return NULL;
+    char result[16]={0};
+    method_getReturnType(method,result,sizeof(result));
+    return result[0]=='@' && result[1]=='\0' ? method : NULL;
+}
+
+BOOL CSGroupUsesExternalTableDelegate(UITableView *table) {
+    Class hostTable=NSClassFromString(@"MMTableView");
+    SEL getter=NSSelectorFromString(@"externalTableDelegate");
+    return hostTable && [table isKindOfClass:hostTable] && CSGroupObjectGetter(table,getter);
+}
+
+static id CSGroupLogicalTableDelegate(UITableView *table) {
+    if (!CSGroupUsesExternalTableDelegate(table)) return table.delegate;
+    return ((id(*)(id,SEL))objc_msgSend)(table,NSSelectorFromString(@"externalTableDelegate"));
+}
+
+static BOOL CSGroupObjectHasClass(id object, Class expected) {
+    if (!expected) return NO;
+    Class cls=object_getClass(object);
+    for (NSUInteger depth=0; cls && depth<32; depth++,cls=class_getSuperclass(cls))
+        if (cls==expected) return YES;
+    return NO;
+}
+
+static id CSGroupUnwrapTableProxy(id target, BOOL delegateRole) {
+    Class hostWrapper=delegateRole ? NSClassFromString(@"MMTableViewOverridingDelegate") : Nil;
+    for (NSUInteger depth=0; target && depth<16; depth++) {
+        if (CSGroupObjectHasClass(target,CSGroupTableProxy.class)) {
+            target=((CSGroupTableProxy *)target).target;
+        } else if (CSGroupObjectHasClass(target,hostWrapper)) {
+            SEL getter=NSSelectorFromString(@"target");
+            if (!CSGroupObjectGetter(target,getter)) return nil;
+            target=((id(*)(id,SEL))objc_msgSend)(target,getter);
+        } else {
+            return target;
+        }
+    }
+    return nil;
+}
+
+// UIKit's installed chain is authoritative after a reentrant host setter.
+// externalTableDelegate may temporarily describe a different native wrapper.
+static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
+    id object=table.delegate;
+    Class wrapper=NSClassFromString(@"MMTableViewOverridingDelegate");
+    for (NSUInteger depth=0; object && depth<16; depth++) {
+        if (CSGroupObjectHasClass(object,CSGroupTableProxy.class)) return object;
+        if (!CSGroupObjectHasClass(object,wrapper)) return nil;
+        SEL getter=NSSelectorFromString(@"target");
+        if (!CSGroupObjectGetter(object,getter)) return nil;
+        object=((id(*)(id,SEL))objc_msgSend)(object,getter);
+    }
+    return nil;
+}
 
 @implementation CSGroupListAdapter
 - (void)dealloc {
@@ -257,6 +367,11 @@ static BOOL Option(NSString *suffix) {
     }
     [adapter requestTabBadgeSourceRefresh];
     if (adapter.presentationSuspended || !CSGroupApplicationActive()) { adapter.dirty=YES; return; }
+    if ((!adapter.preferences && !adapter.publishedTabID.length) || adapter.privacyRefreshPending) {
+        adapter.dirty=YES;
+        [adapter scheduleRefresh];
+        return;
+    }
     // Appearance is not a data change. Repeated reload/anchor restoration here
     // competes with WeChat's own search/task-bar inset and offset restoration.
     NSString *account=CSGroupCurrentAccountID();
@@ -311,7 +426,10 @@ static BOOL Option(NSString *suffix) {
     // The host has completed viewDidAppear. Dirty/privacy-held geometry waits
     // for the existing publication/layout callbacks instead of polling.
     if (!adapter.dirty && !adapter.publishing && !adapter.changeDepth && !adapter.presentationSuspended &&
-        !CSCloseFriendCurrentSnapshot().blocked) [adapter.table layoutIfNeeded];
+        !adapter.privacyRefreshPending && !CSCloseFriendCurrentSnapshot().blocked) {
+        if (adapter.presentationViewport) [adapter.table layoutIfNeeded];
+        else [adapter.table setNeedsLayout];
+    }
     [adapter restorePendingViewport];
 }
 - (void)finishSuspendedBatches {
@@ -588,26 +706,38 @@ static BOOL Option(NSString *suffix) {
     for (CSGroupListAdapter *adapter in Adapters().allObjects) {
         // Preserve the header and ordinary rows even if the native model is in a
         // transaction. Redact sensitive rows before attempting the safe publication.
-        [adapter cancelPageTransition];
         adapter.privacyRefreshPending=YES; adapter.dirty=YES;
-        [adapter shieldVisiblePrivateRows];
-        [adapter cancelScheduledRefresh]; [adapter invalidateNativeSnapshot];
-        @synchronized (adapter) { adapter.pendingChanges|=CSGroupChangeUnknown; }
+        adapter.sessionLayoutHeld=YES;
+        adapter.privacyPolicyGeneration++;
+        adapter.privacyNotificationDepth++;
+        @try {
+            [adapter cancelPageTransition];
+            [adapter shieldVisiblePrivateRows];
+            [adapter invalidateNativeSnapshot];
+            @synchronized (adapter) { adapter.pendingChanges|=CSGroupChangeUnknown; }
+        } @finally { adapter.privacyNotificationDepth--; }
         [adapter requestTabBadgeSourceRefresh];
-        [adapter refresh];
+        // Account and lifecycle notifications can arrive during host layout.
+        // Only shielding belongs to the notification's synchronous call stack.
+        [adapter scheduleRefresh];
     }
 }
 - (void)shieldVisiblePrivateRows {
     CSCloseFriendSnapshot *policy=CSCloseFriendCurrentSnapshot();
-    if (!CSGroupPrivacyActive()) return;
+    NSString *account=CSGroupCurrentAccountID();
+    id hideOption=policy.options[@"hideSessions"];
+    BOOL knownHideOption=[hideOption isKindOfClass:NSNumber.class];
+    BOOL unknown=policy.blocked || !account.length || ![policy.accountID isEqual:account] ||
+        !knownHideOption;
+    BOOL hidesSessions=knownHideOption && policy.enabled && !policy.revealed && [hideOption boolValue];
+    if (!unknown && !hidesSessions) return;
     if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-    for (UITableViewCell *cell in self.table.visibleCells) {
+    for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) {
         // Use the delivered identity, never current native indexes during mutation.
         NSDictionary *delivery=objc_getAssociatedObject(cell,&CellRowKey);
         CSGroupRow *row=delivery[@"row"];
-        BOOL unknown=policy.blocked || ![delivery[@"account"] isEqual:policy.accountID] ||
-            ![policy.accountID isEqual:CSGroupCurrentAccountID()] || !row;
-        BOOL sensitive=unknown || [policy hidesUserName:row.userName surface:CSCloseFriendSurfaceSession] ||
+        BOOL unknownRow=![delivery[@"account"] isEqual:account] || !row;
+        BOOL sensitive=unknown || unknownRow || [policy hidesUserName:row.userName surface:CSCloseFriendSurfaceSession] ||
             (row.kind==CSGroupRowKindAggregate && policy.protectedUserNames.count>0);
         if (sensitive) [self.privacyShield shieldCell:cell];
     }
@@ -638,16 +768,67 @@ static BOOL Option(NSString *suffix) {
     if (self.usesNativeSessionModel) return;
     UITableView *table=self.table; if (!table) return;
     table.dataSource=[self proxyForTarget:table.dataSource role:0];
-    table.delegate=[self proxyForTarget:table.delegate role:1];
+    id delegate=CSGroupLogicalTableDelegate(table);
+    // A retired/zeroed proxy can remain behind the host's overriding delegate.
+    // Only repair our own installed chain, at publication, after verifying the
+    // native main controller still owns this exact table. An explicit nil or a
+    // different delegate must retain its native meaning.
+    if (CSGroupObjectHasClass(delegate,CSGroupTableProxy.class) &&
+        ((CSGroupTableProxy *)delegate).adapter==self && !((CSGroupTableProxy *)delegate).target &&
+        CSListCornerOwnsTable(self.controller,table,CSListCornerPageSession)) {
+        delegate=self.proxies[@1].target ?: self.controller;
+    }
+    // The setter prepares and commits the delegate proxy once. Preparing here
+    // too would retire a proxy before the native setter has replaced it.
+    table.delegate=delegate;
     table.prefetchDataSource=[self proxyForTarget:table.prefetchDataSource role:2];
 }
 - (id)proxyForTarget:(id)target role:(NSUInteger)role {
-    if (self.usesNativeSessionModel) return [target isKindOfClass:CSGroupTableProxy.class] ? [target target] : target;
-    if ([target isKindOfClass:CSGroupTableProxy.class]) return target;
     CSGroupTableProxy *proxy=self.proxies[@(role)];
-    if (!target) { proxy.target=nil; return nil; }
-    if (!proxy) { proxy=[CSGroupTableProxy new]; proxy.adapter=self; self.proxies[@(role)]=proxy; }
+    if (!self.usesNativeSessionModel && target==proxy) return target;
+    target=CSGroupUnwrapTableProxy(target,role==1);
+    if (self.usesNativeSessionModel) return target;
+    if (!target) { if (role!=1) proxy.target=nil; return nil; }
+    // MMTableView skips the UIKit delegate setter when the logical pointer
+    // matches. A replacement must make UIKit recompute optional callbacks.
+    if (!proxy || (role==1 && proxy.target!=target)) {
+        CSGroupTableProxy *previous=proxy;
+        proxy=[CSGroupTableProxy new];
+        proxy.adapter=self;
+        proxy.signatures=[previous.signatures mutableCopy];
+        if (role!=1) previous.target=nil;
+        self.proxies[@(role)]=proxy;
+    }
     proxy.target=target; return proxy;
+}
+- (void)setDelegateTarget:(id)target usingSetter:(void (^)(id))setter {
+    if (!self.delegatePublicationDepth) self.delegatePublicationCandidates=[NSMutableSet set];
+    self.delegatePublicationDepth++;
+    @try {
+        CSGroupTableProxy *previous=self.proxies[@1];
+        if (previous) [self.delegatePublicationCandidates addObject:previous];
+        CSGroupTableProxy *physical=CSGroupInstalledDelegateProxy(self.table);
+        if (physical.adapter==self) [self.delegatePublicationCandidates addObject:physical];
+        id prepared=[self proxyForTarget:target role:1];
+        if (CSGroupObjectHasClass(prepared,CSGroupTableProxy.class) && ((CSGroupTableProxy *)prepared).adapter==self)
+            [self.delegatePublicationCandidates addObject:prepared];
+        setter(prepared);
+    }
+    @finally {
+        self.delegatePublicationDepth--;
+        if (!self.delegatePublicationDepth) {
+            // An inner setter may finish before the outer one publishes its
+            // prepared proxy. Keep every candidate alive until the outermost
+            // setter finishes, then commit the actual UIKit chain once.
+            NSSet<CSGroupTableProxy *> *candidates=self.delegatePublicationCandidates;
+            self.delegatePublicationCandidates=nil;
+            CSGroupTableProxy *installed=CSGroupInstalledDelegateProxy(self.table);
+            if (installed.adapter==self) self.proxies[@1]=installed;
+            else [self.proxies removeObjectForKey:@1];
+            for (CSGroupTableProxy *candidate in candidates)
+                if (candidate!=installed) candidate.target=nil;
+        }
+    }
 }
 - (void)detach {
     [self cancelPageTransition];
@@ -664,7 +845,8 @@ static BOOL Option(NSString *suffix) {
     [self publishHeader:self.nativeHeader]; [self.chrome removeFromSuperview]; [self.chrome removeGestureRecognizer:self.pan]; [self.listPan.view removeGestureRecognizer:self.listPan];
     objc_setAssociatedObject(table,&AdapterKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (table.dataSource==self.proxies[@0]) table.dataSource=self.proxies[@0].target;
-    if (table.delegate==self.proxies[@1]) table.delegate=self.proxies[@1].target;
+    CSGroupTableProxy *delegateProxy=self.proxies[@1];
+    if (delegateProxy && CSGroupInstalledDelegateProxy(table)==delegateProxy) table.delegate=delegateProxy.target;
     if (table.prefetchDataSource==self.proxies[@2]) table.prefetchDataSource=self.proxies[@2].target;
     table.decelerationRate=self.baselineDeceleration;
     for (void (^completion)(BOOL) in self.completions) completion(NO);
@@ -809,17 +991,20 @@ static BOOL Option(NSString *suffix) {
             if (coordinator.boundary) self.nativeBoundaryHeld=YES;
             self.sessionLayoutHeld=YES;
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-            for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+            // The table may still have pending cells. Querying UIKit here can start
+            // a native layout inside the very path that is withholding it.
+            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             if (!self.publishing && !coordinator.boundary) [self requestRefresh];
             return;
         }
     }
     CSCloseFriendSnapshot *policy=CSCloseFriendCurrentSnapshot();
+    BOOL awaitingPrivacyPublication=self.privacyNotificationDepth || (self.privacyRefreshPending && !self.publishing);
     BOOL privacy=policy.blocked || ![policy.options[@"hideSessions"] isKindOfClass:NSNumber.class] ||
         ![policy.accountID isEqual:CSGroupCurrentAccountID()] ||
         (policy.enabled && !policy.revealed && [policy.options[@"hideSessions"] boolValue]);
     BOOL visibilityHeld=[objc_getAssociatedObject(self,@selector(prepareForVisibility)) boolValue];
-    if (!self.isActive && !privacy && !visibilityHeld) {
+    if (!self.isActive && !privacy && !visibilityHeld && !awaitingPrivacyPublication) {
         objc_setAssociatedObject(self,@selector(performSessionListLayout:),nil,OBJC_ASSOCIATION_RETAIN);
         layout();
         self.sessionLayoutHeld=NO;
@@ -836,7 +1021,8 @@ static BOOL Option(NSString *suffix) {
     id hideOption=policy.options[@"hideSessions"];
     BOOL hideSessions=[hideOption boolValue];
     long long privacyRevision=CSGroupReadInteger(projection,@"privacyRevision",-1);
-    BOOL ready=self.isActive && (!visibilityHeld || (self.publishing && [hideOption isKindOfClass:NSNumber.class])) &&
+    BOOL ready=!self.privacyNotificationDepth && self.isActive &&
+        (!visibilityHeld || (self.publishing && [hideOption isKindOfClass:NSNumber.class])) &&
         !policy.blocked && [policy.accountID isEqual:account] &&
         projection.isValid && !retry && self.snapshotEpoch==epoch &&
         [projection.accountID isEqual:account] && privacyRevision==(long long)revision;
@@ -859,7 +1045,7 @@ static BOOL Option(NSString *suffix) {
         [self cancelPageTransition];
         self.sessionLayoutHeld=YES;
         if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-        for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
         BOOL needsRefresh=!self.privacyRefreshPending;
         self.privacyRefreshPending=YES;
         if (!policy.blocked && [policy.accountID isEqual:account]) {
@@ -889,7 +1075,7 @@ static BOOL Option(NSString *suffix) {
         [self cancelPageTransition];
         self.sessionLayoutHeld=YES;
         if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-        for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
         self.privacyRefreshPending=YES;
         if (!current.blocked && [current.accountID isEqual:CSGroupCurrentAccountID()]) {
             self.dirty=YES;
@@ -919,7 +1105,7 @@ static BOOL Option(NSString *suffix) {
     CSCloseFriendSnapshot *policy=CSCloseFriendCurrentSnapshot();
     NSString *account=CSGroupCurrentAccountID();
     NSUInteger epoch=CSCloseFriendAccountEpoch();
-    NSArray *cells=self.table.visibleCells;
+    NSArray *cells=CSListCornerAttachedCells(self.table);
     BOOL known=policy && !policy.blocked && account.length && [policy.accountID isEqual:account] &&
         [policy.options[@"hideSessions"] isKindOfClass:NSNumber.class];
     BOOL privacy=!known || (policy.enabled && !policy.revealed && [policy.options[@"hideSessions"] boolValue]);
@@ -969,12 +1155,12 @@ static BOOL Option(NSString *suffix) {
     if (![self nativeMenuState] && !self.swipeActive && !self.table.editing) return YES;
     [self beginNativeChange];
     @try {
-        __block NSArray *cells=nil;
-        CSGroupWithDisplayIndices(self.table, ^{ cells=self.table.visibleCells; });
+        UITableView *table=self.table;
         Class menuClass=NSClassFromString(@"MMBaseMultiMenuTableViewCell");
         SEL hide=NSSelectorFromString(@"setMenuOptionsViewHidden:animated:completionHandler:");
-        for (UITableViewCell *cell in cells) {
-            if (menuClass && [cell isKindOfClass:menuClass] && [cell respondsToSelector:hide])
+        for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
+            if (menuClass && [cell isKindOfClass:menuClass] && [cell respondsToSelector:hide] &&
+                CGRectIntersectsRect(table.bounds,[cell convertRect:cell.bounds toView:table]))
                 ((void(*)(id,SEL,BOOL,BOOL,id))objc_msgSend)(cell,hide,YES,NO,nil);
         }
         [self.table setEditing:NO animated:NO];
@@ -985,14 +1171,14 @@ static BOOL Option(NSString *suffix) {
 - (NSUInteger)nativeMenuState {
     // WeChat's custom row menu is independent of UITableView.editing/tracking.
     // Bit 0 blocks publication; bit 1 needs a short wake-up while motion settles.
-    if (!self.table || !self.chromeVisible || !Option(@"enabled") || self.searching) return 0;
+    UITableView *table=self.table;
+    if (!table || !self.chromeVisible || !Option(@"enabled") || self.searching) return 0;
     Class menuClass=NSClassFromString(@"MMBaseMultiMenuTableViewCell");
     if (!menuClass) return 0;
-    __block NSArray *cells=nil;
-    CSGroupWithDisplayIndices(self.table, ^{ cells=self.table.visibleCells; });
     NSUInteger state=0;
-    for (UITableViewCell *cell in cells) {
-        if (![cell isKindOfClass:menuClass]) continue;
+    for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
+        if (![cell isKindOfClass:menuClass] ||
+            !CGRectIntersectsRect(table.bounds,[cell convertRect:cell.bounds toView:table])) continue;
         NSDictionary *delivery=objc_getAssociatedObject(cell,&CellRowKey);
         if (delivery && ![delivery[@"account"] isEqual:CSGroupCurrentAccountID()]) continue;
         CSGroupRow *row=delivery[@"row"];
@@ -1079,7 +1265,7 @@ static BOOL Option(NSString *suffix) {
     [self invalidateNativeSnapshot];
     @synchronized (self) { self.pendingChanges|=CSGroupChangeUnknown; }
     if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-    for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+    for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
     [self installProxies];
     return YES;
 }
@@ -1157,6 +1343,7 @@ static BOOL Option(NSString *suffix) {
     }
     [self consumeRefreshRequest];
     self.publishing=YES; self.dirty=NO;
+    NSUInteger policyGeneration=self.privacyPolicyGeneration;
     CSGroupChangeKind changes;
     NSSet *changedUserNames;
     NSUInteger requestedRevision;
@@ -1232,7 +1419,7 @@ static BOOL Option(NSString *suffix) {
             self.projection=nil; self.projecting=YES; self.snapshotRetryAttempted=YES;
             self.sessionLayoutHeld=YES; self.privacyRefreshPending=YES;
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-            for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             // Host row counts may settle after its source rebuild. Retry this
             // UI boundary finitely; our own rebuild notification cannot renew it.
             self.dirty=NO;
@@ -1276,19 +1463,20 @@ static BOOL Option(NSString *suffix) {
             ![publicationPolicy.accountID isEqual:account] || ![account isEqual:CSGroupCurrentAccountID()]) {
             self.privacyRefreshPending=YES;self.dirty=YES;
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-            for (UITableViewCell *cell in self.table.visibleCells) [self.privacyShield shieldCell:cell];
+            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             return;
         }
-        [self.privacyShield prepareForPublication];
+        if (previouslyProjecting && !self.sessionLayoutHeld) [self.privacyShield prepareForPublication];
         [self publishNativeProjection:metadata previous:previous changes:effectiveChanges changedUserNames:effectiveNames
             previouslyProjecting:previouslyProjecting];
-        for (UITableViewCell *cell in self.table.visibleCells) {
+        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) {
             NSIndexPath *path=[self.table indexPathForCell:cell];
             if (path) [self bindNativeCell:cell atPath:path];
         }
         [self restoreViewportFromSource:sourceViewport]; [self refreshNavigationTitle]; finished=YES;
     } @finally {
         self.publishing=NO;
+        if (policyGeneration!=self.privacyPolicyGeneration) finished=NO;
         if (!finished && changes) [self mergePendingChangeOfKind:changes changedUserNames:changedUserNames];
         if (finished) {
             [self restorePendingViewport];
@@ -1322,10 +1510,16 @@ static BOOL Option(NSString *suffix) {
     }
 }
 - (void)refresh {
-    [self cancelInvalidPageTransition];
-    if (NSThread.isMainThread) [self adoptCompatibilityModelIfNeeded];
-    if (self.usesNativeSessionModel) { [self refreshNativeSessionModel]; return; }
     if (!NSThread.isMainThread) { [self requestRefresh]; return; }
+    if (self.privacyNotificationDepth) { self.dirty=YES; return; }
+    [self cancelInvalidPageTransition];
+    if (!CSGroupApplicationActive() && !self.publishedTabID.length && !self.nativeActions.count) {
+        self.dirty=YES;
+        [self finishSuspendedBatches];
+        return;
+    }
+    [self adoptCompatibilityModelIfNeeded];
+    if (self.usesNativeSessionModel) { [self refreshNativeSessionModel]; return; }
     if (self.publishing) return;
     [self prepareInitialViewport];
     NSDictionary *sourceViewport=(self.presentationViewport || self.switchViewport) ? nil : [self captureViewportForTabID:self.publishedTabID];
@@ -1349,6 +1543,7 @@ static BOOL Option(NSString *suffix) {
     self.interactionDeadline=0; self.interactionAttempts=0;
     [self consumeRefreshRequest];
     self.publishing=YES; self.dirty=NO;
+    NSUInteger policyGeneration=self.privacyPolicyGeneration;
     CSGroupChangeKind changes;
     NSSet *changedUserNames;
     NSUInteger requestedRevision;
@@ -1387,8 +1582,9 @@ static BOOL Option(NSString *suffix) {
             self.projection=nil; self.identityDisplayPaths=nil; self.cachedNativeSections=nil;
             [self layout];
             if (needsReload) CSGroupWithDisplayIndices(self.table, ^{
-                [self.privacyShield prepareForPublication];
-                [self.table reloadData]; [self.table layoutIfNeeded];
+                [self.table reloadData];
+                if (self.privacyRefreshPending && !self.nativeActions.count) [self.table setNeedsLayout];
+                else [self.table layoutIfNeeded];
             });
             if (hadChrome) [self refreshNavigationTitle];
             finished=YES; return;
@@ -1444,7 +1640,7 @@ static BOOL Option(NSString *suffix) {
             [self.chrome updateUnreadCount:hidden ? 0 : count hasRedDot:!hidden && badge.redDot forTabIndex:(NSInteger)index];
         }];
         [self layout];
-        [self.privacyShield prepareForPublication];
+        if (!self.privacyRefreshPending) [self.privacyShield prepareForPublication];
         // A source getter or header layout may synchronously raise another
         // native change. Its names belong to the next batch; this publication
         // must retain the conservative complete refresh in that case.
@@ -1457,6 +1653,9 @@ static BOOL Option(NSString *suffix) {
         finished=YES;
     } @finally {
         self.publishing=NO;
+        // A new lock/account notification can arrive through UIKit during reload.
+        // Its continuation owns the new shield and must publish the new policy.
+        if (policyGeneration!=self.privacyPolicyGeneration) finished=NO;
         if (!finished && self.privacyRefreshPending) [self shieldVisiblePrivateRows];
         if (finished) {
             if (![objc_getAssociatedObject(self,@selector(prepareForVisibility)) boolValue] ||
@@ -1486,6 +1685,7 @@ static BOOL Option(NSString *suffix) {
 - (void)publishNativeProjection:(CSGroupProjection *)projection previous:(CSGroupProjection *)previous
                        changes:(CSGroupChangeKind)changes changedUserNames:(NSSet<NSString *> *)changedUserNames
            previouslyProjecting:(BOOL)previouslyProjecting {
+    BOOL deferLayout=!previouslyProjecting && !self.preparingPagePreview && !self.nativeActions.count;
     BOOL (^equal)(id,id)=^BOOL(id a,id b) { return a==b || [a isEqual:b]; };
     BOOL incremental=previouslyProjecting && self.projecting &&
         !(changes&CSGroupChangeUnknown) && projection.isValid && previous.isValid &&
@@ -1508,7 +1708,8 @@ static BOOL Option(NSString *suffix) {
         incremental=[self.table numberOfRowsInSection:(NSInteger)s]==(NSInteger)projection.sections[s].count;
     if (!incremental) {
         [self.table reloadData];
-        [self.table layoutIfNeeded];
+        if (deferLayout) [self.table setNeedsLayout];
+        else [self.table layoutIfNeeded];
         return;
     }
     NSMutableArray *reload=[NSMutableArray array];
@@ -1533,6 +1734,8 @@ static BOOL Option(NSString *suffix) {
 - (void)publishProjection:(CSGroupProjection *)projection previous:(CSGroupProjection *)previous
                   changes:(CSGroupChangeKind)changes changedUserNames:(NSSet<NSString *> *)changedUserNames
       previouslyProjecting:(BOOL)previouslyProjecting {
+    BOOL deferLayout=(self.privacyRefreshPending || !previouslyProjecting || !previous.isValid) &&
+        !self.preparingPagePreview && !self.nativeActions.count;
     BOOL (^equal)(id,id)=^BOOL(id a,id b) { return a==b || [a isEqual:b]; };
     NSString *selected=CSGroupReadObject(projection,@"selectedTabID");
     long long privacyRevision=CSGroupReadInteger(projection,@"privacyRevision",-1);
@@ -1579,7 +1782,10 @@ static BOOL Option(NSString *suffix) {
             }
             if (reload.count) { [self.table reloadRowsAtIndexPaths:reload withRowAnimation:UITableViewRowAnimationNone]; reloaded=YES; }
         }
-        if (reloaded || self.sessionLayoutHeld) [self.table layoutIfNeeded];
+        if (reloaded || self.sessionLayoutHeld) {
+            if (deferLayout) [self.table setNeedsLayout];
+            else [self.table layoutIfNeeded];
+        }
     });
 }
 - (CSGroupProjection *)projectionForSections:(NSArray *)sections tabs:(NSArray *)tabs selectedTabID:(NSString *)selected accountID:(NSString *)account {
@@ -1682,7 +1888,8 @@ static BOOL Option(NSString *suffix) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self scheduleRefresh]; }); return; }
     [self pruneNativeActions];
     if (!self.dirty && !self.nativeActions.count) return;
-    if ((!CSGroupApplicationActive() && !(self.privacyRefreshPending && CSGroupPrivacyActive())) || (self.presentationSuspended && !self.nativeActions.count)) { [self finishSuspendedBatches]; return; }
+    BOOL allowInactive=self.publishedTabID.length && self.privacyRefreshPending && CSGroupPrivacyActive();
+    if ((!CSGroupApplicationActive() && !allowInactive) || (self.presentationSuspended && !self.nativeActions.count)) { [self finishSuspendedBatches]; return; }
     if (self.changeDepth || self.publishing) return;
     BOOL coalesced=!self.privacyRefreshPending && !self.immediateRefreshPending && self.coalescingNotification && !self.nativeActions.count;
     BOOL waiting=!self.privacyRefreshPending && !self.presentationSuspended && [self refreshInteractionIsBlocking];

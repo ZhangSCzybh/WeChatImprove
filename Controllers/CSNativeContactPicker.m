@@ -14,6 +14,7 @@ static char PickerStateKey;
 @property(nonatomic,copy) NSString *account;
 @property(nonatomic,copy) BOOL (^isValid)(void);
 @property(nonatomic,copy) void (^completion)(NSArray<NSString *> *);
+@property(nonatomic,strong) UIBarButtonItem *saveItem;
 @property(nonatomic) BOOL groups, seeded, finished, revoked, singleSelection;
 - (BOOL)valid;
 - (BOOL)canFinish;
@@ -93,10 +94,30 @@ static void PickerDoneWithSender(id picker, SEL command, id sender) { PickerDone
 static void PickerCancel(id picker, SEL command) { [State(picker) finish:NO]; }
 static void PickerCancelWithSender(id picker, SEL command, id sender) { PickerCancel(picker,command); }
 
+static void PickerRefreshSaveItem(UIViewController *picker) {
+    CSNativePickerState *state=State(picker);
+    UIBarButtonItem *saveItem=state.saveItem;
+    if (!saveItem) return;
+    saveItem.enabled=[state canFinish];
+    if (picker.navigationItem.rightBarButtonItem!=saveItem) picker.navigationItem.rightBarButtonItem=saveItem;
+    picker.navigationItem.searchController.hidesNavigationBarDuringPresentation=NO;
+    if (picker.navigationController.isNavigationBarHidden)
+        [picker.navigationController setNavigationBarHidden:NO animated:NO];
+}
+
 // Capture the native implementations at registration. UIKit appearance tagging
 // can subclass the instance again during view loading; its runtime superclass
 // then points to our override, not to the native implementation.
 static IMP NativeGroupInitData, NativeGroupUpdateButton, NativeFriendUpdateButton, NativeFriendUpdatePanel;
+static IMP NativeGroupViewDidAppear, NativeFriendViewDidAppear;
+static void PickerGroupViewDidAppear(UIViewController *picker, SEL command, BOOL animated) {
+    ((void(*)(id,SEL,BOOL))NativeGroupViewDidAppear)(picker,command,animated);
+    PickerRefreshSaveItem(picker);
+}
+static void PickerFriendViewDidAppear(UIViewController *picker, SEL command, BOOL animated) {
+    ((void(*)(id,SEL,BOOL))NativeFriendViewDidAppear)(picker,command,animated);
+    PickerRefreshSaveItem(picker);
+}
 static void PickerInitData(id picker, SEL command) {
     CSNativePickerState *state=State(picker);
     NSDictionary *selection=state.seeded ? Get(picker,@"m_dicMultiSelect") : state.preselected;
@@ -110,6 +131,7 @@ static void PickerInitData(id picker, SEL command) {
 static void PickerUpdateGroupButton(UIViewController *picker, SEL command) {
     ((void(*)(id,SEL))NativeGroupUpdateButton)(picker,command);
     picker.navigationItem.rightBarButtonItem.enabled=[State(picker) canFinish]; // Multi-select settings still allow an empty list.
+    PickerRefreshSaveItem(picker);
 }
 static void PickerUpdateFriendButton(id picker, SEL command, BOOL enabled) {
     BOOL allowed=[State(picker) canFinish];
@@ -123,6 +145,7 @@ static void PickerUpdateFriendButton(id picker, SEL command, BOOL enabled) {
     if([panelButton isKindOfClass:UIControl.class])[(UIControl *)panelButton setEnabled:allowed];
     id completeButton=Get(CSGroupReadObject(picker,@"m_toolView"),@"completeButton");
     if([completeButton isKindOfClass:UIControl.class])[(UIControl *)completeButton setEnabled:allowed];
+    PickerRefreshSaveItem(picker);
 }
 static void PickerUpdateFriendPanel(id picker, SEL command) {
     ((void(*)(id,SEL))NativeFriendUpdatePanel)(picker,command);
@@ -161,6 +184,11 @@ static Class PickerClass(BOOL groups) {
         Override(cls,base,@"onCancel:",(IMP)PickerCancelWithSender,"v@:@") &&
         OverrideForwarding(cls,base,@"updateRightBarItemEnabled:",(IMP)PickerUpdateFriendButton,"v@:B",&NativeFriendUpdateButton) &&
         OverrideForwarding(cls,base,@"updatePanelBtn",(IMP)PickerUpdateFriendPanel,"v@:",&NativeFriendUpdatePanel);
+    if (ok) {
+        // Older hosts may inherit the UIKit implementation directly.
+        OverrideForwarding(cls,base,@"viewDidAppear:",groups?(IMP)PickerGroupViewDidAppear:(IMP)PickerFriendViewDidAppear,
+            "v@:B",groups?&NativeGroupViewDidAppear:&NativeFriendViewDidAppear);
+    }
     if(!ok){objc_disposeClassPair(cls);return Nil;}
     objc_registerClassPair(cls);return cls;
 }
@@ -168,7 +196,7 @@ static BOOL PickerError(NSError **error) {
     if(error)*error=[NSError errorWithDomain:@"CSNativeContactPicker" code:1 userInfo:@{NSLocalizedDescriptionKey:@"当前无法打开微信原生选择器，请返回后重试。原有名单已保留。"}];
     return NO;
 }
-static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL groups, BOOL singleSelection, BOOL tags, NSArray<NSString *> *selectedNames,
+static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL groups, BOOL singleSelection, BOOL tags, BOOL explicitSave, NSArray<NSString *> *selectedNames,
     BOOL (^isValid)(void), void (^completion)(NSArray<NSString *> *), NSError **error) {
     if(!NSThread.isMainThread || presenter.presentedViewController || !completion || (isValid && !isValid()))return PickerError(error);
     Class cls=PickerClass(groups),navClass=NSClassFromString(@"MMUINavigationController");
@@ -196,7 +224,7 @@ static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL gro
         state.unavailableNames=unavailable;state.account=account;state.isValid=isValid;state.completion=completion;state.picker=picker;
         objc_setAssociatedObject(picker,&PickerStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         Set(picker,@"setM_dicMultiSelect:",[selected mutableCopy]);
-        Set(picker,@"setM_delegate:",state);Set(picker,@"setM_rightBarButtonTitle:",@"完成");
+        Set(picker,@"setM_delegate:",state);Set(picker,@"setM_rightBarButtonTitle:",explicitSave ? @"保存" : @"完成");
         Set(picker,groups?@"setM_viewControllerTitle:":@"setM_viewcontrllerTitle:",title);
         picker.title=title;
         if(groups) {
@@ -212,6 +240,11 @@ static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL gro
         UINavigationController *nav=[[navClass alloc] initWithRootViewController:picker];
         objc_setAssociatedObject(nav,&PickerStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         nav.modalPresentationStyle=UIModalPresentationFullScreen;
+        if (explicitSave) {
+            state.saveItem=[[UIBarButtonItem alloc] initWithTitle:@"保存" style:UIBarButtonItemStyleDone
+                target:picker action:@selector(actionDone)];
+            PickerRefreshSaveItem(picker);
+        }
         [presenter presentViewController:nav animated:YES completion:tags ? ^{
             // The type sheet and this full-screen presentation must both finish.
             // Recheck authorization/visibility at the actual UIKit completion.
@@ -224,18 +257,26 @@ static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL gro
 }
 BOOL CSNativeContactPickerPresent(UIViewController *presenter, NSString *title, BOOL groups, NSArray<NSString *> *selectedNames,
     BOOL (^isValid)(void), void (^completion)(NSArray<NSString *> *), NSError **error) {
-    return PresentPicker(presenter,title,groups,NO,NO,selectedNames,isValid,completion,error);
+    return PresentPicker(presenter,title,groups,NO,NO,NO,selectedNames,isValid,completion,error);
 }
 BOOL CSNativeContactPickerPresentTags(UIViewController *presenter, NSString *title, NSArray<NSString *> *selectedNames,
     BOOL (^isValid)(void), void (^completion)(NSArray<NSString *> *), NSError **error) {
-    return PresentPicker(presenter,title,NO,NO,YES,selectedNames,isValid,completion,error);
+    return PresentPicker(presenter,title,NO,NO,YES,NO,selectedNames,isValid,completion,error);
+}
+static BOOL PresentSinglePicker(UIViewController *presenter, NSString *title, BOOL groups, NSString *selectedName, BOOL explicitSave,
+    BOOL (^isValid)(void), void (^completion)(NSString *), NSError **error) {
+    if(!completion)return PickerError(error);
+    return PresentPicker(presenter,title,groups,YES,NO,explicitSave,selectedName.length?@[selectedName]:@[],isValid,^(NSArray<NSString *> *names){
+        if(names.count==1)completion(names.firstObject);
+    },error);
 }
 BOOL CSNativeContactPickerPresentSingle(UIViewController *presenter, NSString *title, BOOL groups, NSString *selectedName,
     BOOL (^isValid)(void), void (^completion)(NSString *), NSError **error) {
-    if(!completion)return PickerError(error);
-    return PresentPicker(presenter,title,groups,YES,NO,selectedName.length?@[selectedName]:@[],isValid,^(NSArray<NSString *> *names){
-        if(names.count==1)completion(names.firstObject);
-    },error);
+    return PresentSinglePicker(presenter,title,groups,selectedName,NO,isValid,completion,error);
+}
+BOOL CSNativeContactPickerPresentSingleWithSave(UIViewController *presenter, NSString *title, BOOL groups, NSString *selectedName,
+    BOOL (^isValid)(void), void (^completion)(NSString *), NSError **error) {
+    return PresentSinglePicker(presenter,title,groups,selectedName,YES,isValid,completion,error);
 }
 void CSNativeContactPickerRevalidate(UIViewController *presenter) {
     CSNativePickerState *state=State(presenter.presentedViewController);

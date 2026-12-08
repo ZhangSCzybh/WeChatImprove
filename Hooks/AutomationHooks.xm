@@ -2,6 +2,7 @@
 #import "../Controllers/CSAutomationEventAdapter.h"
 #import "../Controllers/CSAutomationNativeAdapter.h"
 #import "../Controllers/CSBackupBootstrap.h"
+#import "../Controllers/CSMessageStatisticsIncoming.h"
 #import <objc/runtime.h>
 #import <substrate.h>
 #if __has_include(<UIKit/UIApplication.h>)
@@ -113,6 +114,7 @@ static void CSAutomationPublishMessage(id service,id session,id wrap,NSUInteger 
     dispatch_async(dispatch_get_main_queue(),^{
         if(epoch!=CSBackupAccountEpoch() || CSBackupAccountIsSuspended())return;
         @try {
+            if (CSMessageStatisticsHandleIncomingMessage(session, wrap, epoch)) return;
             CSAutomationManager *manager=CSAutomationManager.sharedManager;
             if(owned)CSAutomationRememberOwnedMessage(session,wrap,epoch);
             [manager receiveNativeSession:session wrap:wrap epoch:epoch];

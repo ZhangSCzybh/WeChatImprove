@@ -3,6 +3,7 @@
 #import "CSBackgroundSyncBudget.h"
 #import "CSBackupBootstrap.h"
 #import "CSMessageNativeActionAdapter.h"
+#import "../Headers/CSWeChatHostVersion.h"
 #import <objc/runtime.h>
 #import <substrate.h>
 #import <math.h>
@@ -141,9 +142,9 @@ static BOOL CSAISyncMethod(Class cls, NSString *name, NSString *result, NSArray<
 }
 void CSAIInstallNativeSyncObserver(void) {
     if(CSAISyncObserverInstalled || !NSThread.isMainThread)return;
-    // The semantic checks below are based on this shipped version. New hosts
-    // retain the 45-second fallback until their response path is reviewed.
-    if(![NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] isEqual:@"8.0.78"])return;
+    // Only verified terminal responses affect scheduling. If the native contract
+    // cannot be observed, the 45-second fallback continues to run.
+    if(!CSWeChatHostSupportsModernChat())return;
     Class cls=NSClassFromString(@"NewSyncService");if(!cls)return;
     if(!CSAISyncMethod(cls,@"creatPBNewSyncEvent:",@"B",@[@"I"]) ||
        !CSAISyncMethod(cls,@"MessageReturn:Event:",@"v",@[@"@",@"I"]) ||

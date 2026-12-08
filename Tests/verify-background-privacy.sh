@@ -8,10 +8,10 @@ from pathlib import Path
 import re,sys
 source=Path(sys.argv[2]).read_text()
 methods=[]
-for name in ['windows','cover','uncover','schedulePolicyRefresh','flushPolicyRefresh','canLockForShake','handleShake','backgroundPrivacySettingsChanged:','start','lockAndReturnToSafePage','cancelBiometricAuthentication','resign:','suspend:','active:','accountChanged:']:
+for name in ['windows','cover','uncover','schedulePolicyRefresh','flushPolicyRefresh','canLockForShake','handleShake','backgroundPrivacySettingsChanged:','start','lockAndReturnToSafePageRefreshingAccount:','lockAndReturnToSafePage','cancelBiometricAuthentication','resign:','suspend:','active:','accountChanged:']:
  match=re.search(r'^- \([^)]+\)'+re.escape(name)+r'(?=[ :(])',source,re.M)
  # The optional source argument reproduces the old lifecycle without the new observer.
- if not match and name in ['backgroundPrivacySettingsChanged:','flushPolicyRefresh']:continue
+ if not match and name in ['backgroundPrivacySettingsChanged:','flushPolicyRefresh','lockAndReturnToSafePageRefreshingAccount:']:continue
  start=match.start()
  opening=source.index('{',start);depth=1;pos=opening+1
  while depth:

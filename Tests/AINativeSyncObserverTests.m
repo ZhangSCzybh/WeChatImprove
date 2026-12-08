@@ -178,12 +178,15 @@ static void RegisterNatives(NSString *mode) {
     Register(@"NewSyncRequest",TestSyncRequest.class);Register(@"NewSyncResponse",TestSyncResponse.class);Register(@"ProtobufCGIWrap",TestSyncWrapper.class);
 }
 
-static void Installation(void) {
+static void Installation(NSString *version) {
     __block NSUInteger ran=0;CSAIObserveBackgroundSyncRequest(accountEpoch,^{ran++;});CHECK(ran==1 && !captureCalls);
-    InstallForVersion(nil);CHECK(!hookCalls);InstallForVersion(@"8.0.79");CHECK(!hookCalls);InstallForVersion(@8078);CHECK(!hookCalls);
+    InstallForVersion(nil);CHECK(!hookCalls);
+    for (id unsupported in @[@"8.0.77.999", @"8.0", @"8..81", @"8.0.81.", @"8.0.81beta", @"8.0.81.35x", @8078]) {
+        InstallForVersion(unsupported);CHECK(!hookCalls);
+    }
     OffMain(^{CSAIInstallNativeSyncObserver();});CHECK(!hookCalls);
-    NSDictionary *before=NSBundle.mainBundle.infoDictionary;InstallForVersion(@"8.0.78");CHECK(hookCalls==3);CHECK(NSBundle.mainBundle.infoDictionary==before || [NSBundle.mainBundle.infoDictionary isEqual:before]);
-    InstallForVersion(@"8.0.78");CHECK(hookCalls==3);
+    NSDictionary *before=NSBundle.mainBundle.infoDictionary;InstallForVersion(version);CHECK(hookCalls==3);CHECK(NSBundle.mainBundle.infoDictionary==before || [NSBundle.mainBundle.infoDictionary isEqual:before]);
+    InstallForVersion(version);CHECK(hookCalls==3);
 }
 static void NativeOrderAndFIFO(void) {
     Reset();TestSyncService *service=Service();TestSyncWrapper *wrapper=Wrapper();
@@ -371,7 +374,14 @@ static void LateTerminalChangesAndAge(void) {
 }
 int main(int argc,const char *argv[]) { @autoreleasepool {
     trace=[NSMutableArray array];NSString *mode=argc>1?[NSString stringWithUTF8String:argv[1]]:@"all";RegisterNatives(mode);
-    if(![mode isEqual:@"all"]){InstallForVersion(@"8.0.78");CHECK(!hookCalls);printf("AI native sync observer ABI rejection %s: %lu checks passed\n",mode.UTF8String,(unsigned long)checks);return 0;}
-    Installation();NativeOrderAndFIFO();BindingAndMarkerLifetime();CreationRejections();ResponseRejections();NativeIdleRejections();ServiceEpochAndThreadRejections();MetadataAndNativeExceptions();CreationReentry();MarkerClaimReentry();LateTerminalChangesAndAge();
+    if ([mode isEqual:@"version"]) {
+        CHECK(argc == 3);
+        NSString *version = [NSString stringWithUTF8String:argv[2]];
+        Installation(version);NativeOrderAndFIFO();
+        printf("AI native sync observer host %s: %lu checks passed\n", version.UTF8String, (unsigned long)checks);
+        return 0;
+    }
+    if(![mode isEqual:@"all"]){InstallForVersion(@"8.0.81");CHECK(!hookCalls);printf("AI native sync observer ABI rejection %s: %lu checks passed\n",mode.UTF8String,(unsigned long)checks);return 0;}
+    Installation(@"8.0.78");NativeOrderAndFIFO();BindingAndMarkerLifetime();CreationRejections();ResponseRejections();NativeIdleRejections();ServiceEpochAndThreadRejections();MetadataAndNativeExceptions();CreationReentry();MarkerClaimReentry();LateTerminalChangesAndAge();
     printf("AI native sync observer: %lu checks passed; real production hooks, original ordering/arguments/results, epoch-bound marker, full terminal response, main FIFO idle, rejection/exception/reentry fences\n",(unsigned long)checks);
 } return 0; }

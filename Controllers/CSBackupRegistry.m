@@ -4,6 +4,7 @@
 #import "CSAutomationStore.h"
 #import "CSAIReplyStore.h"
 #import "CSGroupAppearance.h"
+#import "CSInputTextDimensions.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 
@@ -18,7 +19,7 @@ static BOOL CSNumber(id value) { return [value isKindOfClass:NSNumber.class] && 
 static BOOL CSBoolean(id value) { return CSNumber(value) && ([value doubleValue]==0 || [value doubleValue]==1); }
 // Keep the backup schema independent of the UIKit action router.
 static NSArray<NSString *> *CSQuickActionIdentifiers(void) {
-    return @[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search"];
+    return @[@"scan",@"wallet",@"moments",@"my_qrcode",@"favorites",@"plugin_home",@"profile",@"create_group",@"add_friend",@"emoji_store",@"panel_settings",@"payment_code",@"channels",@"file_transfer",@"chat_background",@"receive_code",@"my_moments",@"create_note",@"switch_account",@"dark_mode",@"global_search",@"message_statistics"];
 }
 static BOOL CSStrings(id value) {
     if (![value isKindOfClass:NSArray.class] || [value count]>100000) return NO;
@@ -192,6 +193,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.chat_group.tab_font_size",@"groups",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.consecutive_messages.spacing",@"bubble",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.alpha",@"input",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.inputText.backgroundColor",@"input",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.bold",@"input",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.border.color",@"input",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.border.enabled",@"input",@"bool",@"global",@""],
@@ -199,12 +201,20 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.inputText.color",@"input",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.content",@"input",@"string",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.cornerRadius",@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextBaseHeightPreference,@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextWidthPercentPreference,@"input",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.enabled",@"input",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.fontSize",@"input",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.gesture.enabled",@"input",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.gesture.leftAction",@"input",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.gesture.rightAction",@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextAttachmentIconSizePreference,@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextEmojiIconSizePreference,@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextMicrophoneIconSizePreference,@"input",@"number",@"global",@""],
+            @[@"standard",CSInputTextModeIconSizePreference,@"input",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.inputText.liquidGlass.enabled",@"input",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.inputText.roundedCorners",@"input",@"bool",@"global",@""],
+            @[@"standard",CSInputTextVoicePlaceholderPreference,@"input",@"string",@"global",@""],
             @[@"standard",@"com.wechat.enhance.left_swipe_other.action",@"message_actions",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.left_swipe_self.action",@"message_actions",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.list_corner_radius.dark_bg_color.alpha",@"list",@"number",@"global",@""],
@@ -540,6 +550,10 @@ static BOOL CSContacts(id value) {
         else if ([type isEqual:@"number"]) {
             valid=CSNumber(value);
             if (valid && [key isEqual:CSGroupRegionCornerPercentKey]) valid=CSGroupValidRegionCornerPercent(value);
+            if (valid && [key isEqual:CSInputTextBaseHeightPreference]) valid=CSInputTextBaseHeight(value)>0;
+            if (valid && [key isEqual:CSInputTextWidthPercentPreference]) valid=CSInputTextWidthPercent(value)>0;
+            if (valid && [key hasPrefix:@"com.wechat.enhance.inputText.icons."] && [CSInputTextIconSizePreferences() containsObject:key])
+                valid=CSInputTextIconSize(value)>0;
             if (valid && [key isEqual:@"com.wechat.enhance.home_theme.index"]) valid=[value doubleValue]>=0 && [value doubleValue]<=4 && floor([value doubleValue])==[value doubleValue];
             if (valid && [key isEqual:@"com.wechat.enhance.home_theme.custom_rgb"]) valid=[value doubleValue]>=0 && [value doubleValue]<=0xffffff && floor([value doubleValue])==[value doubleValue];
             if (valid && [key isEqual:@"com.wechat.enhance.quick_panel.trigger_locations"]) valid=[value doubleValue]>=1 && [value doubleValue]<=3 && floor([value doubleValue])==[value doubleValue];

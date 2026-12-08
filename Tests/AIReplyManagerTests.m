@@ -14,6 +14,7 @@
 #import "AINativeDispatchUnderTest.m"
 #import "CSAIMessageAdapter.h"
 #import "AIPreparedSendUnderTest.m"
+#import "MessageStatisticsIncomingDisabledFixture.h"
 static NSUInteger hookMainDispatches;
 static void CSAITestHookDispatch(dispatch_queue_t queue,dispatch_block_t block){hookMainDispatches++;dispatch_async(queue,block);}
 // Native full-sync hooks have their own fixtures; keep the ingress hook isolated.

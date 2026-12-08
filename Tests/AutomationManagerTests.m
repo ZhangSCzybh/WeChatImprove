@@ -10,6 +10,7 @@
 #import "CSGroupChatNativeAdapter.h"
 #import "CSBackgroundRunManager.h"
 #import "CSAINativeSyncObserver.h"
+#import "CSMessageStatisticsCoordinator.h"
 #import <objc/runtime.h>
 #include <sys/file.h>
 #include <fcntl.h>
@@ -26,7 +27,18 @@ static dispatch_block_t duringPreparation;
 static id updatedQuoteSource;
 static BOOL liveDispatch;
 static BOOL backgroundWorkAvailable=YES;
+static BOOL keywordStatisticsAccepted=YES;
+static NSMutableArray<NSArray *> *keywordStatistics;
+static BOOL (^keywordStatisticsAuthorization)(void);
 #define CHECK(...) do{checks++;if(!(__VA_ARGS__)){fprintf(stderr,"Automation manager failed line %d: %s\n",__LINE__,#__VA_ARGS__);exit(1);}}while(0)
+
+BOOL CSMessageStatisticsRunKeywordCommand(NSString *owner, NSString *conversation, NSString *sender, NSUInteger eventEpoch,
+    CSMessageStatisticsPreset preset, NSUInteger days, BOOL analyze, BOOL (^isAuthorized)(void)) {
+    CHECK(keywordStatistics && isAuthorized());
+    [keywordStatistics addObject:@[owner, conversation, sender, @(eventEpoch), @(preset), @(days), @(analyze)]];
+    keywordStatisticsAuthorization = [isAuthorized copy];
+    return keywordStatisticsAccepted;
+}
 
 NSNotificationName const UIApplicationDidBecomeActiveNotification=@"active";
 NSNotificationName const UIApplicationDidEnterBackgroundNotification=@"UIApplicationDidEnterBackgroundNotification";
@@ -176,6 +188,86 @@ static BOOL Receive(CSAutomationManager *manager,NSDictionary *event){__block BO
 static NSUInteger Pending(CSAutomationManager *manager){return [[manager valueForKey:@"tasks"] count];}
 static void Advance(CSAutomationManager *manager,NSTimeInterval seconds){uptime+=seconds;wall+=seconds;[manager processPending];}
 
+static void KeywordStatisticsCases(void) {
+    keywordStatistics = [NSMutableArray array];
+    AutomationTestManager *manager = Manager();
+    NSMutableDictionary *module = Module(manager, @"keywordReply");
+    [module addEntriesFromDictionary:@{@"enabled":@YES, @"groups":@[@"room@chatroom"], @"friends":@[@"bob"],
+        @"quote":@YES, @"own":@YES, @"others":@YES, @"delay":@1,
+        @"rules":@[Rule(@"统计今日", @[@"/zybh xxtj d1"]), Rule(@"总结三天", @[@"/zybh aifx 3"]), Rule(@"正常文字", @[@"普通回复"])]}];
+    Save(manager, @{@"keywordReply":module});
+
+    NSMutableDictionary *event = Event(8300, YES, NO, NO);
+    event[@"text"] = @"统计今日";
+    event[@"source"] = @{@"m_n64MesSvrID":@0, @"m_uiMesLocalID":@0};
+    CHECK(Receive(manager, event) && Pending(manager) == 1);
+    CHECK(keywordStatistics.count == 0 && sendCount == 0);
+    Advance(manager, 1);
+    CHECK([keywordStatistics isEqual:@[@[account, @"room@chatroom", @"bob", @(epoch), @(CSMessageStatisticsPresetToday), @0, @NO]]]);
+    CHECK(Pending(manager) == 0 && sendCount == 0 && keywordStatisticsAuthorization());
+    CHECK(Receive(manager, event) && Pending(manager) == 0);
+    Advance(manager, 1);
+    CHECK(keywordStatistics.count == 1 && sendCount == 0);
+
+    contactsAvailable = NO;
+    CHECK(!keywordStatisticsAuthorization());
+    contactsAvailable = YES;
+    authorized = NO;
+    CHECK(!keywordStatisticsAuthorization());
+    authorized = YES;
+    CHECK(keywordStatisticsAuthorization());
+    epoch++;
+    CHECK(!keywordStatisticsAuthorization());
+    epoch--;
+
+    NSMutableDictionary *foreign = Event(8301, YES, NO, NO);
+    foreign[@"conversation"] = @"separate@chatroom";
+    foreign[@"text"] = @"统计今日";
+    CHECK(!Receive(manager, foreign));
+    CHECK(keywordStatistics.count == 1 && sendCount == 0);
+
+    NSMutableDictionary *analysis = Event(8302, NO, YES, NO);
+    analysis[@"text"] = @"总结三天";
+    CHECK(Receive(manager, analysis));
+    Advance(manager, 1);
+    CHECK(keywordStatistics.count == 2 && [keywordStatistics.lastObject isEqual:@[account, @"bob", account, @(epoch),
+        @(CSMessageStatisticsPresetCustomDays), @3, @YES]]);
+
+    keywordStatisticsAccepted = NO;
+    analysis = Event(8303, NO, NO, NO);
+    analysis[@"text"] = @"总结三天";
+    CHECK(Receive(manager, analysis));
+    Advance(manager, 1);
+    CHECK(keywordStatistics.count == 3 && Pending(manager) == 0 && sendCount == 0);
+    CHECK(Receive(manager, analysis));
+    Advance(manager, 1);
+    CHECK(keywordStatistics.count == 3 && sendCount == 0);
+
+    NSMutableDictionary *normal = Event(8304, NO, NO, NO);
+    normal[@"text"] = @"正常文字";
+    CHECK(Receive(manager, normal));
+    Advance(manager, 1);
+    CHECK(sendCount == 1 && [sent.lastObject[@"text"] isEqual:@"普通回复"] && [sent.lastObject[@"quote"] boolValue]);
+
+    module[@"quote"] = @NO;
+    NSMutableDictionary *mention = Module(manager, @"mentionReply");
+    [mention addEntriesFromDictionary:@{@"enabled":@YES, @"groups":@[@"room@chatroom"], @"delay":@0,
+        @"contents":@[@"/zybh aifx"], @"mention":@YES}];
+    Save(manager, @{@"keywordReply":module, @"mentionReply":mention});
+    CHECK(!keywordStatisticsAuthorization());
+    NSMutableDictionary *mentioned = Event(8305, YES, NO, YES);
+    mentioned[@"text"] = @"总结三天";
+    CHECK(Receive(manager, mentioned));
+    CHECK(keywordStatistics.count == 3 && sendCount == 2 && [sent.lastObject[@"text"] isEqual:@"@成员甲\u2005/zybh aifx"]);
+
+    normal = Event(8306, NO, NO, NO);
+    normal[@"text"] = @"正常文字";
+    CHECK(Receive(manager, normal));
+    Advance(manager, 1);
+    CHECK(sendCount == 3 && [sent.lastObject[@"text"] isEqual:@"普通回复"] && ![sent.lastObject[@"quote"] boolValue]);
+    printf("Automation keyword statistics: %lu checks passed\n", (unsigned long)checks);
+}
+
 
 static void ConfigureAll(CSAutomationManager *manager,NSUInteger delay){
     Keyword(manager,delay,NO,NO);
@@ -313,7 +405,7 @@ static void DispatchOnly(void){
 }
 int main(int argc,const char **argv){@autoreleasepool{
     CHECK(argc==2 || argc==3);testRoot=[NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];sent=[NSMutableArray array];pats=[NSMutableArray array];revoked=[NSMutableArray array];observations=[NSMapTable strongToStrongObjectsMapTable];
-    if(argc==3){if(!strcmp(argv[2],"--background"))return BackgroundCases();if(!strcmp(argv[2],"--dispatch-only"))DispatchOnly();CHECK(NO);}
+    if(argc==3){if(!strcmp(argv[2],"--background"))return BackgroundCases();if(!strcmp(argv[2],"--dispatch-only"))DispatchOnly();if(!strcmp(argv[2],"--statistics-keyword")){KeywordStatisticsCases();return 0;}CHECK(NO);}
     AutomationTestManager *manager=Manager();CHECK([manager.accountID isEqual:@"alice"]);Keyword(manager,5,NO,YES);
     NSMutableDictionary *event=Event(1,NO,NO,NO);__block NSUInteger callbacks=0;__block BOOL callbackBeforeSend=NO;
     [manager receiveNativeSession:@"bob" wrap:event epoch:epoch completion:^(BOOL claimed){CHECK(claimed);callbacks++;callbackBeforeSend=sendCount==0;}];

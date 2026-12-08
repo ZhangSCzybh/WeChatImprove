@@ -50,11 +50,17 @@ static CSBackgroundBlurManager *blurUnderTest;
 @property(nonatomic,copy) NSString *passwordFallbackReason;
 @property(nonatomic) BOOL started,lastRevealed,authenticating,backgroundCoverRequired,policyRefreshScheduled;
 @property(nonatomic) NSUInteger safeRoutes;
+@property(nonatomic,strong) CSCloseFriendSnapshot *nextAccountPolicy;
 - (void)refreshAccount;
 - (void)returnToChatListIfNeeded;
 @end
 @implementation PrivacyManager
-- (void)refreshAccount {}
+- (void)refreshAccount {
+    if(!self.nextAccountPolicy) return;
+    snapshot=self.nextAccountPolicy;
+    self.nextAccountPolicy=nil;
+    [self schedulePolicyRefresh];
+}
 - (void)refreshShakeMonitoring {}
 - (void)refreshRecoveryGesture {}
 - (void)startExpiryTimer {}
@@ -89,9 +95,11 @@ int main(void) {@autoreleasepool {
         __block NSUInteger publishedGeneration=0,publications=0;
         __block NSUInteger coversWhenPublished=0;
         __block BOOL publicationWithoutAnimation=NO;
+        __block CSCloseFriendSnapshot *publishedPolicy;
         id observer=[NSNotificationCenter.defaultCenter addObserverForName:CSCloseFriendPolicyDidChangeNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note){
             publishedGeneration=privacy.runtime.generation;publications++;
             coversWhenPublished=privacy.covers.count;publicationWithoutAnimation=CSTestAnimationSuppressionDepth>0;
+            publishedPolicy=snapshot;
         }];
         SetPolicy(YES);privacy.runtime.isAuthorized=YES;privacy.lastRevealed=YES;
         [privacy start];[privacy start];
@@ -165,6 +173,31 @@ int main(void) {@autoreleasepool {
         Post(UIApplicationProtectedDataWillBecomeUnavailable,app);
         Check(window.subviews.count==1 && !privacy.runtime.active && completions==1,"lock-screen notification cannot restore covers or complete twice");
         app.applicationState=UIApplicationStateActive;Post(UISceneDidActivateNotification,scene);Post(UIApplicationDidBecomeActiveNotification,app);
+        for(NSNumber *blocked in @[@NO,@YES]) {
+            snapshot=[[CSCloseFriendSnapshot alloc] initWithAccountID:@"" profile:@{} revealed:NO revision:3 blocked:YES];
+            CSCloseFriendSnapshot *accountPolicy=[[CSCloseFriendSnapshot alloc] initWithAccountID:@"next-account" profile:@{} revealed:NO revision:4 blocked:blocked.boolValue];
+            privacy.nextAccountPolicy=accountPolicy;
+            NSUInteger layoutsBeforeAccountChange=window.layouts;
+            NSUInteger publicationsBeforeAccountChange=publications;
+            [privacy schedulePolicyRefresh];
+            [privacy accountChanged:nil];
+            Check(window.layouts==layoutsBeforeAccountChange,"account handoff with no exposed content leaves layout to UIKit");
+            Check(publications==publicationsBeforeAccountChange+1 && publishedPolicy==accountPolicy && publicationWithoutAnimation,
+                "account handoff publishes only the loaded policy, including a fail-closed load");
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+            Check(publications==publicationsBeforeAccountChange+1,"already queued policy publication does not rebuild settled account again");
+        }
+        SetPolicy(YES);
+        privacy.runtime.isAuthorized=YES;
+        privacy.lastRevealed=YES;
+        CSCloseFriendSnapshot *nextPolicy=[[CSCloseFriendSnapshot alloc] initWithAccountID:@"next-account" profile:@{} revealed:NO revision:5 blocked:NO];
+        privacy.nextAccountPolicy=nextPolicy;
+        NSUInteger layoutsBeforeSensitiveAccountChange=window.layouts;
+        [privacy accountChanged:nil];
+        Check(publishedPolicy==nextPolicy && coversWhenPublished>0 && !privacy.runtime.isAuthorized,
+            "account boundary covers previously exposed content while publishing locked policy");
+        Check(window.layouts>layoutsBeforeSensitiveAccountChange && privacy.covers.count==0 && window.subviews.count==1,
+            "active account relock settles sensitive UI before releasing the cover");
         SetPolicy(NO);Post(UIApplicationWillResignActiveNotification,app);
         Check(window.subviews.count==1,"both protection features disabled produce no overlay");
         SetPolicy(YES);privacy.backgroundCoverRequired=NO;

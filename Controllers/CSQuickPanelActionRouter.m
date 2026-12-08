@@ -3,6 +3,7 @@
 #import "CSBackupBootstrap.h"
 #import "CSCloseFriendBridge.h"
 #import "CSGroupNativeBridge.h"
+#import "CSMessageStatisticsViewController.h"
 #import "CSNativeSettingsHost.h"
 #import "CSQuickPanelSettingsViewController.h"
 #import "CSSettingsPresentation.h"
@@ -495,18 +496,29 @@ static BOOL CSQuickOpenMyMoments(CSQuickRouteRequest *request) {
     // WCTimeLineViewController would instead open the friends' timeline.
     return CSQuickOpenMainFrameAction(request,@"showMyWCView");
 }
-static BOOL CSQuickChatIsFileHelper(UIViewController *page) {
-    if (!CSQuickIsClass(page,@"BaseMsgContentViewController")) return NO;
+static id CSQuickChatContact(UIViewController *page) {
     for (NSString *selector in @[@"GetCContact",@"GetContact",@"getChatContact"]) {
         id contact=CSQuickRead(page,selector);
-        if (contact) return CSQuickIsClass(contact,@"CContact") && [CSQuickRead(contact,@"m_nsUsrName") isEqual:@"filehelper"];
+        if (contact) return contact;
     }
     // On modern WeChat the chat page delegates to BaseMsgContentLogicController.
-    // A cached logic for another page must not prove that the visible chat opened.
+    // The logic controller must belong to the visible chat.
     id logic=CSQuickRead(page,@"m_delegate") ?: CSQuickRead(page,@"m_logicController") ?: CSQuickRead(page,@"logicController");
-    if (!CSQuickIsClass(logic,@"BaseMsgContentLogicController") || CSQuickRead(logic,@"getViewController")!=page) return NO;
-    id contact=CSQuickRead(logic,@"GetContact");
-    return CSQuickIsClass(contact,@"CContact") && [CSQuickRead(contact,@"m_nsUsrName") isEqual:@"filehelper"];
+    if (!CSQuickIsClass(logic,@"BaseMsgContentLogicController") || CSQuickRead(logic,@"getViewController")!=page) return nil;
+    return CSQuickRead(logic,@"GetContact");
+}
+static NSString *CSQuickChatUsername(UIViewController *page) {
+    id contact=CSQuickChatContact(page);
+    id username=CSQuickIsClass(contact,@"CContact") ? CSQuickRead(contact,@"m_nsUsrName") : nil;
+    return [username isKindOfClass:NSString.class] && [username length] ? [username copy] : nil;
+}
+static BOOL CSQuickChatIsFileHelper(UIViewController *page) {
+    return CSQuickIsClass(page,@"BaseMsgContentViewController") && [CSQuickChatUsername(page) isEqualToString:@"filehelper"];
+}
+static BOOL CSQuickOpenMessageStatistics(CSQuickRouteRequest *request) {
+    if (![request isCurrent]) return NO;
+    CSMessageStatisticsViewController *page=[CSMessageStatisticsViewController new];
+    return [request isCurrent] && CSQuickPush(page,request.source);
 }
 static BOOL CSQuickFileTransferOpened(CSQuickRouteRequest *request, UINavigationController *navigation, UITabBarController *tab) {
     UIViewController *page=navigation.topViewController;
@@ -732,6 +744,11 @@ static BOOL CSQuickOpenSwitchAccount(CSQuickRouteRequest *request) {
         if ([identifier isEqual:@"plugin_home"]) return CSQuickOpenPlugin(request,NO);
         if ([identifier isEqual:@"panel_settings"]) return CSQuickOpenPlugin(request,YES);
         if ([identifier isEqual:@"create_note"]) return CSQuickOpenFavoriteContent(request,YES);
+        if ([identifier isEqual:@"message_statistics"]) {
+            BOOL opened=CSQuickOpenMessageStatistics(request);
+            [request finish];
+            return opened || CSQuickFailure(source,@"当前页面无法打开消息统计，请从插件主页重试。");
+        }
         if (![identifier isKindOfClass:NSString.class] || !identifier.length) {
             [request finish];
             return CSQuickFailure(source,@"这个快捷入口暂不可用，请重新打开快捷面板。");

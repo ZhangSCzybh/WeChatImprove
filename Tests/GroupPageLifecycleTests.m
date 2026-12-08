@@ -24,6 +24,7 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 @interface UIView : NSObject
 @property(nonatomic) CGRect frame,bounds;
 @property(nonatomic,weak) UIView *superview;
+@property(nonatomic,readonly) NSMutableArray<UIView *> *subviews;
 @property(nonatomic,strong) id window;
 @property(nonatomic) BOOL hidden;
 - (void)addSubview:(UIView *)view;
@@ -31,8 +32,13 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 - (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
 @end
 @implementation UIView
+- (instancetype)init { if ((self=[super init])) _subviews=[NSMutableArray new]; return self; }
 - (void)setFrame:(CGRect)frame { _frame=frame;_bounds.size=frame.size; }
-- (void)addSubview:(UIView *)view { view.superview=self; }
+- (void)addSubview:(UIView *)view {
+    [view.superview.subviews removeObjectIdenticalTo:view];
+    view.superview=self;
+    [self.subviews addObject:view];
+}
 - (BOOL)isDescendantOfView:(UIView *)view { for(UIView *node=self;node;node=node.superview)if(node==view)return YES;return NO; }
 - (CGRect)convertRect:(CGRect)rect toView:(UIView *)view {
     for(UIView *node=self;node && node!=view;node=node.superview) rect=CGRectOffset(rect,node.frame.origin.x-node.bounds.origin.x,node.frame.origin.y-node.bounds.origin.y);
@@ -50,14 +56,18 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 @property(nonatomic) NSUInteger layouts,layoutRequests,nativeLayouts,offsetWrites;
 @property(nonatomic) BOOL acceptsOffsetWrites,routesSessionLayout;
 @property(nonatomic,weak) id<SessionLayoutHost> adapter;
+@property(nonatomic,strong) UIView *backgroundView,*tableHeaderView,*tableFooterView;
 @property(nonatomic,copy) NSArray *visibleCells;
+@property(nonatomic) NSUInteger visibleCellReads;
 @property(nonatomic,copy) void (^onNativeLayout)(void),(^onOffsetWrite)(void);
 - (void)setNeedsLayout;
 - (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated;
 - (void)layoutIfNeeded;
 @end
 @implementation UITableView
+@synthesize visibleCells=_visibleCells;
 - (instancetype)init { if((self=[super init]))_acceptsOffsetWrites=YES;return self; }
+- (NSArray *)visibleCells { self.visibleCellReads++; return _visibleCells; }
 - (void)setNeedsLayout { self.layoutRequests++; }
 - (void)setContentOffset:(CGPoint)offset animated:(BOOL)animated {
     NSCAssert(!animated,@"Viewport restoration must not animate");self.offsetWrites++;
@@ -70,14 +80,12 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 @end
 @interface UITableViewCell : UIView @end
 @implementation UITableViewCell @end
+#include "GroupAttachedCellsUnderTest.h"
 @interface CSCloseFriendListShield : NSObject
 - (void)shieldCell:(UITableViewCell *)cell;
 - (void)prepareForPublication;
 @end
-@implementation CSCloseFriendListShield
-- (void)shieldCell:(UITableViewCell *)cell { (void)cell; }
-- (void)prepareForPublication {}
-@end
+#include "GroupListShieldUnderTest.h"
 static void CSGroupWithDisplayIndices(UITableView *table,void (^body)(void)) { (void)table; body(); }
 @interface Chrome : UIView
 @property(nonatomic) NSInteger selectedIndex;
@@ -241,7 +249,8 @@ static CSGroupNativeSessionCoordinator *coordinator;
 @property(nonatomic,strong) UIView *headerContainer;
 @property(nonatomic) NSUInteger viewportGeneration,pendingViewportRestores;
 @property(nonatomic) NSUInteger changeDepth,menuState,modelRevision,snapshotEpoch,nativeModelRevision;
-@property(nonatomic) NSUInteger refreshes,heightRestores,initialCancellations,directSelections,titles;
+@property(nonatomic) NSUInteger privacyNotificationDepth;
+@property(nonatomic) NSUInteger refreshes,heightRestores,initialCancellations,directSelections,titles,layoutRefreshRequests;
 @property(nonatomic) CGFloat lastRestoredHeight;
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) Chrome *chrome;
@@ -296,7 +305,7 @@ static CSGroupNativeSessionCoordinator *coordinator;
 @end
 @implementation CSGroupListAdapter
 - (BOOL)adoptCompatibilityModelIfNeeded { return NO; }
-- (void)requestRefresh { self.dirty=YES; }
+- (void)requestRefresh { self.layoutRefreshRequests++; self.dirty=YES; }
 - (void)prepareForVisibility {}
 - (void)invalidateNativeSnapshot { self.modelRevision++; }
 - (void)cancelScheduledRefresh {}
@@ -771,7 +780,39 @@ static void TestBeginAdmission(void) {
     a=Fixture();a.dirty=YES;[a beginSwipePageTransitionToIndex:1 direction:1];a.dirty=NO;
     Check([a beginSwipePageTransitionToIndex:1 direction:1] && !a.pagePreviewAttemptedTarget,@"a cheap busy guard can recover without a new gesture and successful capture clears the failure lock");
 }
+static void TestNativeStartupLayoutHold(void) {
+    for (NSNumber *boundary in @[@YES,@NO]) {
+        CSGroupListAdapter *adapter=Fixture();
+        adapter.usesNativeSessionModel=YES;
+        adapter.table.routesSessionLayout=YES;
+        coordinator.boundary=boundary.boolValue;
+        if (!boundary.boolValue) coordinator.revision++;
+
+        UIView *wrapper=[UIView new];
+        [adapter.table addSubview:wrapper];
+        UITableViewCell *attached=[UITableViewCell new];
+        [wrapper addSubview:attached];
+        UITableViewCell *detached=[UITableViewCell new];
+        adapter.table.visibleCells=@[detached];
+
+        [adapter.table layoutIfNeeded];
+        Check(!adapter.table.visibleCellReads && !adapter.table.nativeLayouts && adapter.sessionLayoutHeld,
+            @"startup hold never queries UIKit's visible-cell getter or invokes native layout");
+        Check(attached.hidden && !detached.hidden,@"startup hold shields only already attached rows");
+        Check(adapter.nativeBoundaryHeld==boundary.boolValue &&
+            adapter.layoutRefreshRequests==(boundary.boolValue ? 0 : 1),
+            @"boundary waits for coordinator publication while a stale revision requests recovery");
+
+        coordinator.boundary=NO;
+        adapter.nativeModelRevision=coordinator.revision;
+        [adapter.table layoutIfNeeded];
+        Check(!adapter.sessionLayoutHeld && !attached.hidden && adapter.table.nativeLayouts==1 &&
+            !adapter.table.visibleCellReads,@"a matching native publication releases the shield and admits layout");
+    }
+}
+
 int main(void) { @autoreleasepool {
+    TestNativeStartupLayoutHold();
     TestFirstPanSourcePreparation(); TestActualReturnChain(); TestPreviewAndCommit(); TestRollbackAndRejectedWrite(); TestPublicationBarriers(); TestNativePreviewAndRevision(); TestInvalidation(); TestReentryAndStaleCompletion(); TestAcceptedSelectionReentry(); TestBeginAdmission();
     fprintf(stdout,"Group page lifecycle: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;

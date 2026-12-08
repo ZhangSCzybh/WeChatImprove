@@ -247,10 +247,10 @@ int main(void) {
 
             NSArray *all = CSQuickPanelTestPreferences.allActionIdentifiers;
             NSArray *legacyIdentifiers = @[@"scan", @"wallet", @"moments", @"my_qrcode", @"favorites", @"plugin_home", @"profile", @"create_group", @"add_friend", @"emoji_store", @"panel_settings"];
-            NSArray *newIdentifiers = @[@"payment_code", @"channels", @"file_transfer", @"chat_background", @"receive_code", @"my_moments", @"create_note", @"switch_account", @"dark_mode", @"global_search"];
-            CSRequire(all.count == 21 && [NSSet setWithArray:all].count == 21, @"catalog has 21 stable unique identifiers");
+            NSArray *newIdentifiers = @[@"payment_code", @"channels", @"file_transfer", @"chat_background", @"receive_code", @"my_moments", @"create_note", @"switch_account", @"dark_mode", @"global_search", @"message_statistics"];
+            CSRequire(all.count == 22 && [NSSet setWithArray:all].count == 22, @"catalog has 22 stable unique identifiers");
             CSRequire([all isEqual:[legacyIdentifiers arrayByAddingObjectsFromArray:newIdentifiers]], @"catalog preserves all existing identifiers and appends new actions");
-            NSArray *titles = @[@"扫一扫", @"钱包", @"朋友圈", @"我的二维码", @"收藏", @"插件主页", @"个人资料", @"发起群聊", @"添加朋友", @"表情商店", @"面板设置", @"付款码", @"视频号", @"文件传输助手", @"聊天背景", @"收款码", @"我的朋友圈", @"新建笔记", @"切换账号", @"深色模式切换", @"全局搜索"];
+            NSArray *titles = @[@"扫一扫", @"钱包", @"朋友圈", @"我的二维码", @"收藏", @"插件主页", @"个人资料", @"发起群聊", @"添加朋友", @"表情商店", @"面板设置", @"付款码", @"视频号", @"文件传输助手", @"聊天背景", @"收款码", @"我的朋友圈", @"新建笔记", @"切换账号", @"深色模式切换", @"全局搜索", @"消息统计"];
             [all enumerateObjectsUsingBlock:^(NSString *identifier, NSUInteger index, BOOL *stop) {
                 (void)stop;
                 CSRequire([[CSQuickPanelTestPreferences titleForActionIdentifier:identifier] isEqual:titles[index]], @"catalog Chinese title");
@@ -339,7 +339,7 @@ int main(void) {
             CSRequire([CSQuickPanelTestPreferences.selectedActionIdentifiers isEqual:@[@"global_search", @"dark_mode"]],
                       @"appearance and search are independent ordered choices with duplicates and malformed identifiers removed");
             [CSQuickPanelTestPreferences setSelectedActionIdentifiers:all];
-            CSRequire([CSQuickPanelTestPreferences.selectedActionIdentifiers isEqual:all], @"all 21 actions can be selected without truncation");
+            CSRequire([CSQuickPanelTestPreferences.selectedActionIdentifiers isEqual:all], @"all 22 actions can be selected without truncation");
             [CSQuickPanelTestPreferences setTriggerLocations:0];
             CSRequire(CSQuickPanelTestPreferences.triggerLocations == CSQuickPanelTriggerHome, @"at least one location survives zero input");
             [CSQuickPanelTestPreferences setTriggerLocations:1 << 7];

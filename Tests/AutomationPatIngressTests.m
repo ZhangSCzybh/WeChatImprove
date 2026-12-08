@@ -4,6 +4,7 @@
 #define main CSAutomationManagerFixtureUnusedMain
 #import "AutomationManagerTests.m"
 #undef main
+#import "MessageStatisticsIncomingDisabledFixture.h"
 
 static AutomationTestManager *ingressManager;
 static NSUInteger ingressHooks,notAddDBCalls,syncAddCalls,nativePatCalls,revokeQueries;

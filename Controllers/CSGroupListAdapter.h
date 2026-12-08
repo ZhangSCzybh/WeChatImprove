@@ -80,6 +80,8 @@ FOUNDATION_EXPORT NSNotificationName const CSGroupTabBadgeSourceDidRefreshNotifi
 - (void)performNativeBatch:(void (^ _Nullable)(void))updates completion:(void (^ _Nullable)(BOOL))completion;
 - (void)performInNativePresentation:(void (^)(void))action;
 - (nullable id)proxyForTarget:(nullable id)target role:(NSUInteger)role;
+/// Retire a delegate proxy only after the host setter has published its replacement.
+- (void)setDelegateTarget:(nullable id)target usingSetter:(void (^)(id _Nullable delegate))setter;
 - (nullable NSIndexPath *)nativePath:(nullable NSIndexPath *)displayPath;
 - (nullable NSIndexPath *)displayPath:(nullable NSIndexPath *)nativePath;
 - (NSArray<NSIndexPath *> *)nativePaths:(nullable NSArray<NSIndexPath *> *)displayPaths;
@@ -93,4 +95,6 @@ FOUNDATION_EXPORT NSNotificationName const CSGroupTabBadgeSourceDidRefreshNotifi
 - (BOOL)performNativeEditingContext:(NSDictionary *)context action:(void (^)(NSIndexPath *currentPath))action;
 @end
 FOUNDATION_EXPORT BOOL CSGroupCardPosition(UITableView *table, NSIndexPath *path, BOOL *first, BOOL *last);
+// These host tables route their logical delegate through their own setter.
+FOUNDATION_EXPORT BOOL CSGroupUsesExternalTableDelegate(UITableView *table);
 NS_ASSUME_NONNULL_END

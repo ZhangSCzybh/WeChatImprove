@@ -39,6 +39,7 @@ static AIFakeProtocol *PendingStream;
     if([scenario isEqual:@"delayed"]) return;
     if([scenario isEqual:@"timeout"]) { [self.client URLProtocol:self didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:@{NSLocalizedDescriptionKey:@"secret upstream error"}]]; return; }
     NSInteger status=200; if([scenario isEqual:@"401"]) status=401; if([scenario isEqual:@"429"]) status=429; if([scenario isEqual:@"500"]) status=500; if([scenario isEqual:@"redirect"]) status=302;
+    if ([scenario isEqual:@"408"] || [scenario isEqual:@"504"]) status = scenario.integerValue;
     NSDictionary *headers=[scenario isEqual:@"declared-bound"]?@{@"Content-Length":@"1048577"}:([scenario isEqual:@"sse"]?@{@"Content-Type":@"text/event-stream"}:@{});
     NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers];
     if([scenario isEqual:@"redirect"]) {
@@ -67,18 +68,50 @@ static void PumpUntil(BOOL (^predicate)(void), NSTimeInterval timeout) { NSDate 
 static NSDictionary *Config(void) { return @{@"endpoint":@"https://example.invalid/v1/chat/completions",@"model":@"test-model"}; }
 static NSArray *Messages(void) { return @[@{@"role":@"system",@"content":@"test prompt"},@{@"role":@"user",@"content":@"test message"}]; }
 static NSDictionary *BailianConfig(NSString *mode) { NSMutableDictionary *configuration=[Config() mutableCopy]; configuration[@"provider"]=@"bailian"; configuration[@"searchMode"]=mode; return configuration; }
-static void RunRequest(CSAIClient *client, NSDictionary *configuration, NSArray *messages, NSString *scenario, BOOL success, NSInteger code) {
+static NSError *RunRequest(CSAIClient *client, NSDictionary *configuration, NSArray *messages, NSString *scenario, BOOL success, NSInteger code) {
     Scenario=scenario; __block NSUInteger calls=0; __block NSError *failure; __block NSString *output;
     [client generateWithConfiguration:configuration apiKey:@"fake-test-key" messages:messages completion:^(NSString *text,NSError *error) { CHECK(NSThread.isMainThread); calls++; output=text; failure=error; }];
     PumpUntil(^BOOL{return calls>0;},3);
     CHECK(calls==1); CHECK(success?(output.length>0 && !failure):(!output && failure)); if(code) CHECK(failure.code==code); if(failure) CHECK([failure.localizedDescription rangeOfString:@"secret"].location==NSNotFound);
     if(success) CHECK([output isEqual:@"你好"]);
+    return failure;
 }
 static void Run(CSAIClient *client, NSString *scenario, BOOL success, NSInteger code) { RunRequest(client,Config(),Messages(),scenario,success,code); }
 static NSDictionary *CapturedBody(void) {
     NSData *body=Captured.HTTPBody;
     if(!body && Captured.HTTPBodyStream) { NSInputStream *stream=Captured.HTTPBodyStream; [stream open]; NSMutableData *bytes=[NSMutableData data]; uint8_t buffer[4096]; NSInteger length; while((length=[stream read:buffer maxLength:sizeof(buffer)])>0) [bytes appendBytes:buffer length:(NSUInteger)length]; [stream close]; body=bytes; }
     return body?[NSJSONSerialization JSONObjectWithData:body options:0 error:NULL]:nil;
+}
+static void VerifyRequestTimeoutAndIsolation(NSURLSessionConfiguration *configuration) {
+    configuration.timeoutIntervalForRequest = 12;
+    configuration.timeoutIntervalForResource = 34;
+    CSAIClient *client = [[CSAIClient alloc] initWithSessionConfiguration:configuration timeoutInterval:180];
+    CHECK(configuration.timeoutIntervalForRequest == 12 && configuration.timeoutIntervalForResource == 34);
+
+    NSArray *firstMessages = @[@{@"role":@"user", @"content":@"A 群独有正文"}];
+    RunRequest(client, Config(), firstMessages, @"timeout", NO, NSURLErrorTimedOut);
+    CHECK(Captured.timeoutInterval == 180);
+    CHECK([CapturedBody()[@"messages"] isEqual:firstMessages]);
+
+    NSArray *secondMessages = @[@{@"role":@"user", @"content":@"B 群独有正文"}];
+    Scenario = @"valid";
+    __block NSUInteger completionCount = 0;
+    id<CSAICancellable> token = [client generateWithConfiguration:Config() apiKey:@"fake-test-key" messages:secondMessages
+        completion:^(NSString *output, NSError *error) {
+            CHECK(NSThread.isMainThread && [output isEqual:@"你好"] && !error);
+            completionCount++;
+        }];
+    PumpUntil(^BOOL { return completionCount > 0; }, 3);
+    CHECK(completionCount == 1 && Captured.timeoutInterval == 180);
+    CHECK([CapturedBody()[@"messages"] isEqual:secondMessages]);
+    NSURLSession *session = [(NSObject *)token valueForKey:@"session"];
+    CHECK(session.configuration.timeoutIntervalForRequest == 180);
+    CHECK(session.configuration.timeoutIntervalForResource == 180);
+
+    for (NSNumber *status in @[@408, @504]) {
+        NSError *error = RunRequest(client, Config(), secondMessages, status.stringValue, NO, status.integerValue);
+        CHECK([error.localizedDescription containsString:@"超时"]);
+    }
 }
 static NSString *Packet(NSDictionary *choice) { NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"choices":@[choice]} options:0 error:NULL]; return [NSString stringWithFormat:@"data: %@\r\n\r\n",[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]]; }
 static void Stream(CSAIClient *client, NSString *data, NSUInteger fragments, BOOL success, NSInteger code) { SSEData=[data dataUsingEncoding:NSUTF8StringEncoding]; SSEFragmentSize=fragments; RunRequest(client,BailianConfig(@"auto"),Messages(),@"sse",success,code); }
@@ -94,6 +127,7 @@ int main(void) { @autoreleasepool {
     CHECK([body[@"model"] isEqual:@"test-model"]); CHECK([body[@"messages"] isEqual:Messages()]); CHECK([body[@"stream"] isEqual:@NO]);
     CHECK(!body[@"enable_search"] && !body[@"search_options"] && !body[@"enable_thinking"]);
     Run(client,@"401",NO,401); Run(client,@"429",NO,429); Run(client,@"500",NO,500); Run(client,@"malformed",NO,23); Run(client,@"empty",NO,23); Run(client,@"timeout",NO,NSURLErrorTimedOut); NSUInteger beforeRedirect=Requests; Run(client,@"redirect",NO,302); CHECK(Requests==beforeRedirect+1); Run(client,@"declared-bound",NO,21); Run(client,@"stream-bound",NO,21); Run(client,@"output-bound",NO,23);
+    VerifyRequestTimeoutAndIsolation(configuration);
     // Provider adaptation uses the configured complete endpoint and never leaks Bailian fields to generic CC.
     NSString *validStream=[NSString stringWithFormat:@": heartbeat\r\nevent: message\r\n%@%@%@data: [DONE]\r\n\r\n",Packet(@{@"delta":@{@"reasoning_content":@"secret hidden reasoning"}}),Packet(@{@"delta":@{@"content":@"  你"}}),Packet(@{@"delta":@{@"content":@"好  "},@"finish_reason":@"stop"})];
     Stream(client,validStream,1,YES,0); body=CapturedBody();
@@ -185,5 +219,5 @@ int main(void) { @autoreleasepool {
     CHECK([CSAIReadCredential(@"alice",@"v2",&keychainError) isEqual:@"new-version"]); CHECK(!CSAIReadCredential(@"bob",@"v2",&keychainError));
     CSAIRemoveCredential(@"alice",@"v1"); CHECK(!CSAIReadCredential(@"alice",@"v1",&keychainError)); CHECK([CSAIReadCredential(@"alice",@"v2",&keychainError) isEqual:@"new-version"]);
     CHECK(!CSAIWriteCredential(@"",@"v1",@"fake",&keychainError)); CHECK(!CSAIWriteCredential(@"alice",@"v3",@"fake\nheader",&keychainError));
-    puts("AIClientTests passed: generic/Bailian CC, search modes, strict image/request bounds, fragmented SSE, terminal/error handling, cancellation, immutable inputs, safe HTTP failures and credential isolation");
+    puts("AIClientTests passed: generic/Bailian CC, search modes, strict image/request bounds, fragmented SSE, terminal/error handling, cancellation, immutable inputs, timeout and request isolation, and credential isolation");
 } return 0; }

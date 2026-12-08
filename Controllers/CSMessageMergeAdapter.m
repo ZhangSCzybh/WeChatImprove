@@ -2,6 +2,7 @@
 #import "CSMessageMergePolicy.h"
 #import "CSMessageNavigation.h"
 #import "CSBubbleStyleAdapter.h"
+#import "../Headers/CSWeChatHostVersion.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <math.h>
@@ -437,22 +438,21 @@ static NSUInteger CSAuxiliaryContentFlags(id model) {
     if ((CSUInt(wrap,@"m_uiMessageType")==49 || CSBool(wrap,@"isReferMsgType",NO)) && !CSIsQuotedText(model)) flags|=(1UL<<30);
     return flags;
 }
-// Qualify first-pass geometry only for inspected native message implementations.
-// 8.0.80 retains CommonMessageViewModel's top/name/reply metrics, the cell's
-// separate avatar/content lanes, and VoiceMessageViewModel's complete transcript
-// height (including its 4pt internal gap). Render still validates actual children.
+// Require the modern chat baseline before checking native model and cell geometry.
+// Render still validates actual children, including separate avatar/content lanes.
 // A published height/translation pair never shrinks from a later cell sample.
 #ifdef CS_MERGE_TESTING
 NSString *CSMessageMergeTestProfileVersion=@"8.0.78";
 #endif
 static BOOL CSQualifiedNativeVersion(void) {
 #ifdef CS_MERGE_TESTING
-    NSString *version=CSMessageMergeTestProfileVersion;
+    return CSWeChatHostVersionIsSupported(CSMessageMergeTestProfileVersion);
 #else
-    NSString *version=NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
+    static BOOL supported;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ supported=CSWeChatHostSupportsModernChat(); });
+    return supported;
 #endif
-    return [version isEqual:@"8.0.78"] || [version hasPrefix:@"8.0.78."] ||
-        [version isEqual:@"8.0.80"] || [version hasPrefix:@"8.0.80."];
 }
 static NSMethodSignature *CSNativeSignature(id receiver, NSString *name, const char *result, NSUInteger arguments) {
     if (!receiver) return nil;

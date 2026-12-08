@@ -2,7 +2,7 @@
 
 面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、自动回复和配置备份等功能，可在插件设置中按需开启。
 
-**源码版本：`3.0-6`（含全部既有模块）** · **架构：`arm64` / `arm64e`** · **最低编译目标：iOS 15.0**
+**源码版本：`3.0-7`（含全部既有模块）** · **架构：`arm64` / `arm64e`** · **最低编译目标：iOS 15.0**
 
 [功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [源码编译](#源码编译) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
@@ -32,18 +32,18 @@
 
 需要能够向微信加载插件的 iOS 注入环境。近期适配参考为微信 `8.0.78`、`8.0.80`，广告净化等私有接口以 `8.0.80.34` 为核验依据；这不代表所有系统、微信版本及插件组合均已通过真机验证。安装包声明依赖 `mobilesubstrate >= 0.9.5000`。
 
-当前版本为 **3.0-6 正式版**。聊天分组支持浅色和深色背景、0–100% 圆角比例及三种搜索入口状态，相关设置可随配置备份。[本版说明](packages/3.0-6/README.md)
+当前版本为 **3.0-7 正式版**。聊天输入栏支持液态玻璃、独立背景色、输入框尺寸、四个图标的大小，以及带文字样式的语音占位。语音切回键盘时，淡出动画保留当前的语音文字和玻璃样式。[本版说明](packages/3.0-7/README.md)
 
-延续 beta02 的反检测清理结果与旧版备份兼容行为，保留其余 25 项能力和其他模块。实际接口安装、触发及业务表现需要在原设备与原注入环境验收，详见[反检测说明](docs/features/client-guard.md)。
+延续 3.0-6 beta02 的反检测清理结果与旧版备份兼容行为，保留其余 25 项能力和其他模块。实际接口安装、触发及业务表现需要在原设备与原注入环境验收。[反检测说明](docs/features/client-guard.md)
 
 本版包含全部既有功能。完整产物按现有注入环境选择：
 
 | 环境／产物 | 下载 | 说明 |
 | --- | --- | --- |
-| Rootless · 3.0-6 | [安装包](packages/3.0-6/com.wechat.improve_3.0-6_iphoneos-arm64.deb) | 完整包，安装至 `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
-| Rootful · 3.0-6 | [安装包](packages/3.0-6/com.wechat.improve_3.0-6_iphoneos-arm.deb) | 完整包，安装至 `/Library/MobileSubstrate/DynamicLibraries/` |
-| 重签用动态库 · 3.0-6 | [WeChatImprove.dylib](packages/3.0-6/WeChatImprove.dylib) | 与本版 Rootful 包内动态库一致 |
-| 3.0-6 校验与调试 | [SHA-256 清单](packages/3.0-6/SHA256SUMS) · [调试符号](packages/3.0-6/symbols.zip) | 产物详情见[发布说明](packages/3.0-6/README.md) |
+| Rootless · 3.0-7 | [安装包](packages/3.0-7/com.wechat.improve_3.0-7_iphoneos-arm64.deb) | 完整包，安装至 `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
+| Rootful · 3.0-7 | [安装包](packages/3.0-7/com.wechat.improve_3.0-7_iphoneos-arm.deb) | 完整包，安装至 `/Library/MobileSubstrate/DynamicLibraries/` |
+| 重签用动态库 · 3.0-7 | [WeChatImprove.dylib](packages/3.0-7/WeChatImprove.dylib) | 与本版 Rootful 包内动态库一致 |
+| 3.0-7 校验与调试 | [SHA-256 清单](packages/3.0-7/SHA256SUMS) · [调试符号](packages/3.0-7/symbols.zip) | [发布说明](packages/3.0-7/README.md) |
 
 <br />
 
@@ -154,7 +154,7 @@ for task_scheme in rootless rootful; do
 done
 ```
 
-Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用独立临时构建目录，完整产物写入 `packages/3.0-6/`，保留调试符号与 Logos 中间文件。本轮提供 Rootless、Rootful 完整包及与 Rootful 包内一致的重签动态库。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
+Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用独立临时构建目录，完整产物写入 `packages/3.0-7/`，保留调试符号与 Logos 中间文件。本轮提供 Rootless、Rootful 完整包及与 Rootful 包内一致的重签动态库。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
 
 > `make clean` 会删除整个 `.theos/` 和 `packages/`，包括已有安装包与调试符号。清理前先将需要保留的产物保存到这两个目录之外。
 

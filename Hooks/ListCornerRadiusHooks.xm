@@ -9,6 +9,7 @@
 #import "CSListCornerDiscoverAdapter.h"
 #import "CSListCornerMoreAdapter.h"
 #import "CSCloseFriendSessionPresentation.h"
+#import "CSListCornerHookInstallation.h"
 
 static UIView *CSListCornerSectionView(id owner, UITableView *table, UIView *original, NSInteger section, CSListCornerPage page, BOOL footer) {
     CSListCornerSnapshot *configuration=[[CSListCornerConfiguration sharedConfiguration] snapshot];
@@ -82,11 +83,7 @@ static UIView *CSListCornerSectionView(id owner, UITableView *table, UIView *ori
 %hook MMTableViewCell
 - (void)layoutSubviews {
     %orig;
-    UITableViewCell *cell=(UITableViewCell *)self;
-    UITableView *table=CSListCornerTableForView(cell);
-    CSListCornerDiscoverDecorate(cell,table,nil,nil);
-    CSListCornerRepairCellSeparators(cell,table);
-    CSListCornerRepairCellSelection(cell,table);
+    CSListCornerRepairCellLayout((UITableViewCell *)self);
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
     %orig;
@@ -224,14 +221,11 @@ static UIView *CSListCornerSectionView(id owner, UITableView *table, UIView *ori
     %orig;
     // Native theme/layout can replace backgroundView even when there are no cells.
     CSListCornerPrepareTable(self,CSListCornerPageSession,NO);
-    for (UITableViewCell *cell in CSListCornerOwnedTable(self,CSListCornerPageSession).visibleCells) {
-        CSListCornerRefreshSessionGeometry(cell);
-        CSCloseFriendRefreshSessionCover(cell);
-    }
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     CSListCornerPrepareTable(self,CSListCornerPageSession,YES);
+    CSListCornerRefreshSessionSpacing(self);
 }
 - (id)tableView:(id)arg1 cellForRowAtIndexPath:(id)arg2 {
     UITableViewCell *cell=%orig;
@@ -245,7 +239,8 @@ static UIView *CSListCornerSectionView(id owner, UITableView *table, UIView *ori
 - (CGFloat)tableView:(id)arg1 heightForHeaderInSection:(NSInteger)arg2 {
     CGFloat originalHeight=%orig;
     CSListCornerSnapshot *configuration=[[CSListCornerConfiguration sharedConfiguration] snapshot];
-    return CSListCornerHeaderHeight(CSListCornerPageSession,configuration.enabled && CSListCornerOwnsTable(self,(UITableView *)arg1,CSListCornerPageSession),originalHeight,arg2,configuration.pinnedGap,configuration.normalGap);
+    BOOL ownsTable=CSListCornerOwnsTable(self,(UITableView *)arg1,CSListCornerPageSession);
+    return CSListCornerHeaderHeight(CSListCornerPageSession,configuration.enabled && ownsTable,originalHeight,arg2,configuration.pinnedGap,configuration.normalGap);
 }
 - (UIView *)tableView:(id)arg1 viewForHeaderInSection:(NSInteger)arg2 {
     UIView *originalView=%orig;
@@ -323,5 +318,8 @@ static UIView *CSListCornerSectionView(id owner, UITableView *table, UIView *ori
 %end
 
 %ctor {
-    CSBackupWhenReady(^{ %init; });
+    CSBackupWhenReady(^{
+        CSListCornerPrepareSessionHeaderHooks();
+        %init;
+    });
 }

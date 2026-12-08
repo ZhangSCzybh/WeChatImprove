@@ -5,6 +5,8 @@
 
 @interface BaseMsgContentViewController : UIViewController @end
 @interface MMGrowTextView : UIView @end
+@interface MMUIButton : UIButton @end
+@interface MMTransparentButton : UIButton @end
 @interface MMInputToolView : UIView
 @property(nonatomic, strong) MMGrowTextView *textView;
 @end
@@ -47,14 +49,46 @@
     CSInputTextStyleNativeBegin(self, CSInputTextNativeAttributed, text);
     @try { %orig; } @finally { CSInputTextStyleNativeEnd(self); }
 }
+- (void)refreshDictationIconPosition { %orig; CSInputTextStyleDictationPositionChanged(self); }
 %end
 
 %hook MMInputToolView
-- (void)layoutSubviews { %orig; CSInputTextStyleApply(self.textView); CSInputTextGestureApplyTool(self); }
-- (void)didMoveToWindow { %orig; CSInputTextGestureApplyTool(self); }
-- (void)updateToolViewHeight:(BOOL)animated { %orig; CSInputTextStyleApply(self.textView); CSInputTextGestureApplyTool(self); }
-- (void)onWillAppear { %orig; CSInputTextStyleApply(self.textView); CSInputTextGestureApplyTool(self); }
-- (void)onViewDidInit { %orig; CSInputTextStyleApply(self.textView); CSInputTextGestureApplyTool(self); }
+- (void)layoutSubviews { %orig; CSInputTextStyleApplyTool(self); CSInputTextGestureApplyTool(self); }
+- (void)didMoveToWindow { %orig; CSInputTextStyleApplyTool(self); CSInputTextGestureApplyTool(self); }
+- (void)updateToolViewHeight:(BOOL)animated { %orig; CSInputTextStyleApplyTool(self); CSInputTextGestureApplyTool(self); }
+- (void)onWillAppear { %orig; CSInputTextStyleApplyTool(self); CSInputTextGestureApplyTool(self); }
+- (void)onViewDidInit { %orig; CSInputTextStyleApplyTool(self); CSInputTextGestureApplyTool(self); }
+- (void)setInputMode:(unsigned long long)mode animated:(BOOL)animated { %orig; CSInputTextStyleApplyTool(self); }
+- (void)updateToolViewHeight:(BOOL)animated withAnimationBlock:(void (^)(void))animation {
+    if (!CSInputTextStyleHasVoicePanelHeight(self)) { %orig; return; }
+    void (^resize)(void) = ^{
+        CSInputTextStyleApplyVoicePanelHeight(self);
+        if (animation) animation();
+    };
+    %orig(animated, resize);
+}
+%end
+
+%hook MMTransparentButton
+- (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
+    UIImage *background = CSInputTextStyleRecordBackgroundImage(self, image, state);
+    %orig(background, state);
+}
+- (void)setTitle:(NSString *)title forState:(UIControlState)state {
+    %orig(CSInputTextStyleRecordTitle(self, title, state), state);
+}
+- (void)setAttributedTitle:(NSAttributedString *)title forState:(UIControlState)state {
+    %orig(CSInputTextStyleRecordAttributedTitle(self, title, state), state);
+}
+- (void)setHighlighted:(BOOL)highlighted { %orig; CSInputTextStyleRecordStateChanged(self); }
+- (void)setEnabled:(BOOL)enabled { %orig; CSInputTextStyleRecordStateChanged(self); }
+%end
+
+%hook MMUIButton
+- (void)setImage:(UIImage *)image forState:(UIControlState)state {
+    UIImage *glyph = CSInputTextStyleAttachmentImage(self, image, state);
+    %orig(glyph, state);
+}
 %end
 
 %ctor {

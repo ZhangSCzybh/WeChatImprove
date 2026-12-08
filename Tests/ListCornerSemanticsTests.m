@@ -67,7 +67,13 @@ VIEW_CLASS(TextStateProfileCardContentView,UIView)
 @property(nonatomic,strong) UILabel *titleLabel;
 @end
 @implementation MMTableSectionHeaderView @end
-VIEW_CLASS(_UITableViewCellSeparatorView,UIView)
+@interface _UITableViewCellSeparatorView : UIView
+@property(nonatomic) NSUInteger visibilityWrites;
+@end
+@implementation _UITableViewCellSeparatorView
+- (void)setHidden:(BOOL)hidden { self.visibilityWrites++; [super setHidden:hidden]; }
+- (void)setAlpha:(CGFloat)alpha { self.visibilityWrites++; [super setAlpha:alpha]; }
+@end
 @interface ReentrantContentCell : UITableViewCell
 @property(nonatomic,copy) void (^onContent)(void);
 @end
@@ -80,6 +86,8 @@ VIEW_CLASS(_UITableViewCellSeparatorView,UIView)
 @implementation ProjectionFixture @end
 @interface CSGroupListAdapter ()
 @property(nonatomic,readwrite,getter=isActive) BOOL active;
+@property(nonatomic,readwrite) BOOL usesNativeSessionModel;
+@property(atomic,readwrite) NSUInteger changeDepth;
 @property(nonatomic,strong) ProjectionFixture *projection;
 @property(nonatomic,copy) NSDictionary *nativeToDisplay;
 @end
@@ -87,8 +95,17 @@ VIEW_CLASS(_UITableViewCellSeparatorView,UIView)
 + (instancetype)adapterForTable:(UITableView *)table { return table.groupAdapter; }
 - (NSIndexPath *)displayPath:(NSIndexPath *)path { return self.nativeToDisplay[path]; }
 @end
+@interface CountingListCornerConfiguration : CSListCornerConfiguration
+@property(nonatomic) NSUInteger snapshotCalls;
+@end
+@implementation CountingListCornerConfiguration
+- (CSListCornerSnapshot *)snapshot {
+    self.snapshotCalls++;
+    return [super snapshot];
+}
+@end
 static MemoryDefaults *FixtureDefaults;
-static CSListCornerConfiguration *FixtureConfiguration;
+static CountingListCornerConfiguration *FixtureConfiguration;
 static id SharedConfiguration(id self,SEL command) { return FixtureConfiguration; }
 @interface SettingsFixture : NSObject
 @property(nonatomic) CGFloat cornerRadius,leftMargin,rightMargin,topSessionTopMargin,normalSessionTopMargin;
@@ -586,6 +603,46 @@ static void SessionFirstLayoutTests(void) {
     CSListCornerRefreshSessionGeometry(reentrant);reentrant.onContent=nil;
     Check(visits==1,@"geometry repair guard blocks contentView-triggered recursive layout");
 }
+static void SessionGeometrySnapshotTests(void) {
+    Configure();
+    UITableView *table=Table();
+    id owner=Owner(CSListCornerPageSession,table);
+    UITableViewCell *cell=Cell(table,0,0);
+    cell.separatorInset=(UIEdgeInsets){1,2,3,4};
+    cell.layoutMargins=(UIEdgeInsets){5,6,7,8};
+    cell.preservesSuperviewLayoutMargins=YES;
+    cell.backgroundColor=UIColor.whiteColor;
+    __block NSUInteger nativeLayouts=0;
+    NSUInteger snapshots=FixtureConfiguration.snapshotCalls;
+    HookFakeMainFrameCellLayout(cell,^{nativeLayouts++;});
+    HookNewMainFrameCellLayout(cell,^{nativeLayouts++;});
+    Check(FixtureConfiguration.snapshotCalls==snapshots,@"fresh native and fake cell layouts skip the configuration snapshot");
+    Check(nativeLayouts==2 && cell.contentView.subviews.count==0,@"fresh cell layout runs both native callbacks and leaves native content intact");
+
+    CSListCornerSessionDecorate(cell,table,cell.path,owner);
+    UIView *card=CSListCornerExistingSessionBackground(cell);
+    Check(card.superview==cell.contentView,@"normal display establishes an owned session card");
+    [FixtureConfiguration saveEnabled:NO];
+    snapshots=FixtureConfiguration.snapshotCalls;
+    HookNewMainFrameCellLayout(cell,^{nativeLayouts++;});
+    Check(FixtureConfiguration.snapshotCalls>snapshots && !card.superview,@"decorated cell reads disabled configuration and removes the owned card");
+    Check(UIEdgeInsetsEqualToEdgeInsets(cell.separatorInset,(UIEdgeInsets){1,2,3,4}) &&
+          UIEdgeInsetsEqualToEdgeInsets(cell.layoutMargins,(UIEdgeInsets){5,6,7,8}) &&
+          cell.preservesSuperviewLayoutMargins && [cell.backgroundColor isEqual:UIColor.whiteColor],
+          @"disabling the card restores the native margins, separator and paint");
+    snapshots=FixtureConfiguration.snapshotCalls;
+    HookNewMainFrameCellLayout(cell,^{nativeLayouts++;});
+    Check(FixtureConfiguration.snapshotCalls==snapshots && nativeLayouts==4,@"subsequent native layout skips the snapshot after disable cleanup");
+
+    Configure();
+    CSListCornerSessionDecorate(cell,table,cell.path,owner);
+    Check(CSListCornerExistingSessionBackground(cell).superview==cell.contentView,@"the same cell can be decorated again on display");
+    CSListCornerRemoveSessionAppearance(cell);
+    snapshots=FixtureConfiguration.snapshotCalls;
+    HookNewMainFrameCellLayout(cell,^{nativeLayouts++;});
+    Check(FixtureConfiguration.snapshotCalls==snapshots && nativeLayouts==5 && !CSListCornerExistingSessionBackground(cell),
+          @"layout between reuse cleanup and display leaves the cell native and skips the snapshot");
+}
 static void ContactsCountFooterTests(void) {
     Configure();UITableView *table=Table();ContactsViewController *owner=Owner(CSListCornerPageContacts,table);
     UIView *footer=View(UIView.class,CGRectMake(0,900,390,50));footer.backgroundColor=UIColor.whiteColor;
@@ -662,12 +719,19 @@ static void ScreenshotRegressionTests(void) {
     UITableViewCell *cell=Cell(contacts,0,4);
     UIView *wrapper=View(MMUIView.class,cell.bounds);cell->m_subContentView=wrapper;[cell.contentView addSubview:wrapper];
     UIView *line=View(UIView.class,CGRectMake(52,59.5,338,.5));[wrapper addSubview:line];
-    UIView *namedLine=View(_UITableViewCellSeparatorView.class,CGRectMake(52,59.5,338,.5));[cell.contentView addSubview:namedLine];
+    _UITableViewCellSeparatorView *namedLine=[[_UITableViewCellSeparatorView alloc] initWithFrame:CGRectMake(52,59.5,338,.5)];
+    [cell.contentView addSubview:namedLine];
     UIView *zeroBusiness=View(TextStateProfileCardContentView.class,CGRectMake(0,60,390,0));[wrapper addSubview:zeroBusiness];
     UIView *progress=View(UIView.class,CGRectMake(52,25,300,.5));[wrapper addSubview:progress];
     CSListCornerContactsDecorate(cell,contacts,cell.path,owner);
     Check(line.hidden && namedLine.hidden,@"native thin edge line and nested UIKit separator are removed");
     Check(!zeroBusiness.hidden && !progress.hidden,@"zero-height business views and interior progress lines are preserved");
+    NSUInteger writes=namedLine.visibilityWrites;
+    HookMMTableViewCellLayout(cell);
+    Check(namedLine.visibilityWrites==writes,@"a stable separator does not receive redundant visibility writes");
+    namedLine.hidden=NO;namedLine.alpha=1;
+    HookMMTableViewCellLayout(cell);
+    Check(namedLine.hidden && namedLine.alpha==0,@"the next layout hides a separator restored by the native view");
     UITableView *more=Table();Owner(CSListCornerPageMore,more);UITableViewCell *moreCell=Cell(more,0,1);
     UIView *lateLine=View(UIView.class,CGRectMake(52,59.5,338,.5));[moreCell.contentView addSubview:lateLine];
     more.throwsOnQuery=YES;HookMMTableViewCellLayout(moreCell);
@@ -688,14 +752,16 @@ static void ScreenshotRegressionTests(void) {
     Configure();
 }
 #include "FoldedCardIntegrationTests.h"
+#include "SessionSectionSpacingTests.h"
+#include "SessionSpacingAppearanceTests.h"
 #include "ListRestoreTests.h"
 #include "ListCornerAppearanceTests.h"
 int main(int argc,const char **argv) { @autoreleasepool {
     if(argc!=2)return 2;
     NSDictionary *baseline=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[1])] options:0 error:NULL];
-    FixtureDefaults=[MemoryDefaults new];FixtureConfiguration=[[CSListCornerConfiguration alloc] initWithDefaults:FixtureDefaults];
+    FixtureDefaults=[MemoryDefaults new];FixtureConfiguration=[[CountingListCornerConfiguration alloc] initWithDefaults:FixtureDefaults];
     method_setImplementation(class_getClassMethod(CSListCornerConfiguration.class,@selector(sharedConfiguration)),(IMP)SharedConfiguration);
-    ConfigurationTests(baseline);ConfigurationBoundaryTests();HeightTests(baseline);RendererTests();GroupRegionBackgroundTests();OwnershipAndSessionTests();ContactsDiscoverMoreTests();ReviewCompatibilityTests();ScreenshotRegressionTests();ContactsCountFooterTests();SessionFirstLayoutTests();SessionViewportTests();FoldedCardIntegrationTests();SessionLifecycleRestoreTests();SessionRestoreBoundaryTests();SessionRestorePaintTests();ListCornerPageAppearanceTests();
+    ConfigurationTests(baseline);ConfigurationBoundaryTests();HeightTests(baseline);SessionSectionSpacingTests();SessionSpacingAppearanceTests();RendererTests();GroupRegionBackgroundTests();OwnershipAndSessionTests();ContactsDiscoverMoreTests();ReviewCompatibilityTests();ScreenshotRegressionTests();ContactsCountFooterTests();SessionFirstLayoutTests();SessionGeometrySnapshotTests();SessionViewportTests();FoldedCardIntegrationTests();SessionLifecycleRestoreTests();SessionRestoreBoundaryTests();SessionAttachedCellTests();SharedCellLayoutScopeTests();SessionRestorePaintTests();ListCornerPageAppearanceTests();
     fprintf(stdout,"List corners: %lu checks, %lu failures (production modules, extracted Hooks + group role function, real index scopes; host doubles, no device rendering claim)\n",(unsigned long)checks,(unsigned long)failures);
     return failures?1:0;
 } }

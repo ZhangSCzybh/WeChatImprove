@@ -20,6 +20,9 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
  "$test_dir/AINativeDispatchUnderTest.m" Controllers/CSAINativeSyncObserver.m Controllers/CSBackgroundSyncBudget.m Tests/AINativeSyncObserverTests.m \
  -o "$test_dir/tests"
 "$test_dir/tests"
+for version in 8.0.79 8.0.81 8.0.81.35 8.0.100 9.0.0; do
+ "$test_dir/tests" version "$version"
+done
 for mode in create-return-c create-argument-Q create-argument-count return-result-B return-event-Q handle-result-B handle-processed-c; do
  "$test_dir/tests" "$mode"
 done

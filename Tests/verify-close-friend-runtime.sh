@@ -18,7 +18,7 @@ while depth:
     depth+=(source[pos]=='{')-(source[pos]=='}'); pos+=1
 (Path(sys.argv[1])/'ManagerExpiryUnderTest.h').write_text(source[start:pos])
 methods=[]
-for name in ['start', 'schedulePolicyRefresh','flushPolicyRefresh','lockAndReturnToSafePage','resign:', 'suspend:', 'active:', 'accountChanged:', 'validateToken:', 'cancelBiometricAuthentication', 'biometricFailureReason:', 'biometricPasswordFallbackFrom:', 'finishBiometricContext:', 'authenticateFrom:']:
+for name in ['start', 'schedulePolicyRefresh','flushPolicyRefresh','lockAndReturnToSafePageRefreshingAccount:','lockAndReturnToSafePage','resign:', 'suspend:', 'active:', 'accountChanged:', 'validateToken:', 'cancelBiometricAuthentication', 'biometricFailureReason:', 'biometricPasswordFallbackFrom:', 'finishBiometricContext:', 'authenticateFrom:']:
     import re
     start=re.search(r'^- \([^)]+\)'+re.escape(name)+r'(?=[ :(])',source,re.M).start()
     opening=source.index('{',start);depth=1;pos=opening+1

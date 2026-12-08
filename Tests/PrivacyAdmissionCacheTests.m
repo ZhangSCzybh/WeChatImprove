@@ -4,6 +4,7 @@
 #import "CSCloseFriendPolicy.h"
 #import "CSCloseFriendRuntime.h"
 #import "CSGroupProjection.h"
+#import "CSGroupRefreshState.h"
 #import "CSGroupNativeBridge.h"
 #import "CSGroupIndexScope.h"
 #import "WESessionTabItem.h"
@@ -46,8 +47,14 @@ id CSGetService(Class cls) { (void)cls; return nil; }
 @implementation UITableViewCell @end
 @interface AdmissionTable : NSObject
 @property(nonatomic,copy) NSArray<UITableViewCell *> *visibleCells;
+@property(nonatomic) NSUInteger visibleCellReads;
 @end
-@implementation AdmissionTable @end
+@implementation AdmissionTable
+@synthesize visibleCells=_visibleCells;
+- (NSArray<UITableViewCell *> *)visibleCells { self.visibleCellReads++;return _visibleCells; }
+- (NSArray<UITableViewCell *> *)attachedCells { return _visibleCells; }
+@end
+static inline NSArray<UITableViewCell *> *CSListCornerAttachedCells(AdmissionTable *table) { return table.attachedCells; }
 @interface CSCloseFriendListShield : NSObject
 - (void)shieldCell:(UITableViewCell *)cell;
 - (void)prepareForPublication;
@@ -63,6 +70,12 @@ id CSGetService(Class cls) { (void)cls; return nil; }
 @implementation CSGroupNativeSessionCoordinator
 + (instancetype)sharedCoordinator { [NSException raise:@"UnexpectedNativeModel" format:@"Privacy admission fixture uses compatibility rows"]; return nil; }
 @end
+@class CSGroupListAdapter;
+static NSHashTable<CSGroupListAdapter *> *Adapters(void) {
+    static NSHashTable<CSGroupListAdapter *> *adapters;
+    if (!adapters) adapters=[NSHashTable weakObjectsHashTable];
+    return adapters;
+}
 @interface CSGroupListAdapter : NSObject
 @property(nonatomic,strong) AdmissionTable *table;
 @property(nonatomic,strong) CSGroupProjection *projection;
@@ -71,6 +84,12 @@ id CSGetService(Class cls) { (void)cls; return nil; }
 @property(nonatomic) NSUInteger snapshotEpoch,changeDepth,layoutRequests,modelRevision;
 @property(nonatomic) BOOL usesNativeSessionModel,nativeBoundaryHeld,pageActive,pageCancelledBeforeShield;
 @property(nonatomic) NSUInteger nativeModelRevision,pageCancellations;
+@property(nonatomic) NSUInteger privacyPolicyGeneration,privacyNotificationDepth,scheduledRefreshes,refreshes;
+@property(nonatomic) CSGroupChangeKind pendingChanges;
++ (void)closeFriendPolicyChanged:(NSNotification *)notification;
+- (void)requestTabBadgeSourceRefresh;
+- (void)scheduleRefresh;
+- (void)refresh;
 - (BOOL)isActive;
 - (void)requestRefresh;
 - (void)performSessionListLayout:(void (^)(void))layout;
@@ -85,13 +104,16 @@ id CSGetService(Class cls) { (void)cls; return nil; }
 @implementation CSGroupListAdapter
 - (BOOL)isActive { return self.active; }
 - (void)requestRefresh { self.layoutRequests++; self.dirty=YES; }
+- (void)requestTabBadgeSourceRefresh {}
+- (void)scheduleRefresh { self.scheduledRefreshes++; }
+- (void)refresh { self.refreshes++; }
 - (BOOL)adoptCompatibilityModelIfNeeded { return NO; }
 - (void)restorePendingViewport {}
 - (void)cancelInvalidPageTransition {}
 - (void)finishPageTransitionIfReady {}
 - (void)cancelPageTransition {
     self.pageCancellations++; self.pageActive=NO; self.pageCancelledBeforeShield=YES;
-    for (UITableViewCell *cell in self.table.visibleCells) if (cell.hidden) self.pageCancelledBeforeShield=NO;
+    for (UITableViewCell *cell in self.table.attachedCells) if (cell.hidden) self.pageCancelledBeforeShield=NO;
 }
 #include "AdmissionProductionBody.h"
 @end
@@ -125,13 +147,15 @@ static CSGroupListAdapter *Fresh(void) {
     return adapter;
 }
 static void Layout(CSGroupListAdapter *adapter) {
+    NSUInteger visibleReads=adapter.table.visibleCellReads;
     CSGroupWithNativeIndices(adapter.table,^{
         [adapter performSessionListLayout:^{originalLayouts++;Check(!CSGroupUsesNativeIndices(adapter.table),@"original consumes display coordinates");}];
         Check(CSGroupUsesNativeIndices(adapter.table),@"admission restores caller index scope");
     });
+    Check(adapter.table.visibleCellReads==visibleReads,@"privacy layout admission never queries the UIKit visible-cell getter");
 }
 static BOOL AllHidden(CSGroupListAdapter *adapter) {
-    for(UITableViewCell *cell in adapter.table.visibleCells)if(!cell.hidden)return NO;
+    for(UITableViewCell *cell in adapter.table.attachedCells)if(!cell.hidden)return NO;
     return YES;
 }
 static void Record(NSString *name,CSGroupListAdapter *adapter) {
@@ -217,8 +241,8 @@ int main(void) { @autoreleasepool {
 
     adapter=Fresh();adapter.pageActive=YES;
     NSArray *safeRows=adapter.projection.sections.firstObject;
-    for (NSUInteger i=0;i<adapter.table.visibleCells.count;i++)
-        objc_setAssociatedObject(adapter.table.visibleCells[i],&CellRowKey,@{@"row":safeRows[i],@"account":account},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSUInteger i=0;i<adapter.table.attachedCells.count;i++)
+        objc_setAssociatedObject(adapter.table.attachedCells[i],&CellRowKey,@{@"row":safeRows[i],@"account":account},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [adapter prepareForVisibility];
     Check(adapter.pageActive && !adapter.pageCancellations && !adapter.sessionLayoutHeld && !adapter.layoutRequests,
         @"a proven safe visibility boundary preserves the active page snapshot without adding recovery");
@@ -226,6 +250,17 @@ int main(void) { @autoreleasepool {
     [adapter prepareForVisibility];
     Check(!adapter.pageActive && adapter.pageCancellations==1 && adapter.pageCancelledBeforeShield && AllHidden(adapter) && adapter.sessionLayoutHeld && !originalLayouts,
         @"unsafe visibility synchronously cancels the sibling page snapshot before cell shielding and before any native layout");
+    Check(!adapter.table.visibleCellReads,@"visibility preparation shields attached rows without querying the UIKit visible-cell getter");
+
+    adapter=Fresh();
+    [Adapters() addObject:adapter];
+    account=@"new-account-fixture";
+    [CSGroupListAdapter closeFriendPolicyChanged:nil];
+    Check(AllHidden(adapter) && adapter.sessionLayoutHeld && adapter.privacyRefreshPending && adapter.dirty &&
+        adapter.privacyPolicyGeneration==1 && adapter.scheduledRefreshes==1 && !adapter.refreshes &&
+        !adapter.table.visibleCellReads && !adapter.privacyNotificationDepth,
+        @"account notification synchronously shields old rows and queues publication without refreshing on its stack");
+    [Adapters() removeObject:adapter];
 
     // This uses the real runtime snapshot getter and monotonic expiry, with only
     // persistence/credentials replaced by in-memory providers. No disk or real account.

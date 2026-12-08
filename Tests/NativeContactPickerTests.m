@@ -5,6 +5,7 @@
 static NSUInteger checks, nativeDoneCalls;
 static NSUInteger groupInitCalls, groupButtonCalls, friendButtonCalls, friendPanelCalls;
 static BOOL wrapPickerBeforeLoad, useBottomToolView;
+static BOOL omitGroupNavigationAction, resetPickerNavigationOnAppear;
 static NSUInteger toolDoneCalls;
 static NSString *account=@"me";
 static void (^duringDismissal)(void);
@@ -24,7 +25,13 @@ static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FA
 @implementation UIView @end
 @implementation UIControl @end
 @implementation UIButton @end
-@implementation UIBarButtonItem @end
+@implementation UIBarButtonItem
+- (instancetype)initWithTitle:(NSString *)title style:(UIBarButtonItemStyle)style target:(id)target action:(SEL)action {
+    if ((self = [super init])) { _title = [title copy]; _target = target; _action = action; _enabled = YES; }
+    return self;
+}
+@end
+@implementation UISearchController @end
 @implementation UINavigationItem @end
 @implementation UISheetPresentationController @end
 @implementation UISheetPresentationControllerDetent
@@ -34,12 +41,14 @@ static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FA
 @implementation UIViewController
 - (instancetype)init {if((self=[super init])){_view=[UIView new];_navigationItem=[UINavigationItem new];_navigationItem.rightBarButtonItem=[UIBarButtonItem new];}return self;}
 - (void)viewDidLoad {}
+- (void)viewDidAppear:(BOOL)animated {}
 - (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void(^)(void))completion {
     if(requireVisiblePresentation && (!self.view.window || self.presentedViewController || self.isBeingDismissed)) { invalidPresentations++; return; }
     self.presentedViewController=controller;controller.presentingViewController=self;
     controller.view.window=self.view.window;
     if([controller isKindOfClass:UINavigationController.class]) {
         UIViewController *top=[(UINavigationController *)controller topViewController];top.view.window=controller.view.window;[top loadViewIfNeeded];
+        [top viewDidAppear:animated];
     }
     if(deferPickerPresentation && [controller isKindOfClass:UINavigationController.class]) pendingPickerPresentation=[completion copy];
     else if(completion)completion();
@@ -69,6 +78,7 @@ static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FA
 @end
 @implementation UINavigationController
 - (instancetype)initWithRootViewController:(UIViewController *)root {if((self=[super init])){self.viewControllers=@[root];self.topViewController=root;root.navigationController=self;root.parentViewController=self;}return self;}
+- (void)setNavigationBarHidden:(BOOL)hidden animated:(BOOL)animated { self.navigationBarHidden = hidden; }
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     self.viewControllers=[self.viewControllers arrayByAddingObject:controller];self.topViewController=controller;
     controller.navigationController=self;controller.parentViewController=self;controller.view.window=self.view.window;
@@ -88,6 +98,13 @@ static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FA
 @end
 @implementation CContact @end
 static CContact *Contact(NSString *name){CContact *c=[CContact new];c.m_nsUsrName=name;return c;}
+static void ResetNavigationForNativeAppearance(UIViewController *picker) {
+    if (!resetPickerNavigationOnAppear) return;
+    picker.navigationController.navigationBarHidden = YES;
+    picker.navigationItem.rightBarButtonItem = nil;
+    picker.navigationItem.searchController = [UISearchController new];
+    picker.navigationItem.searchController.hidesNavigationBarDuringPresentation = YES;
+}
 @interface CContactMgr : NSObject
 - (id)getContactByName:(NSString *)name;
 @end
@@ -155,6 +172,7 @@ CSGroupRowCategory CSGroupCategoryForContact(id contact){return [[contact m_nsUs
 @end
 @implementation MultiSelectContactsViewController
 - (void)initData {}
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; ResetNavigationForNativeAppearance(self); }
 - (void)viewDidLoad {
     [self initData];self.m_selectView=[ContactSelectView new];self.m_selectView.m_dicMultiSelect=[self.m_dicMultiSelect mutableCopy];
     if(useBottomToolView) {
@@ -223,11 +241,13 @@ CSGroupRowCategory CSGroupCategoryForContact(id contact){return [[contact m_nsUs
 @implementation GroupSelectContactsViewController
 - (void)initData {groupInitCalls++;self.m_dicMultiSelect=[NSMutableDictionary dictionary];}
 - (void)viewDidLoad {[self initData];[self updateRightBarBtn];}
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; ResetNavigationForNativeAppearance(self); }
 - (void)actionDone {nativeDoneCalls++;}
 - (void)onDone {[self actionDone];}
 - (void)onCancelBack:(id)sender {nativeDoneCalls++;}
 - (void)updateRightBarBtn {
     groupButtonCalls++;
+    if (omitGroupNavigationAction) { self.navigationItem.rightBarButtonItem = nil; return; }
     if(!self.m_rightBarButtonTitle.length)return;
     UIBarButtonItem *button=[UIBarButtonItem new];button.target=self;button.action=@selector(onDone);
     button.title=self.m_dicMultiSelect.count ? [NSString stringWithFormat:@"%@(%lu)",self.m_rightBarButtonTitle,(unsigned long)self.m_dicMultiSelect.count] : self.m_rightBarButtonTitle;
@@ -263,6 +283,74 @@ static void TapGroupDone(GroupSelectContactsViewController *picker) {
     UIBarButtonItem *button=picker.navigationItem.rightBarButtonItem;
     Check(button.enabled&&button.target==picker&&[button.target respondsToSelector:button.action],@"native Done button has an enabled action and target");
     ((void(*)(id,SEL))objc_msgSend)(button.target,button.action);
+}
+static void InvokeSave(UIViewController *picker) {
+    UIBarButtonItem *button = picker.navigationItem.rightBarButtonItem;
+    Check([button.title isEqual:@"保存"] && button.target == picker && [button.target respondsToSelector:button.action],
+        @"explicit Save has a live action on the picker");
+    if ([button.target methodSignatureForSelector:button.action].numberOfArguments == 2)
+        ((void(*)(id,SEL))objc_msgSend)(button.target,button.action);
+    else
+        ((void(*)(id,SEL,id))objc_msgSend)(button.target,button.action,button);
+}
+static void TestSinglePickerExplicitSave(void) {
+    UIViewController *presenter = [UIViewController new];
+    __block NSUInteger saves = 0;
+    __block NSString *saved;
+    __block BOOL valid = YES;
+    void (^completion)(NSString *) = ^(NSString *name) {
+        Check(!presenter.presentedViewController, @"explicit Save callback runs after the modal closes");
+        saved = name;
+        saves++;
+    };
+    useBottomToolView = YES;
+    omitGroupNavigationAction = YES;
+    resetPickerNavigationOnAppear = YES;
+    wrapPickerBeforeLoad = YES;
+    for (NSNumber *groupKind in @[@YES, @NO]) {
+        BOOL group = groupKind.boolValue;
+        NSString *name = group ? @"room@chatroom" : @"alice";
+        NSString *other = group ? @"second@chatroom" : @"bob";
+        NSUInteger previousSaves = saves;
+        NSError *error = nil;
+        Check(CSNativeContactPickerPresentSingleWithSave(presenter,@"选择会话",group,nil,^BOOL{return valid;},completion,&error),
+            @"statistics opens its native single selector with explicit Save");
+        UIViewController *picker = Picker(presenter);
+        UIBarButtonItem *saveButton = picker.navigationItem.rightBarButtonItem;
+        Check([saveButton.title isEqual:@"保存"] && !saveButton.enabled && !picker.navigationController.isNavigationBarHidden,
+            @"appearance restores the visible disabled Save button without a native navigation item");
+        Check(picker.navigationItem.searchController && !picker.navigationItem.searchController.hidesNavigationBarDuringPresentation,
+            @"search leaves Save visible");
+        InvokeSave(picker);
+        Check(presenter.presentedViewController && saves == previousSaves, @"empty selection cannot save");
+        [(id)picker selectContact:Contact(name)];
+        [(id)picker selectContact:Contact(other)];
+        Check(picker.navigationItem.rightBarButtonItem == saveButton && saveButton.enabled,
+            @"native updates keep the same enabled explicit Save for one selected contact");
+        [(id)picker selectContact:Contact(name)];
+        Check(!saveButton.enabled, @"deselecting disables Save again");
+        [(id)picker selectContact:Contact(other)];
+        [picker viewDidAppear:YES];
+        Check(picker.navigationItem.rightBarButtonItem == saveButton && saveButton.enabled && !picker.navigationController.isNavigationBarHidden,
+            @"another appearance restores the selected Save after the native button reset");
+        InvokeSave(picker);
+        Check(saves == previousSaves + 1 && [saved isEqual:other], @"exactly one selected conversation is returned");
+
+        Check(CSNativeContactPickerPresentSingleWithSave(presenter,@"选择会话",group,name,^BOOL{return valid;},completion,&error),
+            @"explicit Save can reopen an existing selection");
+        picker = Picker(presenter);
+        Check(picker.navigationItem.rightBarButtonItem.enabled, @"a valid preselection enables Save");
+        valid = NO;
+        CSNativeContactPickerRevalidate(presenter);
+        valid = YES;
+        Check(picker.view.hidden && !picker.navigationItem.rightBarButtonItem.enabled, @"revalidation conceals the expired selection and disables Save");
+        InvokeSave(picker);
+        Check(saves == previousSaves + 1, @"expired selection never reaches the save callback");
+    }
+    resetPickerNavigationOnAppear = NO;
+    omitGroupNavigationAction = NO;
+    useBottomToolView = NO;
+    wrapPickerBeforeLoad = NO;
 }
 #import "ScheduledTaskPickerPresentationTests.h"
 #import "GroupPickerPresentationTests.h"
@@ -443,6 +531,7 @@ int main(void){@autoreleasepool{
     CSNativeContactPickerPresentSingle(presenter,@"选择一个好友",NO,@"alice",^BOOL{return valid;},saveSingle,&error);friends=(id)Picker(presenter);
     duringDismissal=^{valid=NO;};[friends actionDone];duringDismissal=nil;valid=YES;
     Check(singleSaves==before,@"single target validity is rechecked after dismissal");
+    TestSinglePickerExplicitSave();
     Check(nativeDoneCalls==0,@"single target selection never sends a message or creates a group");
     printf("Native contact picker: %lu checks passed\n",(unsigned long)checks);
 }return 0;}

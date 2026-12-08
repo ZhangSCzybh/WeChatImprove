@@ -93,15 +93,9 @@ typedef NSInteger UITableViewScrollPosition;
 - (NSIndexPath *)displayPath:(NSIndexPath *)path { return path ? self.displayRows[path] : nil; }
 - (void)requestRefresh { self.dirty=YES; self.refreshRequests++; }
 - (void)deferNativePresentation { self.fallbacks++; self.nativePresentation=YES; self.publishedTabID=@"preset_0"; }
+- (UITableViewCell *)cellForDisplayPath:(NSIndexPath *)path target:(id)target { (void)path; (void)target; return nil; }
 @end
-@interface TestProxy : NSObject
-@property(nonatomic,strong) CSGroupListAdapter *adapter;
-@property(nonatomic,strong) Target *target;
-@property(nonatomic,strong) NSMutableDictionary *signatures;
-@end
-@implementation TestProxy
 #include "GroupProxySupport.h"
-@end
 @implementation UITableView
 #include "GroupSelectionHooks.h"
 - (void)originalSelect:(NSIndexPath *)path animated:(BOOL)animated scrollPosition:(NSInteger)position { (void)animated; (void)position; self.selected=path; self.selections++; }
@@ -135,7 +129,7 @@ int main(void) { @autoreleasepool {
     NSString *suite=[@"com.wechat.tests.selection." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
     Target *target=[Target new]; CSGroupListAdapter *a=Fixture(defaults);
-    TestProxy *proxy=[TestProxy new]; proxy.adapter=a; proxy.target=target;
+    CSGroupTableProxy *proxy=[CSGroupTableProxy new]; proxy.adapter=a; proxy.target=target;
     Check(![proxy respondsToSelector:@selector(tableView:trailingSwipeActionsConfigurationForRowAtIndexPath:)],@"projected proxy does not advertise unsupported block/index callbacks");
     Check([proxy respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)],@"projected proxy keeps supported identity-mapped callbacks");
     CSGroupWithNativeIndices(a.table, ^{ Check([proxy respondsToSelector:@selector(tableView:trailingSwipeActionsConfigurationForRowAtIndexPath:)],@"native scope retains the host's actual callback availability"); });

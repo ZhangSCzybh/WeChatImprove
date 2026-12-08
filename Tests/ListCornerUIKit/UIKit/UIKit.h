@@ -43,6 +43,7 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 - (BOOL)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha;
 @end
 @interface UIView : NSObject
++ (void)performWithoutAnimation:(void (^)(void))actions;
 @property(nonatomic) CGRect frame,bounds;
 @property(nonatomic) CGFloat alpha;
 @property(nonatomic) NSInteger tag;
@@ -94,6 +95,9 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 @property(nonatomic,copy) NSArray<NSNumber *> *rows;
 @property(nonatomic) BOOL throwsOnQuery;
 @property(nonatomic) NSUInteger queries,reloads,originalCalls,visibleCellReads;
+@property(nonatomic) NSUInteger begins,ends;
+@property(nonatomic) BOOL hasUncommittedUpdates;
+@property(nonatomic,copy) void (^onBeginUpdates)(void);
 @property(nonatomic,strong) id groupAdapter;
 @property(nonatomic,copy) void (^onQuery)(void);
 @property(nonatomic,readonly) NSInteger numberOfSections;
@@ -101,6 +105,8 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 - (NSInteger)numberOfRowsInSection:(NSInteger)section;
 - (NSIndexPath *)indexPathForCell:(UITableViewCell *)cell;
 - (void)reloadData;
+- (void)beginUpdates;
+- (void)endUpdates;
 - (void)drawFooterLine:(BOOL)draw;
 - (CGFloat)originalHeight;
 @end

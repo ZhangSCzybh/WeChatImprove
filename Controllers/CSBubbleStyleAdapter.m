@@ -4,6 +4,7 @@
 #import "CSBubbleTextColors.h"
 #import "CSMessageMergeAdapter.h"
 #import "CSChatNativeBridge.h"
+#import "../Headers/CSWeChatHostVersion.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <math.h>
@@ -364,10 +365,14 @@ UIColor *CSBubbleStyleVoiceTransPreviewTextColor(UIView *preview, UIColor *nativ
 static BOOL CSModelTemplates(id model, BOOL dark, UIImage **normal, UIImage **pressed) {
     if (!NSThread.isMainThread) return NO;
     *normal=nil;*pressed=nil;
-#ifndef CS_BUBBLE_TESTING
-    NSString *version=NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-    if (![version isEqual:@"8.0.78"] && ![version hasPrefix:@"8.0.78."] &&
-        ![version isEqual:@"8.0.80"] && ![version hasPrefix:@"8.0.80."]) return NO;
+#ifdef CS_MERGE_BUBBLE_INTEGRATION
+    extern NSString *CSMessageMergeTestProfileVersion;
+    if (!CSWeChatHostVersionIsSupported(CSMessageMergeTestProfileVersion)) return NO;
+#else
+    static BOOL supported;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ supported=CSWeChatHostSupportsModernChat(); });
+    if (!supported) return NO;
 #endif
     id info=CSMessageNativeObject(model,@"bgBubbleInfo");
     if (![NSStringFromClass([info class]) isEqual:@"BubbleInfo"]) return NO;

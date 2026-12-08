@@ -16,6 +16,7 @@
 - (BOOL)isEqual:(id)other { return [other isKindOfClass:UIColor.class] && self.red==[other red] && self.green==[other green] && self.blue==[other blue] && self.alpha==[other alpha]; }
 @end
 @implementation UIView
++ (void)performWithoutAnimation:(void (^)(void))actions { actions(); }
 - (instancetype)init { if ((self=[super init])) { _alpha=1;_userInteractionEnabled=YES;_layer=[CALayer layer];_subviews=[NSMutableArray array];_traitCollection=[UITraitCollection new]; } return self; }
 - (instancetype)initWithFrame:(CGRect)frame { if ((self=[self init])) self.frame=frame;return self; }
 - (void)setFrame:(CGRect)frame { _frame=frame;_bounds.size=frame.size; }
@@ -42,6 +43,8 @@
 - (NSInteger)numberOfRowsInSection:(NSInteger)section { [self query];if(section<0 || section>=(NSInteger)self.rows.count)[NSException raise:@"bounds" format:@"section out of bounds"];return self.rows[section].integerValue; }
 - (NSIndexPath *)indexPathForCell:(UITableViewCell *)cell { [self query];return cell.path; }
 - (void)reloadData { [self query];self.reloads++; }
+- (void)beginUpdates { self.begins++;if (self.onBeginUpdates) self.onBeginUpdates(); }
+- (void)endUpdates { self.ends++; }
 - (CGFloat)originalHeight { self.originalCalls++;return 7; }
 @end
 @implementation NSIndexPath (ListCornerUIKit)

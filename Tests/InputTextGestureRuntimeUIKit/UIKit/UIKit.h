@@ -35,7 +35,6 @@ typedef NS_ENUM(NSInteger, UITouchType) { UITouchTypeDirect };
 @interface UIScreenEdgePanGestureRecognizer : UIPanGestureRecognizer @end
 @interface UILongPressGestureRecognizer : UIGestureRecognizer @end
 @interface UIView (InputGestureRuntime)
-@property(nonatomic, readonly) NSArray<UIGestureRecognizer *> *gestureRecognizers;
 - (void)addGestureRecognizer:(UIGestureRecognizer *)recognizer;
 - (void)removeGestureRecognizer:(UIGestureRecognizer *)recognizer;
 @end

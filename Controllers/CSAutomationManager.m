@@ -10,6 +10,8 @@
 #import "CSAuthorizationManager.h"
 #import "CSGroupNativeBridge.h"
 #import "CSGroupChatNativeAdapter.h"
+#import "CSMessageStatisticsCommand.h"
+#import "CSMessageStatisticsCoordinator.h"
 #import <UIKit/UIKit.h>
 #import <math.h>
 #import <limits.h>
@@ -493,9 +495,27 @@ static NSString *AdmissionKey(NSString *action,NSString *identifier) {return [NS
         for(NSString *identifier in aliases)if([task.event[@"identifiers"] containsObject:identifier])return updated;
     }return source;
 }
+- (BOOL)submitKeywordStatisticsCommand:(CSAutomationTask *)task {
+    if (![task.decision[@"module"] isEqual:@"keywordReply"]) return NO;
+    CSMessageStatisticsPreset preset = CSMessageStatisticsPresetCustomDays;
+    NSUInteger days = 0;
+    BOOL analyze = CSMessageStatisticsParseAICommand(task.text, &days);
+    if (!analyze && !CSMessageStatisticsParseCommand(task.text, &preset, &days)) return NO;
+
+    [self.tasks removeObjectForKey:task.identifier];
+    __weak typeof(self) weakSelf = self;
+    BOOL started = CSMessageStatisticsRunKeywordCommand(task.account, task.event[@"conversation"], task.event[@"sender"],
+        task.epoch, preset, days, analyze, ^BOOL {
+            return [weakSelf canSubmitTask:task cleanup:NO];
+        });
+    self.statusText = started ? @"关键词回复已触发消息统计或 AI 总结。" : @"当前无法执行关键词回复中的统计指令。";
+    [self notify];
+    return YES;
+}
 - (void)submitTextTask:(CSAutomationTask *)task {
     if(!task.text.length){[self.tasks removeObjectForKey:task.identifier];self.statusText=@"回复文案为空，本次自动任务已取消。";[self notify];return;}
     if(![self canSubmitTask:task cleanup:NO]){[self pauseTask:task reason:[self availabilityReason]?:@"会话资料暂不可用"];return;}
+    if ([self submitKeywordStatisticsCommand:task]) return;
     BOOL mention=[task.event[@"group"] boolValue] && [task.decision[@"mention"] boolValue];
     NSString *text=mention?[NSString stringWithFormat:@"@%@\u2005%@",[self mentionNameForTask:task],task.text]:task.text;
     CSMessagePreparedSend *route=nil;

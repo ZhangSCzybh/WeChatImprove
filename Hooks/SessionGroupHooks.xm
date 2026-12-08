@@ -387,7 +387,10 @@ static void InstallMenuTouchGate(void) {
 }
 - (void)setDelegate:(id)delegate {
     CSGroupListAdapter *a=[CSGroupListAdapter adapterForTable:self];
-    %orig(a ? [a proxyForTarget:delegate role:1] : delegate);
+    // MMTableView installs its own forwarding delegate through this superclass.
+    if (a && CSGroupUsesExternalTableDelegate(self)) { %orig; return; }
+    if (a) [a setDelegateTarget:delegate usingSetter:^(id prepared) { %orig(prepared); }];
+    else %orig;
     if (a && !a.publishing) [a requestRefresh];
 }
 - (void)setPrefetchDataSource:(id)source {
@@ -513,6 +516,15 @@ static void InstallMenuTouchGate(void) {
 - (void)moveSection:(NSInteger)source toSection:(NSInteger)destination {
     CSGroupListAdapter *a=[CSGroupListAdapter adapterForTable:self];
     if (Projected(a)) { [a requestRefresh]; return; } %orig;
+}
+%end
+
+%hook MMTableView
+- (void)setDelegate:(id)delegate {
+    CSGroupListAdapter *a=[CSGroupListAdapter adapterForTable:self];
+    if (!a || !CSGroupUsesExternalTableDelegate((UITableView *)self)) { %orig; return; }
+    [a setDelegateTarget:delegate usingSetter:^(id prepared) { %orig(prepared); }];
+    if (!a.publishing) [a requestRefresh];
 }
 %end
 

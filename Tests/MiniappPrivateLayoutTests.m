@@ -26,11 +26,14 @@
 #include "MiniappShieldBody.h"
 @interface TestTable (MiniappLayout)
 @property(nonatomic,copy) NSArray<UITableViewCell *> *visibleCells;
+@property(nonatomic,readonly) NSArray<UITableViewCell *> *attachedCells;
 @end
 @implementation TestTable (MiniappLayout)
-- (NSArray *)visibleCells { return objc_getAssociatedObject(self,@selector(visibleCells)); }
-- (void)setVisibleCells:(NSArray *)cells { objc_setAssociatedObject(self,@selector(visibleCells),cells,OBJC_ASSOCIATION_COPY_NONATOMIC); }
+- (NSArray *)visibleCells { return self.attachedCells; }
+- (void)setVisibleCells:(NSArray *)cells { objc_setAssociatedObject(self,@selector(attachedCells),cells,OBJC_ASSOCIATION_COPY_NONATOMIC); }
+- (NSArray *)attachedCells { return objc_getAssociatedObject(self,@selector(attachedCells)); }
 @end
+static inline NSArray<UITableViewCell *> *CSListCornerAttachedCells(TestTable *table) { return table.attachedCells; }
 @interface CSGroupListAdapter (MiniappLayout)
 @property(nonatomic,strong) CSCloseFriendListShield *privacyShield;
 @property(nonatomic) BOOL privacyRefreshPending,sessionLayoutHeld;

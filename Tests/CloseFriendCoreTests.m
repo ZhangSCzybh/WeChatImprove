@@ -71,7 +71,7 @@ int main(void) { @autoreleasepool {
     CHECK([[NSData dataWithContentsOfURL:files[0]] isEqual:cipher]);
     for(id invalid in @[@{}, @{@"enabled":@1,@"friends":@[],@"groups":@[],@"options":@{}}, @{@"enabled":@YES,@"friends":@[@1],@"groups":@[],@"options":@{}}, @{@"enabled":@YES,@"friends":@[],@"groups":@[],@"options":@{@"unlockSeconds":@0}}, @{@"enabled":@YES,@"friends":@[],@"groups":@[],@"options":@{@"hideSessions":@1}}]) CHECK(!CSCloseFriendNormalizeProfile(invalid,&error));
     // Every hiding switch controls exactly one surface.
-    NSArray *surfaceKeys=@[@"hideSessions",@"hideContacts",@"hideForwarding",@"hideTags",@"hideSearch",@"hideTimeline",@"hideInteractions",@"hideStatus",@"maskProfiles",@"hideScheduledTasks",@"hideAIReply"];
+    NSArray *surfaceKeys=@[@"hideSessions",@"hideContacts",@"hideForwarding",@"hideTags",@"hideSearch",@"hideTimeline",@"hideInteractions",@"hideStatus",@"maskProfiles",@"hideScheduledTasks",@"hideAIReply",@"hideMessageStatistics"];
     for(NSUInteger i=0;i<surfaceKeys.count;i++) {
         for(NSNumber *on in @[@NO,@YES]) {
             NSMutableDictionary *options=[NSMutableDictionary dictionary];
@@ -83,7 +83,7 @@ int main(void) { @autoreleasepool {
         }
     }
     NSDictionary *defaults=CSCloseFriendDefaultOptions(); CHECK([CSCloseFriendNormalizeProfile(Profile(),NULL)[@"options"] isEqual:defaults]);
-    for(NSString *name in @[@"hideSessions",@"hideContacts",@"hideForwarding",@"hideTags",@"hideSearch",@"hideTimeline",@"hideInteractions",@"hideStatus",@"maskProfiles",@"rejectVoice",@"rejectVideo",@"hidePrivacyIcons"])CHECK([defaults[name] boolValue]);
+    for(NSString *name in @[@"hideSessions",@"hideContacts",@"hideForwarding",@"hideTags",@"hideSearch",@"hideTimeline",@"hideInteractions",@"hideStatus",@"maskProfiles",@"hideMessageStatistics",@"rejectVoice",@"rejectVideo",@"hidePrivacyIcons"])CHECK([defaults[name] boolValue]);
     for(NSString *retired in @[@"autoMute",@"silenceMessages"]) {
         CHECK(defaults[retired]==nil);
         for(NSNumber *value in @[@NO,@YES]) {

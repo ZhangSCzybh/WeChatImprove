@@ -25,21 +25,32 @@ static NSDictionary *Values(CSGroupProjection *p,NSArray *tabs) {
 }
 @interface UITableView : NSObject
 @property(nonatomic,copy) NSArray *indexPathsForVisibleRows,*reloaded;
-@property(nonatomic) NSUInteger fullReloads,layouts;
+@property(nonatomic) NSUInteger fullReloads,layouts,layoutRequests;
+@property(nonatomic) NSInteger numberOfSections,rowsInSection;
+- (NSInteger)numberOfRowsInSection:(NSInteger)section;
 - (void)reloadData;
 - (void)reloadRowsAtIndexPaths:(NSArray *)paths withRowAnimation:(NSInteger)animation;
 - (void)layoutIfNeeded;
+- (void)setNeedsLayout;
 @end
 @implementation UITableView
+- (NSInteger)numberOfRowsInSection:(NSInteger)section { (void)section; return self.rowsInSection; }
 - (void)reloadData { self.fullReloads++; }
 - (void)reloadRowsAtIndexPaths:(NSArray *)paths withRowAnimation:(NSInteger)animation { (void)animation; self.reloaded=paths; }
 - (void)layoutIfNeeded { self.layouts++; }
+- (void)setNeedsLayout { self.layoutRequests++; }
 @end
 #define UITableViewRowAnimationNone 0
 static void CSGroupWithDisplayIndices(id table,void (^body)(void)) { (void)table; body(); }
+static id CSGroupReadObject(id object,NSString *name) { return [object valueForKey:name]; }
+static long long CSGroupReadInteger(id object,NSString *name,long long fallback) {
+    NSNumber *value=CSGroupReadObject(object,name);
+    return value ? value.longLongValue : fallback;
+}
 @interface CSGroupListAdapter : NSObject
 @property(nonatomic,strong) UITableView *table;
-@property(nonatomic) BOOL projecting,pendingScrollToTop;
+@property(nonatomic) BOOL projecting,privacyRefreshPending,sessionLayoutHeld,preparingPagePreview;
+@property(nonatomic,copy) NSArray *nativeActions;
 @end
 @implementation CSGroupListAdapter
 #include "GroupPublicationBody.h"
@@ -95,26 +106,48 @@ int main(void) { @autoreleasepool {
 
     CSGroupListAdapter *adapter=[CSGroupListAdapter new]; adapter.projecting=YES;
     UITableView *table=[UITableView new]; adapter.table=table; table.indexPathsForVisibleRows=@[Path(0,0),Path(0,1)];
-    [adapter publishProjection:unread previous:old changes:CSGroupChangeUnread previouslyProjecting:YES];
+    table.numberOfSections=1;
+    table.rowsInSection=old.sections[0].count;
+    [adapter publishProjection:unread previous:old changes:CSGroupChangeUnread changedUserNames:nil previouslyProjecting:YES];
     Check(!table.fullReloads && [table.reloaded isEqual:@[Path(0,0)]],@"stable structure updates only visible changed unread rows");
     table.reloaded=nil;
-    [adapter publishProjection:old previous:old changes:CSGroupChangeUnread previouslyProjecting:YES];
+    [adapter publishProjection:old previous:old changes:CSGroupChangeUnread changedUserNames:nil previouslyProjecting:YES];
     Check(!table.fullReloads && !table.reloaded,@"unchanged values perform no cell reload");
-    [adapter publishProjection:old previous:old changes:CSGroupChangeContent previouslyProjecting:YES];
+    [adapter publishProjection:old previous:old changes:CSGroupChangeContent changedUserNames:nil previouslyProjecting:YES];
     Check(!table.fullReloads && table.reloaded.count==2,@"preview/draft changes refresh visible cells even when snapshot values match");
     table.reloaded=nil;
-    [adapter publishProjection:old previous:old changes:CSGroupChangeUnknown previouslyProjecting:YES];
+    [adapter publishProjection:old previous:old changes:CSGroupChangeUnknown changedUserNames:nil previouslyProjecting:YES];
     Check(table.fullReloads==1,@"unknown native changes retain full reload fallback");
-    adapter.pendingScrollToTop=YES;
-    [adapter publishProjection:old previous:old changes:CSGroupChangeUnread previouslyProjecting:YES];
-    Check(table.fullReloads==2,@"explicit return-to-top keeps the full publication path"); adapter.pendingScrollToTop=NO;
     CSGroupProjection *removed=Build(@[rows[0]],tabs,@"preset_2",NO,@"A",old);
-    [adapter publishProjection:removed previous:old changes:CSGroupChangeContent previouslyProjecting:YES];
-    Check(table.fullReloads==3,@"structural mismatch overrides even a content-only hint");
+    [adapter publishProjection:removed previous:old changes:CSGroupChangeContent changedUserNames:nil previouslyProjecting:YES];
+    Check(table.fullReloads==2,@"structural mismatch overrides even a content-only hint");
     CSGroupRow *banner=[[CSGroupRow alloc] initWithNativePath:Path(0,0) userName:nil kind:CSGroupRowKindBusiness category:CSGroupRowCategoryUnknown top:NO unreadCount:0 redDot:NO];
     CSGroupProjection *business=Build(@[banner],tabs,@"preset_2",NO,@"A",nil);
-    [adapter publishProjection:business previous:business changes:CSGroupChangeContent previouslyProjecting:YES];
-    Check(table.fullReloads==4,@"business/header-like rows retain native geometry refresh fallback");
+    [adapter publishProjection:business previous:business changes:CSGroupChangeContent changedUserNames:nil previouslyProjecting:YES];
+    Check(table.fullReloads==3,@"business/header-like rows retain native geometry refresh fallback");
+
+    for (NSNumber *native in @[@NO,@YES]) {
+        table=[UITableView new];
+        table.numberOfSections=1;
+        table.rowsInSection=old.sections[0].count;
+        adapter.table=table;
+        if (native.boolValue) {
+            [adapter publishNativeProjection:old previous:nil changes:CSGroupChangeUnknown changedUserNames:nil previouslyProjecting:NO];
+        } else {
+            [adapter publishProjection:old previous:nil changes:CSGroupChangeUnknown changedUserNames:nil previouslyProjecting:NO];
+        }
+        Check(table.fullReloads==1 && table.layoutRequests==1 && !table.layouts,
+            @"first publication reloads data and leaves the layout pass to UIKit");
+    }
+    table=[UITableView new]; adapter.table=table;
+    adapter.privacyRefreshPending=YES;
+    [adapter publishProjection:old previous:old changes:CSGroupChangeUnknown changedUserNames:nil previouslyProjecting:YES];
+    Check(table.fullReloads==1 && table.layoutRequests==1 && !table.layouts,
+        @"policy publication requests layout without materializing rows synchronously");
+    adapter.privacyRefreshPending=NO;
+    adapter.preparingPagePreview=YES;
+    [adapter publishProjection:old previous:nil changes:CSGroupChangeUnknown changedUserNames:nil previouslyProjecting:NO];
+    Check(table.fullReloads==2 && table.layouts==1,@"an explicit page preview retains its synchronous snapshot layout");
     fprintf(stdout,"Group incremental: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;
 } }

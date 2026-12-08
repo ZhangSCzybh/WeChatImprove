@@ -51,12 +51,13 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 @property(nonatomic) CGPoint contentOffset;
 @property(nonatomic) UIEdgeInsets adjustedContentInset;
 @property(nonatomic) BOOL tracking,dragging,decelerating,editing;
-@property(nonatomic) NSUInteger offsetWrites,layouts;
+@property(nonatomic) NSUInteger offsetWrites,layouts,layoutRequests;
 @property(nonatomic,copy) void (^onOffsetWrite)(void);
 @property(nonatomic,strong) NSArray<NSIndexPath *> *indexPathsForVisibleRows;
 @property(nonatomic,strong) NSDictionary<NSIndexPath *,NSNumber *> *rowOrigins;
 - (void)setContentOffset:(CGPoint)point animated:(BOOL)animated;
 - (void)layoutIfNeeded;
+- (void)setNeedsLayout;
 - (CGRect)rectForRowAtIndexPath:(NSIndexPath *)path;
 @end
 @implementation UITableView
@@ -67,6 +68,7 @@ typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
     if (callback) callback();
 }
 - (void)layoutIfNeeded { self.layouts++; }
+- (void)setNeedsLayout { self.layoutRequests++; }
 - (CGRect)rectForRowAtIndexPath:(NSIndexPath *)path { return CGRectMake(0,[self.rowOrigins[path] doubleValue],390,80); }
 @end
 @interface HostController : NSObject
@@ -385,7 +387,7 @@ int main(void) { @autoreleasepool {
     Check(Near(a.table.contentOffset.y,-120),@"subsequent layout corrects using final reentrant inset");
 
     a=List(0,1800);HideGroup(a);[CSGroupListAdapter finishPresentationReturnForController:a.controller];
-    Check(a.table.layouts==1 && a.table.offsetWrites==1 && !a.presentationViewport,@"first didAppear restores startup without a departure viewport");
+    Check(a.table.layouts==0 && a.table.layoutRequests==1 && a.table.offsetWrites==1 && !a.presentationViewport,@"first didAppear restores startup and requests native layout without forcing it");
     Check([a.pageSourceReturnKey isEqual:@[currentAccount,@(currentEpoch),@(a.viewportGeneration)]],@"didAppear records return ownership independently of startup restoration");
     a=List(0,1800);[a cancelInitialViewport];a.viewportGeneration=4;
     [CSGroupListAdapter finishPresentationReturnForController:a.controller];

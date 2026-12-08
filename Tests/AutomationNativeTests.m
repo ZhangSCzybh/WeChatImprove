@@ -7,6 +7,7 @@
 #import "CSAutomationEventAdapter.h"
 #import "CSAutomationOwnership.h"
 #import "CSBackupBootstrap.h"
+#import "MessageStatisticsIncomingDisabledFixture.h"
 
 static NSUInteger checks,hooks,epoch=12,messageEvents,patEvents,ownedRemembers;
 static BOOL suspended,accountLock;

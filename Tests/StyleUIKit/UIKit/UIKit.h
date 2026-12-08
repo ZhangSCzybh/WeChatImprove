@@ -6,8 +6,6 @@
 @interface UIView (StyleTest)
 @property(nonatomic) NSInteger tag;
 @property(nonatomic, weak) id testOwner;
-- (void)layoutSubviews;
-- (void)didMoveToWindow;
 - (void)didMoveToSuperview;
 - (void)traitCollectionDidChange:(UITraitCollection *)previous;
 @end
@@ -19,7 +17,6 @@
 @end
 @interface UIColor (StyleTest) <NSSecureCoding>
 + (instancetype)systemGrayColor;
-+ (instancetype)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 + (instancetype)colorWithCGColor:(CGColorRef)color;
 - (instancetype)colorWithAlphaComponent:(CGFloat)alpha;
 @end

@@ -146,10 +146,11 @@ static NSUInteger VerifyVoiceTransTextSeams(void) {
     ];
     // These fixtures deliberately inherit ordinary text geometry. Their exact
     // classes exercise the sent-message path, separately from voice transcripts.
-    for (NSString *version in @[@"8.0.80",@"8.0.99"]) for (NSArray *order in orders)
+    for (NSString *version in @[@"8.0.77",@"8.0.78",@"8.0.79",@"8.0.80",@"8.0.81",@"8.0.100"]) for (NSArray *order in orders)
     for (NSUInteger style=0;style<2;style++) for (NSUInteger outgoing=0;outgoing<2;outgoing++)
     for (NSString *session in @[@"alice",@"group@chatroom"]) {
-        CSMessageMergeTestProfileVersion=version;BOOL qualified=[version isEqual:@"8.0.80"];
+        CSMessageMergeTestProfileVersion=version;
+        BOOL qualified=![version isEqual:@"8.0.77"];
         ConfigureIntegration(style,2);scenarios++;
         BubbleInfo *info=[BubbleInfo new];info.normal=NativeCapsTemplate(2,1,3);info.pressed=info.normal;
         TestController *page=[TestController new];page.session=session;page.nodes=[NSMutableArray array];
@@ -284,7 +285,7 @@ static VoiceTransAnimationFixture *CreateVoiceTransAnimationFixture(BOOL style) 
     NSArray *models=@[TextMessageViewModel.class,VoiceTransTextMessageViewModel.class,VoiceTransTextMessageViewModelV2.class,TextMessageViewModel.class];
     NSArray *cellClasses=@[TextMessageCellView.class,VoiceTransTextMessageCellView.class,VoiceTransTextMessageCellViewV2.class,TextMessageCellView.class];
     ConfigureIntegration(style,2);
-    BOOL qualified=[CSMessageMergeTestProfileVersion isEqual:@"8.0.80"];
+    BOOL qualified=![CSMessageMergeTestProfileVersion isEqual:@"8.0.77"];
     BubbleInfo *info=[BubbleInfo new];info.normal=NativeCapsTemplate(2,1,3);info.pressed=info.normal;
     TestController *page=[TestController new];page.session=@"alice";page.nodes=[NSMutableArray array];
     UIWindow *window=[UIWindow new];VoiceTransAnimationTable *table=[VoiceTransAnimationTable new];
@@ -478,7 +479,7 @@ static NSUInteger VerifyVoiceTransTextAnimationBoundaries(void) {
         FinishVoiceTransAnimationFixture(fixture);
     }
     {
-        scenarios++;CSMessageMergeTestProfileVersion=@"8.0.99";
+        scenarios++;CSMessageMergeTestProfileVersion=@"8.0.77";
         VoiceTransAnimationFixture *fixture=CreateVoiceTransAnimationFixture(NO);
         SetVoiceTransFixtureAnimating(fixture,YES);
         for (NSUInteger i=1;i<=2;i++) ((TextMessageViewModel *)fixture.page.nodes[i]).contentViewSize=CGSizeMake(181,38);
@@ -778,6 +779,21 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     printf("PASS: %lu sent speech-to-text animation/deferred-flush scenarios\n",(unsigned long)animationScenarios);
     NSUInteger translationScenarios=VerifyVoiceTranslationSeams();
     ConfigureIntegration(NO,2);
+    NSString *previousVersion=CSMessageMergeTestProfileVersion;
+    BubbleInfo *versionedTemplate=[BubbleInfo new];
+    versionedTemplate.normal=NativeCapsTemplate(2,1,3);
+    TextMessageViewModel *versionedModel=model(18999);
+    versionedModel.bgBubbleInfo=versionedTemplate;
+    UIView *appearance=[UIView new];
+    UIEdgeInsets padding;
+    CSMessageMergeTestProfileVersion=@"8.0.77";
+    CHECK(!CSBubbleStyleModelInsets(versionedModel,appearance,CGSizeMake(60,38),&padding));
+    CHECK(versionedTemplate.requests==0);
+    CSMessageMergeTestProfileVersion=@"8.0.81";
+    CHECK(CSBubbleStyleModelInsets(versionedModel,appearance,CGSizeMake(60,38),&padding));
+    CHECK(versionedTemplate.requests==2);
+    CHECK(padding.top==1 && padding.bottom==3);
+    CSMessageMergeTestProfileVersion=previousVersion;
     // Regression: a 38pt body exactly fits the native fixed caps. Requiring an
     // extra 1/scale here incorrectly freezes text/voice rows at native spacing.
     for (NSUInteger scale=1;scale<=3;scale++) {

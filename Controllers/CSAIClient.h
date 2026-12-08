@@ -12,5 +12,7 @@ typedef void (^CSAICompletion)(NSString * _Nullable text, NSError * _Nullable er
 FOUNDATION_EXPORT BOOL CSAIValidateEndpoint(NSString *endpoint, NSError **error);
 @interface CSAIClient : NSObject <CSAIGenerating>
 - (instancetype)initWithSessionConfiguration:(NSURLSessionConfiguration *)configuration;
+- (instancetype)initWithSessionConfiguration:(NSURLSessionConfiguration *)configuration
+                             timeoutInterval:(NSTimeInterval)timeoutInterval;
 @end
 NS_ASSUME_NONNULL_END

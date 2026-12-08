@@ -16,7 +16,9 @@ markers=['- (void)forwardInvocation:(NSInvocation *)inv target:(id)target {']
 helper='- (CSGroupProjection *)projectionForSections:'
 if helper in source: markers.append(helper)
 out=Path(sys.argv[1]);out.mkdir(exist_ok=True)
-(out/'GroupProxySupport.h').write_text(method(source,'- (BOOL)respondsToSelector:'))
+proxy_start=source.index('@interface CSGroupTableProxy : NSObject')
+proxy_end=source.index('\n@end',source.index('@implementation CSGroupTableProxy',proxy_start))+len('\n@end')
+(out/'GroupProxySupport.h').write_text(source[proxy_start:proxy_end]+'\n')
 (out/'GroupSelectionBodies.h').write_text('\n'.join(method(source,m) for m in markers))
 (out/'GroupSelectionFlags.h').write_text('#define HAS_STABLE_SNAPSHOT '+str(int(helper in source))+'\n')
 hooks=(root/'Hooks/SessionGroupHooks.xm').read_text().split('%hook UITableView',1)[1].split('%end',1)[0]

@@ -996,7 +996,25 @@ void CSTabBarUpdate(MMTabBar *bar) {
             CSStop(s); s.applying=NO; return;
         }
     }
-    CSRestoreGeometry(s);
+    // Notifications, alpha changes and snapshots can request an update without
+    // a native layout. Keep already-correct frames in place: restoring the
+    // native frames and immediately reapplying ours invalidates UIKit layout
+    // even when the final geometry is identical. Real native layout boundaries
+    // still restore in CSTabBarBeginLayout before calling the original method.
+    BOOL reuseGeometry=s.geometryApplied && s.buttons.count==items.count;
+    for (NSUInteger i=0;reuseGeometry && i<items.count;i++) {
+        CSTabBarButtonState *saved=s.buttons[i];
+        MMTabBarItemView *item=items[i]; UIControl *button=buttons[i];
+        CGRect frame=CSRect(CSTabBarLayoutItemRect(layout,(unsigned)i,(unsigned)items.count,rtl));
+        reuseGeometry=saved.button==button && saved.item==item &&
+            CGRectEqualToRect(button.frame,[bar convertRect:frame toView:button.superview]);
+        if (reuseGeometry) {
+            CGRect itemFrame=[item isDescendantOfView:button] ?
+                [button convertRect:button.bounds toView:item.superview] : [bar convertRect:frame toView:item.superview];
+            reuseGeometry=CGRectEqualToRect(item.frame,itemFrame);
+        }
+    }
+    if (!reuseGeometry) CSRestoreGeometry(s);
     if (!s.applied) { s.nativeBackground=bar.backgroundColor; s.clips=bar.clipsToBounds; }
     else if (![bar.backgroundColor isEqual:UIColor.clearColor]) s.nativeBackground=bar.backgroundColor;
     for (UIView *view in bar.subviews) {
@@ -1012,7 +1030,9 @@ void CSTabBarUpdate(MMTabBar *bar) {
     CSReconcileHaptic(s);
     for (NSUInteger i=0;i<items.count;i++) {
         MMTabBarItemView *item=items[i]; UIControl *button=buttons[i];
-        CSTabBarButtonState *b=[CSTabBarButtonState new]; b.button=button; b.frame=button.frame; b.item=item; b.itemFrame=item.frame; [buttonStates addObject:b];
+        CSTabBarButtonState *b=reuseGeometry ? s.buttons[i] : [CSTabBarButtonState new];
+        if (!reuseGeometry) { b.button=button; b.frame=button.frame; b.item=item; b.itemFrame=item.frame; }
+        [buttonStates addObject:b];
         CGRect frame=CSRect(CSTabBarLayoutItemRect(layout,(unsigned)i,(unsigned)items.count,rtl));
         CSSetFrame(button,[bar convertRect:frame toView:button.superview]);
         // New item renderers are children of their native UIControl. Position the

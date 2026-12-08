@@ -3,6 +3,7 @@
 static void (^FoldedQuoteHook)(void);
 static NSUInteger FoldedQuoteCalls,FoldedRemoveQuoteCalls;
 static NSMutableArray *FoldedThemeMargin;
+static NSMutableArray *FoldedThemeNameMargin;
 static BOOL FoldedThemeAvailable=YES;
 static BOOL FoldedThemeInvalidABI,FoldedThemeThrows;
 static NSUInteger FoldedUnsupportedThemeCalls;
@@ -20,6 +21,8 @@ static NSUInteger FoldedUnsupportedThemeCalls;
     (void)rule;
     if (FoldedThemeThrows) [NSException raise:@"fixture" format:@"native theme unavailable"];
     if (!FoldedThemeMargin) FoldedThemeMargin=[NSMutableArray arrayWithObject:@12];
+    if (!FoldedThemeNameMargin) FoldedThemeNameMargin=[NSMutableArray arrayWithObject:@72];
+    if ([property isEqual:@"cell_namelabel_left_margin"]) return FoldedThemeNameMargin;
     return [property isEqual:@"cell_headimg_left_margin"] ? FoldedThemeMargin : @[@48,@48];
 }
 @end

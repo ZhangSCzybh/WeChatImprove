@@ -1,4 +1,5 @@
 #import "CSListCornerPageContext.h"
+#import "CSListCornerDiscoverAdapter.h"
 #import "CSListCornerRenderer.h"
 #import "CSListCornerSessionRestore.h"
 #import <QuartzCore/QuartzCore.h>
@@ -100,18 +101,46 @@ UITableView *CSListCornerOwnedTable(id owner, CSListCornerPage page) {
     return [table isKindOfClass:UITableView.class] ? table : nil;
 }
 BOOL CSListCornerOwnsTable(id owner, UITableView *table, CSListCornerPage page) { return table && CSListCornerOwnedTable(owner,page)==table; }
-id CSListCornerOwnerForTable(UITableView *table, CSListCornerPage page) {
+static id CSListCornerFindTableOwner(UITableView *table, NSUInteger pages, CSListCornerPage *matchedPage) {
     // Follow the responder chain, then verify the owner's actual main-table ivar.
     id responder=table;
     for (NSUInteger depth=0; responder && depth<128; depth++) {
-        if (CSListCornerOwnsTable(responder,table,page)) return responder;
+        if ([responder isKindOfClass:UIViewController.class]) {
+            for (CSListCornerPage page=CSListCornerPageSession; page<=CSListCornerPageMore; page++) {
+                if (!(pages & (1U << page)) || !CSListCornerOwnsTable(responder,table,page)) continue;
+                if (matchedPage) *matchedPage=page;
+                return responder;
+            }
+        }
         if (![responder respondsToSelector:@selector(nextResponder)]) break;
         id next=[responder nextResponder]; if (next==responder) break; responder=next;
     } return nil;
 }
+id CSListCornerOwnerForTable(UITableView *table, CSListCornerPage page) {
+    if (page<CSListCornerPageSession || page>CSListCornerPageMore) return nil;
+    return CSListCornerFindTableOwner(table,1U << page,NULL);
+}
 UITableView *CSListCornerTableForView(UIView *view) {
     for (UIView *parent=view.superview;parent;parent=parent.superview) if ([parent isKindOfClass:UITableView.class]) return (UITableView *)parent;
     return nil;
+}
+NSArray<UITableViewCell *> *CSListCornerAttachedCells(UITableView *table) {
+    UIView *background=table.backgroundView;
+    UIView *header=table.tableHeaderView;
+    UIView *footer=table.tableFooterView;
+    NSMutableArray<UIView *> *views=[table.subviews mutableCopy];
+    NSMutableArray<UITableViewCell *> *cells=[NSMutableArray array];
+    // UIKit may wrap cells. Their content and dedicated table surfaces are separate.
+    for (NSUInteger index=0; index<views.count; index++) {
+        UIView *view=views[index];
+        if (view==background || view==header || view==footer || [view isKindOfClass:UITableView.class]) continue;
+        if ([view isKindOfClass:UITableViewCell.class]) {
+            [cells addObject:(UITableViewCell *)view];
+        } else {
+            [views addObjectsFromArray:view.subviews];
+        }
+    }
+    return cells;
 }
 UIView *CSListCornerOwnedBackground(UIView *container) {
     UIView *background=objc_getAssociatedObject(container,&BackgroundKey);
@@ -145,7 +174,9 @@ static void CSListCornerHideEdgeLines(UIView *container, CGFloat cellWidth, NSUI
         BOOL thin=plain && view.subviews.count==0 && CSListCornerValidRect(frame) && frame.size.height<=1 && frame.size.width>=MAX(20,cellWidth/2) && edge;
         if (named || thin) {
             if (state && ![state.lines objectForKey:view]) [state.lines setObject:@[@(view.hidden),@(view.alpha)] forKey:view];
-            view.hidden=YES; view.alpha=0; continue;
+            if (!view.hidden) view.hidden=YES;
+            if (view.alpha!=0) view.alpha=0;
+            continue;
         }
         BOOL structural=plain || [name isEqualToString:@"UITableViewCellContentView"] || [name isEqualToString:@"ContactsItemView"];
         if (structural && depth<3) CSListCornerHideEdgeLines(view,cellWidth,depth+1,state);
@@ -155,29 +186,21 @@ static void CSListCornerHideSeparator(UITableViewCell *cell) {
     UIEdgeInsets inset=UIEdgeInsetsMake(0,cell.bounds.size.width,0,0);
     if (!UIEdgeInsetsEqualToEdgeInsets(cell.separatorInset,inset)) cell.separatorInset=inset;
     if (!UIEdgeInsetsEqualToEdgeInsets(cell.layoutMargins,UIEdgeInsetsZero)) cell.layoutMargins=UIEdgeInsetsZero;
-    cell.preservesSuperviewLayoutMargins=NO;
+    if (cell.preservesSuperviewLayoutMargins) cell.preservesSuperviewLayoutMargins=NO;
     CSListCornerHideEdgeLines(cell,cell.bounds.size.width,0,objc_getAssociatedObject(cell,&SessionStateKey));
-}
-void CSListCornerRepairCellSeparators(UITableViewCell *cell, UITableView *table) {
-    if (![[CSListCornerConfiguration sharedConfiguration] snapshot].enabled) return;
-    if (!CSListCornerOwnerForTable(table,CSListCornerPageContacts) && !CSListCornerOwnerForTable(table,CSListCornerPageDiscover) && !CSListCornerOwnerForTable(table,CSListCornerPageMore)) return;
-    if (!CSListCornerBeginOperation(cell)) return;
-    @try { CSListCornerHideSeparator(cell); }
-    @finally { CSListCornerEndOperation(cell); }
 }
 static void CSListCornerRestoreCellSelection(UITableViewCell *cell) {
     CSListCornerSelectionState *state=objc_getAssociatedObject(cell,&SelectionStateKey);
+    if (!state) return;
     if (state.surface.layer.mask==state.mask) state.surface.layer.mask=nil;
     objc_setAssociatedObject(cell,&SelectionStateKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-void CSListCornerRepairCellSelection(UITableViewCell *cell, UITableView *table) {
-    BOOL owned=CSListCornerOwnerForTable(table,CSListCornerPageDiscover)!=nil || CSListCornerOwnerForTable(table,CSListCornerPageMore)!=nil;
-    if (![[CSListCornerConfiguration sharedConfiguration] snapshot].enabled || !owned) {
-        CSListCornerRestoreCellSelection(cell); return;
-    }
+static void CSListCornerApplyCellAppearance(UITableViewCell *cell, BOOL roundSelection) {
+    if (!roundSelection) CSListCornerRestoreCellSelection(cell);
     if (!CSListCornerBeginOperation(cell)) return;
     @try {
         CSListCornerHideSeparator(cell);
+        if (!roundSelection) return;
         UIView *card=objc_getAssociatedObject(cell,&PreviousBackgroundKey);
         UIView *surface=[cell respondsToSelector:@selector(selectedBackgroundView)] ? [(id<CSListCornerNativeSelection>)cell selectedBackgroundView] : nil;
         CSListCornerSelectionState *state=objc_getAssociatedObject(cell,&SelectionStateKey);
@@ -203,6 +226,31 @@ void CSListCornerRepairCellSelection(UITableViewCell *cell, UITableView *table) 
         if (!state.mask.path || !CGPathEqualToPath(state.mask.path,cardMask.path)) state.mask.path=cardMask.path;
         if (surface.layer.mask!=state.mask) surface.layer.mask=state.mask;
     } @finally { CSListCornerEndOperation(cell); }
+}
+void CSListCornerRepairCellLayout(UITableViewCell *cell) {
+    if (!CSListCornerConfiguration.sharedConfiguration.snapshot.enabled) {
+        CSListCornerRestoreCellSelection(cell);
+        return;
+    }
+    UITableView *table=CSListCornerTableForView(cell);
+    CSListCornerPage page=CSListCornerPageSession;
+    NSUInteger pages=(1U << CSListCornerPageSession) | (1U << CSListCornerPageContacts) |
+        (1U << CSListCornerPageDiscover) | (1U << CSListCornerPageMore);
+    id owner=CSListCornerFindTableOwner(table,pages,&page);
+    if (!owner || page==CSListCornerPageSession) {
+        CSListCornerRestoreCellSelection(cell);
+        return;
+    }
+    if (page==CSListCornerPageDiscover) CSListCornerDiscoverDecorate(cell,table,nil,owner);
+    CSListCornerApplyCellAppearance(cell,page!=CSListCornerPageContacts);
+}
+void CSListCornerRepairCellSelection(UITableViewCell *cell, UITableView *table) {
+    NSUInteger pages=(1U << CSListCornerPageDiscover) | (1U << CSListCornerPageMore);
+    if (!CSListCornerConfiguration.sharedConfiguration.snapshot.enabled || !CSListCornerFindTableOwner(table,pages,NULL)) {
+        CSListCornerRestoreCellSelection(cell);
+        return;
+    }
+    CSListCornerApplyCellAppearance(cell,YES);
 }
 UIColor *CSListCornerSessionTableColor(UITableView *table) {
     CSListCornerSnapshot *configuration=CSListCornerConfiguration.sharedConfiguration.snapshot;
@@ -287,7 +335,7 @@ BOOL CSListCornerRefreshPageAppearance(id owner, CSListCornerPage page) {
             UIColor *canvas=CSListCornerCanvasColorForStyle(style);
             if (![view.backgroundColor isEqual:canvas]) view.backgroundColor=canvas;
         }
-        for (UITableViewCell *cell in table.visibleCells) {
+        for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
             UIView *background=objc_getAssociatedObject(cell,&PreviousBackgroundKey);
             UIView *content=cell.contentView;
             // Only repair cards already delivered by the native table callbacks.
@@ -358,14 +406,15 @@ static void CSListCornerAlignSessionItems(UITableViewCell *cell, UIView *content
 }
 @end
 void CSListCornerRefreshSessionGeometry(UITableViewCell *cell) {
+    if (!cell || !objc_getAssociatedObject(cell,&SessionStateKey)) return;
     CSListCornerSnapshot *configuration=[[CSListCornerConfiguration sharedConfiguration] snapshot];
     if (!configuration.enabled) { CSListCornerRemoveSessionAppearance(cell); return; }
+    UIView *background=CSListCornerExistingSessionBackground(cell);
+    if (!background) return; // Row roles are established only by normal display callbacks.
     UITableView *table=CSListCornerTableForView(cell);
     if (CSListCornerSessionTableLayoutInProgress(table)) return;
     if (!CSListCornerOwnerForTable(table,CSListCornerPageSession) || !CSListCornerBeginOperation(cell)) return;
     @try {
-        UIView *background=objc_getAssociatedObject(cell,&PreviousBackgroundKey);
-        if (!background) return; // Row roles are established only by normal display callbacks.
         UIView *content=cell.contentView;
         CGRect bounds=content.bounds;
         CGRect frame=CGRectMake(configuration.leftMargin,0,bounds.size.width-configuration.leftMargin-configuration.rightMargin,bounds.size.height);
@@ -380,7 +429,7 @@ void CSListCornerRefreshSessionGeometry(UITableViewCell *cell) {
             objc_setAssociatedObject(content,&BackgroundKey,background,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (content.subviews.firstObject!=background) [content insertSubview:background atIndex:0];
-        background.hidden=NO;
+        if (background.hidden) background.hidden=NO;
         CSListCornerPrepareCellPaint(cell,content,content.traitCollection.userInterfaceStyle);
         CSListCornerAlignSessionItems(cell,content,background);
     } @finally { CSListCornerEndOperation(cell); }

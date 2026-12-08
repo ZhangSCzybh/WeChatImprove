@@ -3,6 +3,7 @@
 #import "../Controllers/CSBackupBootstrap.h"
 #import "../Controllers/CSMessageNativeActionAdapter.h"
 #import "../Controllers/CSAINativeSyncObserver.h"
+#import "../Controllers/CSMessageStatisticsIncoming.h"
 #import <objc/runtime.h>
 #import <substrate.h>
 
@@ -21,6 +22,7 @@ static void CSAIInstallMessageHook(void){
         ((void(*)(id,SEL,id,id))original)(object,selector,session,wrap);
         if(!CSAIReplyMessageIngressAllowsSession(session,epoch))return;
         dispatch_async(dispatch_get_main_queue(),^{
+            if (CSMessageStatisticsHandleIncomingMessage(session, wrap, epoch)) return;
             [CSAIReplyManager.sharedManager receiveNativeSession:session wrap:wrap epoch:epoch];
         });
     });

@@ -872,7 +872,7 @@ static void VerifyVoiceAuxiliaryStates(void) {
         UIWindow *window=[UIWindow new];UITableView *table=[UITableView new];page.table=table;page.view=table;
         table.window=window;table.bounds=CGRectMake(0,0,320,600);
         NSIndexPath *path=[NSIndexPath indexPathForRow:0 inSection:1];
-        if (variant==6) CSMessageMergeTestProfileVersion=@"8.0.79";
+        if (variant==6) CSMessageMergeTestProfileVersion=@"8.0.77";
         CSMessageMergeActivate(page);CSMessageMergePrepare(page,table,path);
         CGFloat compact=CSMessageMergeRowHeight(page,table,path,55);
         CHECK(compact==(variant>=6 ? 55 : 36));
@@ -1466,9 +1466,9 @@ int main(void) { @autoreleasepool {
             CSMessageMergeDeactivate(page);
         }
     }
-    // Unknown versions never inherit the 8.0.78 profile. The fallback remains stable
+    // Older versions use the native layout. The fallback remains stable
     // across later renders, cache resets and unchanged height queries.
-    CSMessageMergeTestProfileVersion=@"8.0.99";
+    CSMessageMergeTestProfileVersion=@"8.0.77";
     configure(YES);
     TestController *unknown=[TestController new];unknown.session=@"alice";
     unknown.nodes=[NSMutableArray arrayWithArray:@[model(11001),model(11002),model(11003)]];

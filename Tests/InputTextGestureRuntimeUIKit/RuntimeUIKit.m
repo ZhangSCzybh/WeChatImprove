@@ -31,22 +31,19 @@
 @implementation UIScreenEdgePanGestureRecognizer @end
 @implementation UILongPressGestureRecognizer @end
 
-static char recognizersKey, keyWindowKey, timestampKey, dismissedKey, presentedKey,
+static char keyWindowKey, timestampKey, dismissedKey, presentedKey,
     transitionKey, modalKey, navigationKey, visibleKey, popKey;
 @implementation UIView (InputGestureRuntime)
-- (NSArray *)gestureRecognizers { return objc_getAssociatedObject(self, &recognizersKey) ?: @[]; }
 - (void)addGestureRecognizer:(UIGestureRecognizer *)recognizer {
     [recognizer.view removeGestureRecognizer:recognizer];
-    NSMutableArray *items = [self.gestureRecognizers mutableCopy];
-    [items addObject:recognizer];
-    objc_setAssociatedObject(self, &recognizersKey, items, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.gestureRecognizers = [(self.gestureRecognizers ?: @[]) arrayByAddingObject:recognizer];
     recognizer.view = self;
 }
 - (void)removeGestureRecognizer:(UIGestureRecognizer *)recognizer {
     if (!recognizer) return;
     NSMutableArray *items = [self.gestureRecognizers mutableCopy];
     [items removeObjectIdenticalTo:recognizer];
-    objc_setAssociatedObject(self, &recognizersKey, items, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.gestureRecognizers = items;
     if (recognizer.view == self) recognizer.view = nil;
 }
 @end
@@ -78,7 +75,15 @@ static char recognizersKey, keyWindowKey, timestampKey, dismissedKey, presentedK
 - (void)setInteractivePopGestureRecognizer:(UIGestureRecognizer *)value { objc_setAssociatedObject(self, &popKey, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 @end
 @implementation UITextView
-- (instancetype)init { if ((self = [super init])) { _editable = YES; _selectable = YES; _text = @"draft"; } return self; }
+- (instancetype)init { return [self initWithFrame:CGRectZero]; }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _editable = YES;
+        _selectable = YES;
+        _text = @"draft";
+    }
+    return self;
+}
 - (id)beginningOfDocument { return @0; }
 - (id)endOfDocument { return @(self.text.length); }
 - (id)textRangeFromPosition:(id)fromPosition toPosition:(id)toPosition {

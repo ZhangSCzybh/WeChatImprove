@@ -46,6 +46,8 @@ method='- (void)viewDidLayoutSubviews'
 code=body(chunk,chunk.index(method)) if method in chunk else '%orig;'
 assert code.count('%orig')==1
 output.append('static void HookSessionViewportLayout(id self,void (^original)(void)) {'+code.replace('%orig;', 'original();')+'}')
+code=body(chunk,chunk.index('- (void)viewDidAppear:'));assert code.count('%orig')==1
+output.append('static void HookSessionDidAppear(id self,void (^original)(void)) {'+code.replace('%orig;', 'original();')+'}')
 # Missing hooks deliberately run native alone, so restoration regressions fail on the old source.
 table_chunk=source.split('%hook MainFrameTableView\n',1)[1].split('%end',1)[0] if '%hook MainFrameTableView\n' in source else ''
 for method,name in [('- (void)layoutSubviews','HookSessionTableLayout'),('- (void)setBackgroundColor:', 'HookSessionTableColor'),('- (void)setBackgroundView:', 'HookSessionTableBackground')]:

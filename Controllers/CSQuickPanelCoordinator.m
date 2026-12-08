@@ -147,7 +147,7 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
 + (CSQuickPanelCoordinator *)shared;
 - (CSQuickPanelOverlayViewController *)overlayForWindow:(UIWindow *)window;
 - (void)refreshBindings;
-- (void)showFromController:(UIViewController *)source preview:(BOOL)preview;
+- (void)showFromController:(UIViewController *)source preview:(BOOL)preview fromHomeBar:(BOOL)fromHomeBar;
 @end
 
 @interface CSQuickPanelGestureBinding : NSObject <UIGestureRecognizerDelegate>
@@ -219,7 +219,7 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     // Cancel only after a real upward swipe wins. The native tab bar must not
     // commit a late touch-up selection underneath the newly opened panel.
     if (!self.chat) [CSQPSystemGlass(self.targetView) invalidateInteraction];
-    [CSQuickPanelCoordinator.shared showFromController:source preview:NO];
+    [CSQuickPanelCoordinator.shared showFromController:source preview:NO fromHomeBar:!self.chat];
 }
 @end
 
@@ -322,9 +322,10 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     self.closing=YES;self.view.userInteractionEnabled=NO;
     void (^finish)(void)=^{
         if (self.removed) return;self.removed=YES;
-        [self willMoveToParentViewController:nil];
+        BOOL contained=self.parentViewController!=nil;
+        if (contained) [self willMoveToParentViewController:nil];
         [self.view removeFromSuperview];
-        [self removeFromParentViewController];
+        if (contained) [self removeFromParentViewController];
         if (self.didClose) self.didClose();
         self.didClose=nil;
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,self.sourceController.viewIfLoaded);
@@ -341,7 +342,7 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
 + (CSQuickPanelCoordinator *)shared {
     static CSQuickPanelCoordinator *value;
     static dispatch_once_t once;
-    dispatch_once(&once,^{value=[self new];value.homeBars=[NSHashTable weakObjectsHashTable];value.chatControllers=[NSHashTable weakObjectsHashTable];value.overlays=[NSMapTable weakToWeakObjectsMapTable];});
+    dispatch_once(&once,^{value=[self new];value.homeBars=[NSHashTable weakObjectsHashTable];value.chatControllers=[NSHashTable weakObjectsHashTable];value.overlays=[NSMapTable weakToStrongObjectsMapTable];});
     return value;
 }
 - (CSQuickPanelOverlayViewController *)overlayForWindow:(UIWindow *)window {return window ? [self.overlays objectForKey:window] : nil;}
@@ -418,8 +419,8 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     CSQuickPanelOverlayViewController *overlay=[self.shared overlayForWindow:controller.viewIfLoaded.window];
     if (overlay.sourceController==controller) {overlay.interrupted=YES;[overlay dismissAnimated:NO completion:nil];}
 }
-+ (void)presentPreviewFromViewController:(UIViewController *)controller {[self.shared showFromController:controller preview:YES];}
-- (void)showFromController:(UIViewController *)source preview:(BOOL)preview {
++ (void)presentPreviewFromViewController:(UIViewController *)controller {[self.shared showFromController:controller preview:YES fromHomeBar:NO];}
+- (void)showFromController:(UIViewController *)source preview:(BOOL)preview fromHomeBar:(BOOL)fromHomeBar {
     if (!NSThread.isMainThread || [self overlayForWindow:source.viewIfLoaded.window] || !CSQPActiveSource(source) || (!preview && !self.enabled)) return;
     UIWindow *window=source.view.window;
     UIViewController *host=window.rootViewController;
@@ -432,9 +433,15 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     __weak typeof(self) weakSelf=self;
     __weak UIWindow *weakWindow=window;
     overlay.didClose=^{if(weakWindow)[weakSelf.overlays removeObjectForKey:weakWindow];};
-    [host addChildViewController:overlay];
-    overlay.view.frame=host.view.bounds;overlay.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    [host.view addSubview:overlay.view];[overlay didMoveToParentViewController:host];[overlay.view layoutIfNeeded];
+    // The home bar can be restacked inside the host while the panel is open.
+    // Mount above the entire host hierarchy in the same window.
+    UIView *container=fromHomeBar ? window : host.view;
+    if (!fromHomeBar) [host addChildViewController:overlay];
+    overlay.view.frame=container.bounds;
+    overlay.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [container addSubview:overlay.view];
+    if (!fromHomeBar) [overlay didMoveToParentViewController:host];
+    [overlay.view layoutIfNeeded];
     BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
     overlay.backdrop.alpha=0;overlay.card.transform=reduce?CGAffineTransformIdentity:CGAffineTransformMakeTranslation(0,CGRectGetHeight(overlay.card.bounds)+window.safeAreaInsets.bottom+20);
     [UIView animateWithDuration:reduce?.12:.28 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{overlay.backdrop.alpha=1;overlay.card.transform=CGAffineTransformIdentity;} completion:^(BOOL finished){

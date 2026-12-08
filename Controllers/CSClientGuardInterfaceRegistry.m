@@ -54,10 +54,6 @@ static NSArray<NSDictionary *> *LegacyInterfaces(void) {
     for(NSString *identifier in order)for(NSString *identity in interfaces[identifier]) {
         NSMutableDictionary *row=[@{@"identity":identity,@"capability":capabilities[identifier],
             @"encodings":LegacySignatures(identity)} mutableCopy];
-        if([@[@"+[JailBreakHelper JailBroken]",@"-[JailBreakHelper IsJailBreak]",
-            @"-[WCSHmdtMgr isHmdtEnable]",@"-[WCSHmdtMgr startTask:behaviorID:config:]"] containsObject:identity]) {
-            row[@"hostVersion"]=@"8.0.80";row[@"hostBuild"]=@"8.0.80.34";
-        }
         [rows addObject:[row copy]];
     }
     return [rows copy];
