@@ -4,6 +4,7 @@
 #import "CSNativeSettingsHost.h"
 #import "CSCloseFriendBridge.h"
 #import "CSCloseFriendAutomationProjection.h"
+#import "CSSettingsPresentation.h"
 
 static void CSAIConfigureEditorLayout(UIViewController *page){
     page.edgesForExtendedLayout=UIRectEdgeNone;
@@ -22,6 +23,34 @@ static void AIAlert(UIViewController *page,NSString *message){
 }
 static void AIPopIfVisible(UIViewController *page){
     if(page.navigationController.topViewController==page)[page.navigationController popViewControllerAnimated:YES];
+}
+void CSAIPresentModelPicker(UIViewController *controller, NSDictionary *configuration,
+    NSString *selection, void (^choose)(NSString *identifier)) {
+    if (!CSSettingsCanPresentFrom(controller)) return;
+
+    UIAlertController *picker = [UIAlertController alertControllerWithTitle:@"选择模型"
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    NSString *selectedID = CSAIModelForSelection(configuration, selection)[@"id"];
+    __weak UIAlertController *weakPicker = picker;
+    __weak UIViewController *weakController = controller;
+    for (NSDictionary *model in CSAIModelProfiles(configuration)) {
+        if (!CSAIModelHasConnection(model)) continue;
+        NSString *identifier = model[@"id"];
+        NSString *title = CSAIModelTitle(model);
+        if ([identifier isEqualToString:selectedID]) title = [title stringByAppendingString:@"（当前）"];
+        [picker addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            CSSettingsAfterDismissingSheet(weakPicker, ^{
+                if (CSSettingsCanPresentFrom(weakController)) choose(identifier);
+            });
+        }]];
+    }
+    if (picker.actions.count) {
+        [picker addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    } else {
+        picker.message = @"请先在「设置 → 其他设置 → 模型连接配置」添加可用模型。";
+        [picker addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+    }
+    [controller presentViewController:picker animated:YES completion:nil];
 }
 static CSSettingItem *AIRow(NSString *title,NSString *icon,NSString *detail,void(^action)(void)){
     CSSettingItem *item=[CSSettingItem itemWithTitle:title iconName:icon iconColor:UIColor.systemBlueColor detail:detail];item.actionBlock=action;return item;
@@ -102,25 +131,6 @@ static void AIConfigureTable(UITableView *table){table.backgroundColor=UIColor.s
     self.sections=@[[CSSettingSection sectionWithHeader:self.optionsHeader?:@"选择预设" items:rows]];[super reload];
 }
 @end
-static NSString *AIProviderTitle(NSDictionary *configuration){return [CSAIProvider(configuration) isEqual:@"bailian"]?@"阿里云百炼":@"通用兼容接口（默认）";}
-static NSString *AISearchTitle(NSDictionary *configuration){NSString *mode=CSAISearchMode(configuration);return [mode isEqual:@"always"]?@"每次联网":[mode isEqual:@"auto"]?@"按需联网":@"关闭（默认）";}
-static void AISaveCapabilityChanges(CSAISettingsPage *page,NSDictionary *changes,NSString *originalConnection,void(^completion)(BOOL)){
-    CSAIReplyManager *manager=CSAIReplyManager.sharedManager;
-    if(!page || ![page current] || ![originalConnection isEqual:CSAIConnectionIdentifier(manager.store.configuration)]){if(page)AIAlert(page,@"账号或模型能力已改变，请返回后重新设置。");if(completion)completion(NO);return;}
-    NSMutableDictionary *configuration=[manager.store.configuration mutableCopy];[configuration addEntriesFromDictionary:changes];
-    if([changes[@"provider"] isEqual:@"openai-compatible"]){configuration[@"searchMode"]=@"off";configuration[@"thinkingEnabled"]=@NO;}
-    if(![originalConnection isEqual:CSAIConnectionIdentifier(configuration)]){configuration[@"verifiedConnection"]=@"";[configuration removeObjectForKey:@"verifiedAt"];}
-    [page save:configuration completion:completion];
-}
-static void AIPresentCapabilityPicker(CSAISettingsPage *page,NSString *title,NSString *key,NSArray<NSDictionary *> *options,NSString *selected,NSString *footer){
-    if(![page current])return;
-    CSAIOptionsPage *picker=[[CSAIOptionsPage alloc]initWithStyle:UITableViewStyleInsetGrouped];picker.account=page.account;picker.epoch=page.epoch;
-    picker.title=title;picker.optionsHeader=title;picker.options=options;picker.selected=selected;picker.footers=@[footer];
-    NSString *original=CSAIConnectionIdentifier(CSAIReplyManager.sharedManager.store.configuration);
-    __weak CSAISettingsPage *weakPage=page;__weak CSAIOptionsPage *weakPicker=picker;
-    picker.choose=^(NSString *value){AISaveCapabilityChanges(weakPage,@{key:value},original,^(BOOL success){if(success)AIPopIfVisible(weakPicker);});};
-    [page.navigationController pushViewController:picker animated:YES];
-}
 void CSAIPresentPresetPicker(UIViewController *controller,NSString *conversation,NSString *account,NSUInteger epoch){
     CSAIReplyManager *manager=CSAIReplyManager.sharedManager;
     if(![manager isCurrentAccount:account epoch:epoch])return;
@@ -138,54 +148,6 @@ void CSAIPresentPresetPicker(UIViewController *controller,NSString *conversation
     };
     [controller.navigationController pushViewController:picker animated:YES];
 }
-
-@interface CSAIConnectionEditor : UIViewController
-@property NSString *account;
-@property NSUInteger epoch;
-@property UITextField *endpointField;
-@property UITextField *modelField;
-@property UITextField *keyField;
-@property BOOL keyEdited;
-@property BOOL saving;
-@property NSString *originalConnection;
-@end
-@implementation CSAIConnectionEditor
-- (instancetype)init{if((self=[super init]))CSAIConfigureEditorLayout(self);return self;}
-- (instancetype)initWithCoder:(NSCoder *)coder{if((self=[super initWithCoder:coder]))CSAIConfigureEditorLayout(self);return self;}
-- (BOOL)hidesBottomBarWhenPushed { return YES; }
-- (UITextField *)field:(NSString *)label value:(NSString *)value secure:(BOOL)secure stack:(UIStackView *)stack{
-    UILabel *title=[UILabel new];title.text=label;title.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];title.textColor=UIColor.secondaryLabelColor;[stack addArrangedSubview:title];
-    UITextField *field=[UITextField new];field.text=value;field.borderStyle=UITextBorderStyleRoundedRect;field.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];field.adjustsFontForContentSizeCategory=YES;field.autocapitalizationType=UITextAutocapitalizationTypeNone;field.autocorrectionType=UITextAutocorrectionTypeNo;field.secureTextEntry=secure;field.accessibilityLabel=label;field.clearButtonMode=UITextFieldViewModeWhileEditing;[field.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;[stack addArrangedSubview:field];return field;
-}
-- (void)viewDidLoad{
-    CSAIConfigureEditorLayout(self);[super viewDidLoad];self.title=@"模型连接";self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithTitle:@"保存" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
-    UIScrollView *scroll=[UIScrollView new];scroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;scroll.automaticallyAdjustsScrollIndicatorInsets=NO;scroll.translatesAutoresizingMaskIntoConstraints=NO;scroll.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;[self.view addSubview:scroll];
-    UIStackView *stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;[scroll addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[[scroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],[scroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],[scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],[scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],[stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:20],[stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-20],[stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:20],[stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-20],[stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40]]];
-    NSDictionary *config=CSAIReplyManager.sharedManager.store.configuration;self.originalConnection=CSAIConnectionIdentifier(config);
-    self.endpointField=[self field:@"API 请求地址" value:config[@"endpoint"] secure:NO stack:stack];self.endpointField.keyboardType=UIKeyboardTypeURL;self.endpointField.placeholder=@"https://服务域名/v1/chat/completions";
-    self.modelField=[self field:@"模型名称" value:config[@"model"] secure:NO stack:stack];self.modelField.placeholder=@"输入服务商提供的模型名称";
-    self.keyField=[self field:@"API Key" value:@"" secure:YES stack:stack];self.keyField.placeholder=[config[@"credentialRevision"] length]?@"已设置；留空保持原 Key":@"粘贴 API Key";
-    [self.keyField addTarget:self action:@selector(keyChanged) forControlEvents:UIControlEventEditingChanged];
-    UIButton *visibility=[UIButton buttonWithType:UIButtonTypeSystem];[visibility setTitle:@"显示 / 隐藏新输入的 Key" forState:UIControlStateNormal];[visibility addTarget:self action:@selector(toggleKey) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:visibility];
-    UIButton *clear=[UIButton buttonWithType:UIButtonTypeSystem];[clear setTitle:@"停用当前 Key" forState:UIControlStateNormal];[clear addTarget:self action:@selector(clearKey) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:clear];
-    UILabel *help=[UILabel new];help.text=@"填写兼容 Chat Completions 的完整 HTTPS 地址、模型和 API Key，保存后测试连接。API Key 不随备份导出。";help.numberOfLines=0;help.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];help.textColor=UIColor.secondaryLabelColor;[stack addArrangedSubview:help];
-}
-- (void)keyChanged{self.keyEdited=YES;}
-- (void)toggleKey{self.keyField.secureTextEntry=!self.keyField.secureTextEntry;}
-- (void)clearKey{self.keyEdited=YES;self.keyField.text=@"";self.keyField.placeholder=@"保存后停用当前 Key";}
-- (void)save{
-    if(self.saving)return;
-    CSAIReplyManager *manager=CSAIReplyManager.sharedManager;
-    if(![manager isCurrentAccount:self.account epoch:self.epoch] || ![self.originalConnection isEqual:CSAIConnectionIdentifier(manager.store.configuration)]){AIAlert(self,@"账号或连接配置已改变，请返回后重新编辑。");return;}
-    self.saving=YES;self.navigationItem.rightBarButtonItem.enabled=NO;
-    [manager saveConnection:self.endpointField.text model:self.modelField.text key:self.keyEdited?self.keyField.text:nil account:self.account epoch:self.epoch completion:^(BOOL success,NSError *error){
-        self.saving=NO;self.navigationItem.rightBarButtonItem.enabled=YES;
-        if(success){self.keyField.text=@"";AIPopIfVisible(self);}else AIAlert(self,error.localizedDescription);
-    }];
-}
-@end
 
 @interface CSAIPresetEditor : UIViewController
 @property NSString *account;
@@ -307,53 +269,44 @@ void CSAIPresentPresetPicker(UIViewController *controller,NSString *conversation
 }
 @end
 
-@interface CSAIReplySettingsViewController ()
-@property id<CSAICancellable> test;
-@property BOOL testing;
-@end
 @implementation CSAIReplySettingsViewController
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"AI 自动回复";}
-- (void)dealloc{[self.test cancel];}
-- (void)openConnection{
-    CSAIConnectionEditor *editor=[CSAIConnectionEditor new];editor.account=self.account;editor.epoch=self.epoch;[self.navigationController pushViewController:editor animated:YES];
-}
-- (void)chooseProvider{
-    AIPresentCapabilityPicker(self,@"服务商",@"provider",@[@{@"id":@"openai-compatible",@"title":@"通用兼容接口（默认）"},@{@"id":@"bailian",@"title":@"阿里云百炼"}],CSAIProvider(CSAIReplyManager.sharedManager.store.configuration),@"按所用接口选择服务商；百炼支持联网与思考，切回通用接口时关闭这两项。切换后请检查连接并重新测试。");
-}
-- (void)chooseSearchMode{
-    NSDictionary *configuration=CSAIReplyManager.sharedManager.store.configuration;
-    if(![CSAIProvider(configuration) isEqual:@"bailian"]){AIAlert(self,@"联网模式仅适用于阿里云百炼接口，请先选择对应服务商。通用接口默认关闭联网。");return;}
-    AIPresentCapabilityPicker(self,@"联网模式",@"searchMode",@[@{@"id":@"off",@"title":@"关闭（默认）"},@{@"id":@"auto",@"title":@"按需联网"},@{@"id":@"always",@"title":@"每次联网"}],CSAISearchMode(configuration),@"按需联网由模型决定是否搜索；每次联网则要求搜索。需百炼模型支持，修改后请重新测试连接。");
+- (void)chooseModel {
+    if (![self current]) return;
+    CSAIReplyManager *manager = CSAIReplyManager.sharedManager;
+    NSDictionary *configuration = manager.store.configuration;
+    NSString *selectedID = CSAISelectedModel(configuration)[@"id"];
+    __weak typeof(self) weakSelf = self;
+    CSAIPresentModelPicker(self, configuration, selectedID, ^(NSString *identifier) {
+        typeof(self) self = weakSelf;
+        if (![self current]) return;
+        NSDictionary *latest = manager.store.configuration;
+        if (!CSAIModelHasConnection(CSAIModelForSelection(latest, identifier))) {
+            AIAlert(self, @"模型已变化，请重新选择。");
+            return;
+        }
+        if ([identifier isEqualToString:CSAISelectedModel(latest)[@"id"]]) return;
+        [self save:CSAIConfigurationWithModels(latest, CSAIModelProfiles(latest), identifier)];
+    });
 }
 - (void)openPage:(Class)cls{
     CSAISettingsPage *page=[(CSAISettingsPage *)[cls alloc]initWithStyle:UITableViewStyleInsetGrouped];page.account=self.account;page.epoch=self.epoch;[self.navigationController pushViewController:page animated:YES];
-}
-- (void)testConnection{
-    if(self.testing){[self.test cancel];return;}self.testing=YES;[self reload];__weak typeof(self) weakSelf=self;
-    self.test=[CSAIReplyManager.sharedManager testConnectionForAccount:self.account epoch:self.epoch completion:^(NSString *text,NSError *error){
-        typeof(self) self=weakSelf;if(!self)return;self.testing=NO;self.test=nil;[self reload];
-        if(self.view.window && self.navigationController.topViewController==self)AIAlert(self,error.localizedDescription?:[NSString stringWithFormat:@"连接成功\n返回示例：%@",text]);
-    }];
 }
 - (void)reload{
     CSAIReplyManager *manager=CSAIReplyManager.sharedManager;NSDictionary *config=manager.store.configuration?:CSAIReplyDefaultConfiguration();__weak typeof(self) weakSelf=self;
     CSSettingItem *toggle=[CSSettingItem switchItemWithTitle:@"启用 AI 自动回复" iconName:@"sparkles" iconColor:UIColor.systemGreenColor switchValue:[config[@"enabled"] boolValue] valueChangedBlock:^(BOOL on){NSMutableDictionary *next=[manager.store.configuration mutableCopy];next[@"enabled"]=@(on);[weakSelf save:next];}];
     CSSettingItem *fallback=[CSSettingItem switchItemWithTitle:@"后台兜底补拉" iconName:@"arrow.clockwise" iconColor:UIColor.systemBlueColor switchValue:!config[@"backgroundFallback"] || [config[@"backgroundFallback"] boolValue] valueChangedBlock:^(BOOL on){NSMutableDictionary *next=[manager.store.configuration mutableCopy];next[@"backgroundFallback"]=@(on);[weakSelf save:next];}];
-    NSString *originalConnection=CSAIConnectionIdentifier(config);BOOL bailian=[CSAIProvider(config) isEqual:@"bailian"];
-    CSSettingItem *image=[CSSettingItem switchItemWithTitle:@"图片识别" iconName:@"photo" iconColor:UIColor.systemBlueColor switchValue:[config[@"imageEnabled"] boolValue] valueChangedBlock:^(BOOL on){AISaveCapabilityChanges(weakSelf,@{@"imageEnabled":@(on)},originalConnection,nil);}];
-    CSSettingItem *thinking=[CSSettingItem switchItemWithTitle:@"思考模式" iconName:@"brain" iconColor:UIColor.systemBlueColor switchValue:[config[@"thinkingEnabled"] boolValue] valueChangedBlock:^(BOOL on){
-        if(on && !bailian){AIAlert(weakSelf,@"思考模式仅适用于阿里云百炼接口，请先选择对应服务商。");[weakSelf reload];return;}
-        AISaveCapabilityChanges(weakSelf,@{@"thinkingEnabled":@(on)},originalConnection,nil);
-    }];
     NSUInteger count=[self current]?CSCloseFriendVisibleAIConversations(config[@"conversations"],self.account,CSCloseFriendCurrentSnapshot()).count:0;
-    NSString *connection=manager.connectionStatus;if(!connection.length)connection=[config[@"verifiedConnection"] isEqual:CSAIConnectionIdentifier(config)]?@"已通过连接测试":@"尚未验证当前配置";
+    NSDictionary *selected = CSAISelectedModel(config);
+    NSString *modelTitle = selected ? CSAIModelTitle(selected) : @"请选择";
+    if (selected && !CSAIModelHasConnection(selected)) modelTitle = [modelTitle stringByAppendingString:@" · 缺少连接配置"];
     self.sections=@[
         [CSSettingSection sectionWithHeader:@"功能" items:@[toggle,fallback,AIRow(@"当前状态",@"info.circle",[self current]?[manager statusForConversation:nil]:@"账号已改变或尚未就绪",nil)]],
-        [CSSettingSection sectionWithHeader:@"模型连接" items:@[AIRow(@"服务商",@"cloud",AIProviderTitle(config),^{[weakSelf chooseProvider];}),AIRow(@"API 请求地址",@"link",[config[@"endpoint"] length]?config[@"endpoint"]:@"未设置",^{[weakSelf openConnection];}),AIRow(@"API Key",@"key",[config[@"credentialRevision"] length]?@"已设置":@"未设置",^{[weakSelf openConnection];}),AIRow(@"模型名称",@"cpu",[config[@"model"] length]?config[@"model"]:@"未设置",^{[weakSelf openConnection];}),image,AIRow(@"联网模式",@"globe",AISearchTitle(config),^{[weakSelf chooseSearchMode];}),thinking,AIRow(self.testing?@"取消连接测试":@"测试连接",@"network",self.testing?@"测试中…":nil,^{[weakSelf testConnection];}),AIRow(@"连接状态",@"checkmark.circle",connection,nil)]],
+        [CSSettingSection sectionWithHeader:@"模型" items:@[AIRow(@"选择模型",@"cpu",modelTitle,^{[weakSelf chooseModel];})]],
         [CSSettingSection sectionWithHeader:@"回复预设" items:@[AIRow(@"默认预设",@"text.bubble",[manager presetNameForConversation:nil],^{CSAIPresentPresetPicker(weakSelf,nil,weakSelf.account,weakSelf.epoch);}),AIRow(@"管理预设",@"square.stack",[NSString stringWithFormat:@"%lu 个",(unsigned long)[config[@"presets"] count]],^{[weakSelf openPage:CSAIPresetsPage.class];})]],
         [CSSettingSection sectionWithHeader:@"回复管理" items:@[AIRow(@"已开启的会话",@"bubble.left.and.bubble.right",[NSString stringWithFormat:@"%lu 个",(unsigned long)count],^{[weakSelf openPage:CSAIConversationsPage.class];}),AIRow(@"回复记录",@"clock",nil,^{[weakSelf openPage:CSAIHistoryPage.class];})]]
     ];
-    self.footers=@[@"开启总开关后，在聊天详情中开启会话 AI。后台兜底补拉可改善后台收消息，关闭更省电；重新开启不补历史消息。",@"填写 API 地址、Key 和模型并测试连接；修改连接或能力后需重测。联网与思考仅支持百炼，API Key 不随备份导出。",@"预设用于设置角色和回复规则，可按会话单独选择。符合规则的消息、上下文及可选图片会发送至所配服务，并自动回复。",@"群聊默认被单独 @ 时回复，发图后需同一人在 30 秒内 @ 提问；开启“免 @ 回复”可直接发图。微信挂起或退出时无法保证回复。"];
+    self.footers=@[@"开启总开关后，在聊天详情中开启会话 AI。后台兜底补拉可改善后台收消息，关闭更省电；重新开启不补历史消息。",@"在「设置 → 其他设置」管理模型连接。",@"预设用于设置角色和回复规则，可按会话单独选择。符合规则的消息、上下文及可选图片会发送至所配服务，并自动回复。",@"群聊默认被单独 @ 时回复，发图后需同一人在 30 秒内 @ 提问；开启“免 @ 回复”可直接发图。微信挂起或退出时无法保证回复。"];
     [super reload];
 }
 @end

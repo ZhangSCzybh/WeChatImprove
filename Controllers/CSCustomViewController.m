@@ -50,6 +50,7 @@
 #import "CSAuthorizationManager.h"
 #import "CSClientGuardSettingsViewController.h"
 #import "CSPluginHeaderView.h"
+#import "CSPluginCopyright.h"
 #import "CSPluginFeatureSummary.h"
 #import "CSPluginVerseProvider.h"
 #import "CSNavigationImageLoader.h"
@@ -112,6 +113,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
 @property(nonatomic, strong) UIView *headerContainer;
 @property(nonatomic, strong) UIView *homeFooter;
 @property(nonatomic, strong) UILabel *emptySearchLabel;
+@property(nonatomic, strong) UILabel *homeCopyrightLabel;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *,NSNumber *> *tabScrollDistances;
 @property(nonatomic, strong) NSNumber *pendingHomeDistance;
 @property(nonatomic, copy) NSArray *homePreparedScope;
@@ -211,6 +213,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self homeCopyrightTimeChanged:nil];
     if ([self returningFromOtherSettingsInCurrentScope]) [self refreshVisibleHomeAppearance];
     else {
         // Rebuild before the first frame, including returns under another account.
@@ -1041,6 +1044,14 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     self.emptySearchLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     self.emptySearchLabel.text=@"没有找到相关功能\n试试功能名称或分类名称";
     [self.homeFooter addSubview:self.emptySearchLabel];
+    self.homeCopyrightLabel=[UILabel new];
+    self.homeCopyrightLabel.textAlignment=NSTextAlignmentCenter;
+    self.homeCopyrightLabel.textColor=UIColor.secondaryLabelColor;
+    self.homeCopyrightLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption2];
+    self.homeCopyrightLabel.adjustsFontForContentSizeCategory=YES;
+    self.homeCopyrightLabel.numberOfLines=0;
+    [self homeCopyrightTimeChanged:nil];
+    [self.homeFooter addSubview:self.homeCopyrightLabel];
     self.tableView.tableFooterView=self.homeFooter;
     self.settingsTabBar=[CSSettingsTabBar new];
     self.homeAnimator=[CSSettingsHomeAnimator new];
@@ -1059,6 +1070,10 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
         name:UIKeyboardWillChangeFrameNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(homeKeyboardChanged:)
         name:UIKeyboardWillHideNotification object:nil];
+    for (NSString *name in @[NSCalendarDayChangedNotification,NSSystemTimeZoneDidChangeNotification,
+                            UIApplicationSignificantTimeChangeNotification,UIApplicationDidBecomeActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(homeCopyrightTimeChanged:) name:name object:nil];
+    }
     [self updateHeaderLayout];
 }
 
@@ -1087,6 +1102,18 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
     [self.homeAnimator cancel];
 }
+- (void)homeCopyrightTimeChanged:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf=self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf homeCopyrightTimeChanged:notification]; });
+        return;
+    }
+    NSString *copyright=CSPluginCopyrightText(NSDate.date,NSTimeZone.localTimeZone);
+    if (![self.homeCopyrightLabel.text isEqualToString:copyright]) {
+        self.homeCopyrightLabel.text=copyright;
+        [self.view setNeedsLayout];
+    }
+}
 - (void)updateHomeFooter {
     if (!self.homeFooter) return;
     UIEdgeInsets inset=self.tableView.adjustedContentInset;
@@ -1094,14 +1121,21 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     CGFloat natural=MAX(0,self.tableView.contentSize.height-current);
     // Short tabs can retain the pinned rail without inventing rows or invalid offsets.
     CGFloat minimum=CGRectGetHeight(self.tableView.bounds)+self.laidOutProfileHeight-inset.top-inset.bottom;
-    CGFloat height=MAX(self.sections.count ? 16 : 120,ceil(minimum-natural));
-    CGRect frame=CGRectMake(0,0,CGRectGetWidth(self.tableView.bounds),height);
+    UIEdgeInsets safeArea=self.tableView.safeAreaInsets;
+    CGFloat sideInset=MAX(24,MAX(safeArea.left,safeArea.right)+16);
+    CGFloat width=CGRectGetWidth(self.tableView.bounds);
+    CGFloat copyrightWidth=MAX(0,width-2*sideInset);
+    CGFloat copyrightHeight=copyrightWidth>0 ? ceil([self.homeCopyrightLabel sizeThatFits:CGSizeMake(copyrightWidth,CGFLOAT_MAX)].height) : 0;
+    CGFloat footerContentTop=self.sections.count ? 6 : 104;
+    CGFloat height=MAX(footerContentTop+copyrightHeight+12,ceil(minimum-natural));
+    CGRect frame=CGRectMake(0,0,width,height);
     if (!CGRectEqualToRect(self.homeFooter.frame,frame)) {
         self.homeFooter.frame=frame;
         self.tableView.tableFooterView=self.homeFooter;
     }
     self.emptySearchLabel.hidden=self.sections.count>0;
     self.emptySearchLabel.frame=CGRectMake(24,20,MAX(0,CGRectGetWidth(frame)-48),80);
+    self.homeCopyrightLabel.frame=CGRectMake(sideInset,height-12-copyrightHeight,copyrightWidth,copyrightHeight);
 }
 - (void)reloadSettingsKeepingPosition {
     CGFloat distance=self.pendingHomeDistance ? self.pendingHomeDistance.doubleValue : [self currentHomeDistance];

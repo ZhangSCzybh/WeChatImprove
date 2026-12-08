@@ -5,6 +5,8 @@
 #import "CSAIChatDetailAdapter.h"
 #import "CSAIReplyManager.h"
 #import "CSAIReplySettingsViewController.h"
+#import "CSSettingsPresentation.h"
+#import "AIModelPickerUnderTest.h"
 #import "AINativeDispatchUnderTest.m"
 static NSUInteger checks,mutations,unmentionedMutations,pickerCalls,searchCalls,muteCalls;
 static NSString *unmentionedTarget;
@@ -17,15 +19,47 @@ static BOOL unmentionedValue,unsupportedSimpleUnmentioned;
 @end
 @implementation UIViewController
 - (instancetype)init{if((self=[super init])){_view=[UIView new];_view.window=[NSObject new];}return self;}
-- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void(^)(void))completion{(void)animated;self.presentedViewController=controller;if(completion)completion();}
+- (BOOL)isViewLoaded { return self.view!=nil; }
+- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void(^)(void))completion {
+    UIViewController *owner=self.navigationController ?: self;
+    owner.presentedViewController=controller;
+    controller.presentingViewController=owner;
+    if (completion) completion();
+}
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void(^)(void))completion {
+    self.beingDismissed=YES;
+    self.fixtureDismissalCompletion=completion;
+}
+- (void)completeFixtureDismissal {
+    self.presentingViewController.presentedViewController=nil;
+    self.presentingViewController=nil;
+    self.beingDismissed=NO;
+    void (^completion)(void)=self.fixtureDismissalCompletion;
+    self.fixtureDismissalCompletion=nil;
+    if (completion) completion();
+}
 @end
+@implementation UINavigationController @end
 @implementation UITableViewController @end
 @implementation UIAlertAction
-+ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style handler:(void(^)(UIAlertAction *))handler{(void)title;(void)style;(void)handler;return [self new];}
++ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style handler:(void(^)(UIAlertAction *))handler {
+    UIAlertAction *action=[self new];
+    action.title=title;
+    action.style=style;
+    action.handler=handler;
+    return action;
+}
 @end
 @implementation UIAlertController
-+ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style{(void)title;(void)message;(void)style;return [self new];}
-- (void)addAction:(UIAlertAction *)action{(void)action;}
++ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style {
+    UIAlertController *controller=[self new];
+    controller.title=title;
+    controller.message=message;
+    controller.preferredStyle=style;
+    controller.actions=[NSMutableArray array];
+    return controller;
+}
+- (void)addAction:(UIAlertAction *)action { [self.actions addObject:action]; }
 @end
 @interface TestWrap : NSObject
 @property NSString *m_nsFromUsr,*m_nsToUsr,*m_nsRealChatUsr,*m_nsContent,*m_nsMsgSource,*m_nsAtUserList;
@@ -139,6 +173,67 @@ static BOOL allowed=YES;
 @end
 #pragma clang diagnostic pop
 void CSAIPresentPresetPicker(UIViewController *controller,NSString *conversation,NSString *account,NSUInteger epoch){(void)controller;(void)conversation;(void)account;(void)epoch;pickerCalls++;}
+
+static void TestModelPickerFromModalSettings(void) {
+    UIViewController *wechat=[UIViewController new];
+    UINavigationController *plugin=[UINavigationController new];
+    UIViewController *settings=[UIViewController new];
+    plugin.topViewController=settings;
+    settings.parentViewController=plugin;
+    settings.navigationController=plugin;
+    [wechat presentViewController:plugin animated:NO completion:nil];
+
+    NSArray *models=@[
+        @{ @"id": @"main-id", @"name": @"主模型", @"endpoint": @"https://a.example/v1", @"model": @"a", @"credentialRevision": @"main-revision" },
+        @{ @"id": @"backup-id", @"name": @"备用模型", @"endpoint": @"https://b.example/v1", @"model": @"b", @"credentialRevision": @"backup-revision" },
+        @{ @"id": @"incomplete-id", @"name": @"未配置模型" },
+    ];
+    NSDictionary *configuration=@{ @"models": models };
+    NSMutableArray<NSString *> *selected=[NSMutableArray array];
+    void (^choose)(NSString *)=^(NSString *identifier){ [selected addObject:identifier]; };
+
+    CSAIPresentModelPicker(settings,configuration,@"main-id",choose);
+    UIAlertController *picker=(UIAlertController *)plugin.presentedViewController;
+    CHECK([picker isKindOfClass:UIAlertController.class] && picker.preferredStyle==UIAlertControllerStyleAlert);
+    CHECK([picker.title isEqualToString:@"选择模型"] && wechat.presentedViewController==plugin);
+    CHECK(([[picker.actions valueForKey:@"title"] isEqual:@[@"主模型（当前）",@"备用模型",@"取消"]]));
+    CHECK(picker.actions.lastObject.style==UIAlertActionStyleCancel && !picker.actions.lastObject.handler);
+    CSAIPresentModelPicker(settings,configuration,@"main-id",choose);
+    CHECK(plugin.presentedViewController==picker);
+    UIAlertAction *backup=picker.actions[1];
+    backup.handler(backup);
+    CHECK(picker.isBeingDismissed && !selected.count && !plugin.isBeingDismissed);
+    [picker completeFixtureDismissal];
+    CHECK(([selected isEqual:@[@"backup-id"]]));
+    CHECK(!plugin.presentedViewController && wechat.presentedViewController==plugin);
+
+    CSAIPresentModelPicker(settings,configuration,@"backup-id",choose);
+    picker=(UIAlertController *)plugin.presentedViewController;
+    CHECK([picker.actions[1].title isEqualToString:@"备用模型（当前）"]);
+    [picker completeFixtureDismissal];
+    CHECK(selected.count==1 && wechat.presentedViewController==plugin);
+
+    CSAIPresentModelPicker(settings,configuration,@"backup-id",choose);
+    picker=(UIAlertController *)plugin.presentedViewController;
+    UIAlertAction *main=picker.actions.firstObject;
+    main.handler(main);
+    plugin.topViewController=[UIViewController new];
+    [picker completeFixtureDismissal];
+    CHECK(selected.count==1 && wechat.presentedViewController==plugin);
+    CSAIPresentModelPicker(settings,configuration,@"backup-id",choose);
+    CHECK(!plugin.presentedViewController);
+
+    plugin.topViewController=settings;
+    CSAIPresentModelPicker(settings,@{},nil,choose);
+    picker=(UIAlertController *)plugin.presentedViewController;
+    CHECK([picker isKindOfClass:UIAlertController.class] && picker.preferredStyle==UIAlertControllerStyleAlert);
+    CHECK([picker.message containsString:@"设置 → 其他设置 → 模型连接配置"]);
+    CHECK(picker.actions.count==1 && [picker.actions.firstObject.title isEqualToString:@"知道了"]);
+    CHECK(picker.actions.firstObject.style==UIAlertActionStyleCancel && !picker.actions.firstObject.handler);
+    [picker completeFixtureDismissal];
+    CHECK(selected.count==1 && wechat.presentedViewController==plugin);
+}
+
 int main(int argc,const char **argv){@autoreleasepool{
     CHECK(argc==2);TestWrap *wrap=[TestWrap new];wrap.m_nsFromUsr=@"friend";wrap.m_nsToUsr=@"alice";wrap.m_nsContent=@"hello";wrap.m_uiMessageType=1;wrap.m_uiMesLocalID=7;wrap.m_n64MesSvrID=55;wrap.m_uiCreateTime=1800000000;
     NSDictionary *event=CSAIEventFromWrap(wrap,@"alice",@"friend");CHECK([event[@"text"] isEqual:@"hello"]);CHECK([event[@"identifiers"] count]==2);CHECK(![event[@"group"] boolValue]);
@@ -204,5 +299,6 @@ int main(int argc,const char **argv){@autoreleasepool{
     WCTableViewSectionManager *firstSearch=NativeSection(unsupported,@"查找聊天内容",@selector(onEditAndSearch)),*secondSearch=NativeSection(unsupported,@"Search",@selector(onEditAndSearch));
     unsupported->m_tableViewInfo.sections=[@[firstSearch,secondSearch,exitSection] mutableCopy];CSAIRefreshChatDetail(unsupported);CHECK(firstSearch.cells.count==1 && secondSearch.cells.count==1);CHECK(unsupported->m_tableViewInfo.sections.count==3);
     [firstSearch addCell:muteCell];unsupported->m_tableViewInfo.sections=[@[firstSearch,exitSection] mutableCopy];CSAIRefreshChatDetail(unsupported);CHECK(firstSearch.cells.count==2 && firstSearch.cells[1]==muteCell);CHECK(unsupported->m_tableViewInfo.sections.count==2);
-    printf("AI native adapters: %lu checks passed\n",(unsigned long)checks);return 0;
+    TestModelPickerFromModalSettings();
+    printf("AI native adapters and modal model picker: %lu checks passed\n",(unsigned long)checks);return 0;
 }}

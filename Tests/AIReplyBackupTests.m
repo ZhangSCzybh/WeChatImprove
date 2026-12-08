@@ -43,6 +43,54 @@ static void HistoryRestoreBoundary(NSURL *root) {
     CHECK([engine applyPending:&error]);CHECK([engine finishStartup:&error]);CHECK([engine confirmStartup:&error]);CHECK([engine cancelPending:&error]);
     [live invalidate];[defaults removePersistentDomainForName:suite];
 }
+
+static void MultiModelBackupRoundTrip(CSBackupEngine *engine, NSURL *url, NSString *account, NSDictionary *legacy) {
+    NSError *error = nil;
+    CSAIReplyStore *store = [[CSAIReplyStore alloc] initWithURL:url account:account];
+    CHECK([store load]);
+    NSMutableDictionary *first = [CSAIModelProfiles(legacy).firstObject mutableCopy];
+    NSMutableDictionary *second = [first mutableCopy];
+    second[@"id"] = @"backup-second";
+    second[@"name"] = @"备用模型";
+    second[@"model"] = @"second-model";
+    second[@"endpoint"] = @"https://backup-second.example.invalid/chat";
+    second[@"credentialRevision"] = @"second-model-key-slot";
+    second[@"verifiedConnection"] = CSAIConnectionIdentifier(second);
+    [second removeObjectForKey:@"legacySelection"];
+    NSDictionary *configuration = CSAIConfigurationWithModels(legacy, @[first, second], second[@"id"]);
+    CHECK([store saveConfiguration:configuration error:&error]);
+
+    NSDictionary *snapshot = [engine capture:@"Multiple models" kind:@"manual" error:&error];
+    CHECK(snapshot);
+    NSDictionary *portable = AIField(snapshot)[@"value"];
+    CHECK(CSAIReplyValidateState(portable, account, &error));
+    NSArray *profiles = CSAIModelProfiles(portable[@"configuration"]);
+    CHECK(profiles.count == 2 && [CSAISelectedModel(portable[@"configuration"])[@"id"] isEqual:second[@"id"]]);
+    CHECK([profiles.firstObject[@"name"] isEqual:first[@"name"]] && [profiles.lastObject[@"name"] isEqual:second[@"name"]]);
+    for (NSDictionary *model in profiles) {
+        CHECK(!model[@"credentialRevision"] && !model[@"verifiedConnection"] && !model[@"verifiedAt"] && !model[@"legacySelection"]);
+        CHECK([CSAIProvider(model) isEqual:@"bailian"] && [CSAISearchMode(model) isEqual:@"always"]);
+    }
+    NSData *encoded = [CSBackupCodec encode:snapshot error:&error];
+    CHECK(encoded);
+    NSString *raw = [[NSString alloc] initWithData:encoded encoding:NSISOLatin1StringEncoding];
+    CHECK(![raw containsString:first[@"credentialRevision"]] && ![raw containsString:second[@"credentialRevision"]]);
+
+    NSDictionary *preview = [engine preview:snapshot modules:[NSSet setWithObject:@"ai_reply"]
+        accounts:[NSSet setWithObject:account] error:&error];
+    CHECK(preview && [engine prepare:preview error:&error]);
+    CHECK([engine applyPending:&error]);
+    CHECK([engine finishStartup:&error]);
+    CHECK([engine confirmStartup:&error]);
+    CHECK([engine cancelPending:&error]);
+    CHECK([store load]);
+    NSDictionary *restored = store.configuration;
+    CHECK(![restored[@"enabled"] boolValue] && ![restored[@"credentialRevision"] length] && ![restored[@"verifiedConnection"] length]);
+    CHECK([CSAIModelProfiles(restored) isEqual:profiles]);
+    CHECK([CSAISelectedModel(restored)[@"id"] isEqual:second[@"id"]] && !CSAIModelHasConnection(CSAISelectedModel(restored)));
+    CHECK([restored[@"conversations"] isEqual:legacy[@"conversations"]]);
+}
+
 int main(int argc,const char **argv){@autoreleasepool{
     CHECK(argc==2);NSURL *root=[NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];NSString *suite=[@"ai.backup.tests." stringByAppendingString:NSUUID.UUID.UUIDString];NSUserDefaults *defaults=[[NSUserDefaults alloc]initWithSuiteName:suite];
     CSBackupEngine *engine=[[CSBackupEngine alloc]initWithDefaults:@{@"standard":defaults} domains:@{@"standard":suite} store:[[CSBackupStore alloc]initWithRoot:[root URLByAppendingPathComponent:@"BackupV2"]] resources:root];
@@ -88,6 +136,7 @@ int main(int argc,const char **argv){@autoreleasepool{
     // An older snapshot has no AI module and cannot reset AI as a side effect.
     NSMutableDictionary *old=[snapshot mutableCopy];NSMutableArray *fields=[snapshot[@"fields"] mutableCopy];[fields removeObject:field];old[@"fields"]=fields;[old removeObjectForKey:@"integrity"];
     CHECK([engine preview:old modules:[NSSet setWithObject:@"entry"] accounts:accounts error:&error]!=nil);CHECK([[NSData dataWithContentsOfURL:url] isEqual:saved]);
+    MultiModelBackupRoundTrip(engine,url,account,config);
     // Reset is scoped to the present account, with a protection snapshot before applying.
     NSDictionary *reset=[engine resetSnapshot:&error];CHECK(reset!=nil);preview=[engine preview:reset modules:modules accounts:accounts error:&error];CHECK(preview!=nil);CHECK([engine prepare:preview error:&error]);CHECK([engine applyPending:&error]);CHECK([engine finishStartup:&error]);CHECK([engine confirmStartup:&error]);CHECK([engine cancelPending:&error]);CHECK(![NSFileManager.defaultManager fileExistsAtPath:url.path]);
     HistoryRestoreBoundary([root URLByAppendingPathComponent:@"completed-history-regression"]);

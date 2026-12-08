@@ -36,6 +36,21 @@ int main(void) {
         [center removeObserver:observer];
         NSString *first = @"first-account";
         NSString *second = @"second-account";
+        NSCAssert(!CSMessageStatisticsPrefersRemark(first), @"nickname is the display-name default for an existing account");
+        NSString *legacyRemarkKey = @"com.wechat.enhance.message_statistics.top10_remark.first-account";
+        [isolatedDefaults setBool:YES forKey:legacyRemarkKey];
+        NSCAssert(CSMessageStatisticsPrefersRemark(first) && !CSMessageStatisticsPrefersRemark(second),
+            @"an existing Top10 preference carries over to the same account's display names");
+        CSMessageStatisticsSetPrefersRemark(first, NO);
+        NSCAssert(!CSMessageStatisticsPrefersRemark(first), @"nickname can be selected again");
+        CSMessageStatisticsSetPrefersRemark(first, YES);
+        NSCAssert(CSMessageStatisticsPrefersRemark(first) && !CSMessageStatisticsPrefersRemark(second),
+            @"remark preference belongs to the account that selected it");
+        CSMessageStatisticsSetPrefersRemark(@"", YES);
+        NSCAssert(!CSMessageStatisticsPrefersRemark(@""), @"unresolved accounts cannot save a preference");
+        [isolatedDefaults setObject:@"YES" forKey:legacyRemarkKey];
+        NSCAssert(!CSMessageStatisticsPrefersRemark(first), @"malformed preferences use the nickname default");
+
         NSString *defaultPrompt = CSMessageStatisticsAIDefaultPrompt();
         NSCAssert(!CSMessageStatisticsAIIsEnabled(first) && !CSMessageStatisticsAIConnectionIdentifier(first), @"AI starts disabled with no model selected");
         NSCAssert([CSMessageStatisticsAIPrompt(first) isEqual:defaultPrompt], @"fresh account uses the default prompt");
@@ -113,7 +128,7 @@ int main(void) {
         [center removeObserver:observer];
         method_setImplementation(standardDefaults, original);
         [isolatedDefaults removePersistentDomainForName:suite];
-        printf("Message statistics settings: preset/model persistence and 14 incoming permission scenarios passed\n");
+        printf("Message statistics settings: display names, preset/model persistence and 14 incoming permission scenarios passed\n");
     }
     return 0;
 }

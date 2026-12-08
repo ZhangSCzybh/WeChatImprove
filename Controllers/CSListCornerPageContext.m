@@ -31,16 +31,17 @@ static UIColor *CSListCornerSessionCanvas(UIUserInterfaceStyle style) {
 }
 static void CSListCornerPaint(UITableViewCell *cell, UIView *view, UIColor *color) {
     if (!view) return;
+    UIColor *currentColor=view.backgroundColor;
     CSListCornerSessionState *state=objc_getAssociatedObject(cell,&SessionStateKey);
     if (state) {
         NSMutableDictionary *saved=[state.paint objectForKey:view];
-        id current=view.backgroundColor ?: NSNull.null;
+        id current=currentColor ?: NSNull.null;
         if (!saved) { saved=[NSMutableDictionary dictionary]; [state.paint setObject:saved forKey:view]; }
         // Preserve a newer native paint rather than restoring a stale theme.
         if (!saved[@"applied"] || ![current isEqual:saved[@"applied"]]) saved[@"native"]=current;
         saved[@"applied"]=color ?: NSNull.null;
     }
-    if (![view.backgroundColor isEqual:color]) view.backgroundColor=color;
+    if (currentColor!=color && ![currentColor isEqual:color]) view.backgroundColor=color;
 }
 static void CSListCornerRestoreFrames(UIView *view, BOOL restore);
 UIView *CSListCornerExistingSessionBackground(UITableViewCell *cell) {
@@ -258,11 +259,16 @@ UIColor *CSListCornerSessionTableColor(UITableView *table) {
     return configuration.enabled ? CSListCornerSessionCanvas(style) : [configuration backgroundForStyle:style];
 }
 void CSListCornerPrepareTable(id owner, CSListCornerPage page, BOOL initial) {
+    if (page==CSListCornerPageSession && !NSThread.isMainThread) return;
     CSListCornerSnapshot *configuration=[[CSListCornerConfiguration sharedConfiguration] snapshot];
     // Session appearance historically applies these three properties even when disabled.
     // Cell/layout decoration keeps its independent enabled gate.
     if (!configuration.enabled && page!=CSListCornerPageSession) return;
     UITableView *table=CSListCornerOwnedTable(owner,page); if (!table) return;
+    if (page==CSListCornerPageSession) {
+        if (!initial && !CSListCornerSessionCanRefresh(table)) return;
+        CSListCornerTrackSessionTable(table);
+    }
     UIColor *background=page==CSListCornerPageSession ? CSListCornerSessionTableColor(table) : CSListCornerCanvasColorForStyle(table.traitCollection.userInterfaceStyle);
     if (![table.backgroundColor isEqual:background]) table.backgroundColor=background;
     // Native appearance updates can replace this backing view after viewDidLoad.
@@ -280,7 +286,6 @@ void CSListCornerPrepareTable(id owner, CSListCornerPage page, BOOL initial) {
         table.showsVerticalScrollIndicator=NO;
         if (page==CSListCornerPageContacts) { table.sectionHeaderHeight=0; table.sectionFooterHeight=0; }
     }
-    if (page==CSListCornerPageSession) CSListCornerTrackSessionTable(table);
 }
 static void CSListCornerPrepareCellPaint(UITableViewCell *cell, UIView *content, UIUserInterfaceStyle style) {
     CSListCornerPaint(cell,cell,UIColor.clearColor);
@@ -288,7 +293,8 @@ static void CSListCornerPrepareCellPaint(UITableViewCell *cell, UIView *content,
     CSListCornerHideSeparator(cell);
     // Native MMTableViewCell's dedicated content container may have an opaque fill.
     UIView *native=CSListCornerNativeContent(cell);
-    CSListCornerPaint(cell,native,UIColor.clearColor);
+    // The actual content container can also occupy the native content ivar.
+    if (native!=content) CSListCornerPaint(cell,native,UIColor.clearColor);
     for (UIView *view in content.subviews) {
         NSString *name=NSStringFromClass(view.class);
         if ([name isEqualToString:@"MainFrameItemView"] || [name isEqualToString:@"FakeMainFrameItemView"] || [name isEqualToString:@"MMUIView"]) CSListCornerPaint(cell,view,UIColor.clearColor);
@@ -406,13 +412,13 @@ static void CSListCornerAlignSessionItems(UITableViewCell *cell, UIView *content
 }
 @end
 void CSListCornerRefreshSessionGeometry(UITableViewCell *cell) {
-    if (!cell || !objc_getAssociatedObject(cell,&SessionStateKey)) return;
+    if (!NSThread.isMainThread || !cell || !objc_getAssociatedObject(cell,&SessionStateKey)) return;
+    UITableView *table=CSListCornerTableForView(cell);
+    if (!CSListCornerSessionCanRefresh(table) || CSListCornerSessionTableLayoutInProgress(table)) return;
     CSListCornerSnapshot *configuration=[[CSListCornerConfiguration sharedConfiguration] snapshot];
     if (!configuration.enabled) { CSListCornerRemoveSessionAppearance(cell); return; }
     UIView *background=CSListCornerExistingSessionBackground(cell);
     if (!background) return; // Row roles are established only by normal display callbacks.
-    UITableView *table=CSListCornerTableForView(cell);
-    if (CSListCornerSessionTableLayoutInProgress(table)) return;
     if (!CSListCornerOwnerForTable(table,CSListCornerPageSession) || !CSListCornerBeginOperation(cell)) return;
     @try {
         UIView *content=cell.contentView;

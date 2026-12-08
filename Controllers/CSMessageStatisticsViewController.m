@@ -2,6 +2,7 @@
 #import "CSMessageStatisticsSettings.h"
 #import "CSSettingTableViewCell.h"
 #import "CSAIReplyManager.h"
+#import "CSAIReplySettingsViewController.h"
 #import "CSBackupBootstrap.h"
 #import "CSGroupNativeBridge.h"
 #import "CSGroupChatNativeAdapter.h"
@@ -115,19 +116,6 @@ static void CSStatisticsSettingsShowAlert(UIViewController *page, NSString *titl
 }
 
 @end
-
-static NSString *CSStatisticsAIModelLabel(NSDictionary *configuration) {
-    NSString *provider = [CSAIProvider(configuration) isEqualToString:@"bailian"] ? @"阿里云百炼" : @"OpenAI 兼容";
-    return [NSString stringWithFormat:@"%@ · %@", provider, configuration[@"model"]];
-}
-
-static NSDictionary *CSStatisticsConfiguredAIModel(NSString *accountID, NSUInteger epoch) {
-    CSAIReplyManager *manager = CSAIReplyManager.sharedManager;
-    if (![manager isCurrentAccount:accountID epoch:epoch]) return nil;
-    NSDictionary *configuration = manager.store.configuration;
-    return [configuration[@"endpoint"] length] && [configuration[@"model"] length] &&
-        [configuration[@"credentialRevision"] length] ? configuration : nil;
-}
 
 static BOOL CSStatisticsCanConfigureConversation(NSString *account, NSUInteger epoch, NSString *conversation) {
     if (!CSStatisticsSettingsAccountIsCurrent(account, epoch)) return NO;
@@ -341,7 +329,7 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
     NSUInteger epoch = self.epoch;
     __weak typeof(self) weakSelf = self;
     NSError *error = nil;
-    BOOL shown = CSNativeContactPickerPresentSingleWithSave(self, group ? @"选择群聊" : @"选择私聊", group, nil, ^BOOL{
+    BOOL shown = CSNativeContactPickerPresentSingleWithNativeSave(self, group ? @"选择群聊" : @"选择私聊", group, nil, ^BOOL{
         return weakSelf && CSStatisticsCanConfigureConversation(account, epoch, nil);
     }, ^(NSString *conversation) {
         [weakSelf openConversation:conversation];
@@ -450,6 +438,13 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
 }
 @end
 
+typedef NS_ENUM(NSInteger, CSMessageStatisticsSettingsSection) {
+    CSMessageStatisticsSettingsSectionGeneral,
+    CSMessageStatisticsSettingsSectionAI,
+    CSMessageStatisticsSettingsSectionIncoming,
+    CSMessageStatisticsSettingsSectionCommands,
+};
+
 @interface CSMessageStatisticsViewController ()
 @property(nonatomic, copy) NSArray<NSArray<CSSettingItem *> *> *sections;
 @property(nonatomic, copy) NSString *accountID;
@@ -497,15 +492,46 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
         iconColor:UIColor.systemBlueColor switchValue:CSMessageStatisticsIsEnabled() valueChangedBlock:^(BOOL on) {
             CSMessageStatisticsSetEnabled(on);
         }];
-    self.sections = @[@[enabled], @[
-        [CSSettingItem itemWithTitle:@"/zybh xxtj d1" iconName:nil iconColor:nil detail:@"今天截至触发时"],
-        [CSSettingItem itemWithTitle:@"/zybh xxtj d2" iconName:nil iconColor:nil detail:@"昨天一整天"],
-        [CSSettingItem itemWithTitle:@"/zybh xxtj d3" iconName:nil iconColor:nil detail:@"今天及此前 6 天"],
-        [CSSettingItem itemWithTitle:@"/zybh xxtj d4" iconName:nil iconColor:nil detail:@"今天及此前 29 天"],
-        [CSSettingItem itemWithTitle:@"/zybh xxtj 3" iconName:nil iconColor:nil detail:@"近 3 天，含今天"],
-    ], [self aiSettingsItems], @[[CSSettingItem actionItemWithTitle:@"允许他人触发"
-        iconName:@"bubble.left.and.bubble.right" iconColor:UIColor.systemBlueColor]]];
+    CSSettingItem *displayName = [CSSettingItem actionItemWithTitle:@"名称显示"
+        iconName:@"person.text.rectangle" iconColor:UIColor.systemBlueColor];
+    displayName.detail = CSMessageStatisticsPrefersRemark(self.accountID) ? @"备注" : @"昵称";
+    CSSettingItem *incoming = [CSSettingItem actionItemWithTitle:@"允许他人触发"
+        iconName:@"bubble.left.and.bubble.right" iconColor:UIColor.systemBlueColor];
+    NSArray<CSSettingItem *> *commands = @[
+        [CSSettingItem itemWithTitle:@"/zybh xxtj d1" iconName:nil iconColor:nil detail:@"今天"],
+        [CSSettingItem itemWithTitle:@"/zybh xxtj d2" iconName:nil iconColor:nil detail:@"昨天"],
+        [CSSettingItem itemWithTitle:@"/zybh xxtj d3" iconName:nil iconColor:nil detail:@"近一周"],
+        [CSSettingItem itemWithTitle:@"/zybh xxtj N" iconName:nil iconColor:nil detail:@"近N天"],
+        [CSSettingItem itemWithTitle:@"/zybh aifx" iconName:nil iconColor:nil detail:@"总结今天"],
+        [CSSettingItem itemWithTitle:@"/zybh aifx N" iconName:nil iconColor:nil detail:@"总结近N天"],
+    ];
+    self.sections = @[@[enabled, displayName], [self aiSettingsItems], @[incoming], commands];
     [self.tableView reloadData];
+}
+
+- (void)chooseDisplayNameFromCell:(UITableViewCell *)cell {
+    if (!CSSettingsCanPresentFrom(self)) return;
+    NSString *accountID = self.accountID;
+    NSUInteger epoch = self.accountEpoch;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"名称显示"
+        message:@"用于消息统计和 AI 总结中的名称。" preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSNumber *option in @[@NO, @YES]) {
+        BOOL prefersRemark = option.boolValue;
+        NSString *title = prefersRemark ? @"备注" : @"昵称";
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            CSBackupPerformAtAccountEpoch(epoch, ^{
+                if (CSStatisticsSettingsAccountIsCurrent(accountID, epoch))
+                    CSMessageStatisticsSetPrefersRemark(accountID, prefersRemark);
+            });
+            [weakSelf reloadSettings];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIView *anchor = cell ?: (UIView *)self.tableView;
+    sheet.popoverPresentationController.sourceView = anchor;
+    sheet.popoverPresentationController.sourceRect = anchor.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (NSArray<CSSettingItem *> *)aiSettingsItems {
@@ -524,38 +550,30 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
     NSString *savedPrompt = CSMessageStatisticsAIPrompt(accountID);
     prompt.detail = [savedPrompt isEqualToString:CSMessageStatisticsAIDefaultPrompt()] ? @"默认" : @"自定义";
 
-    NSDictionary *configuration = CSStatisticsConfiguredAIModel(accountID, epoch);
+    CSAIReplyManager *manager = CSAIReplyManager.sharedManager;
+    NSDictionary *configuration = [manager isCurrentAccount:accountID epoch:epoch] ? manager.store.configuration : nil;
     NSString *selected = CSMessageStatisticsAIConnectionIdentifier(accountID);
+    NSDictionary *profile = CSAIModelForSelection(configuration, selected);
     CSSettingItem *model = [CSSettingItem actionItemWithTitle:@"模型" iconName:@"cpu" iconColor:UIColor.systemBlueColor];
-    if (!configuration) model.detail = @"尚无已配置模型";
-    else if ([selected isEqualToString:CSAIConnectionIdentifier(configuration)]) model.detail = CSStatisticsAIModelLabel(configuration);
-    else model.detail = selected.length ? @"连接已变化，重新选择" : @"请选择";
+    if (CSAIModelHasConnection(profile)) model.detail = CSAIModelTitle(profile);
+    else if (profile) model.detail = @"缺少连接配置";
+    else if (!CSAIModelProfiles(configuration).count) model.detail = @"尚无已配置模型";
+    else model.detail = selected.length ? @"请重新选择" : @"请选择";
     return @[enabled, prompt, model];
 }
 
-- (void)chooseAIModelFromCell:(UITableViewCell *)cell {
+- (void)chooseAIModel {
     NSString *accountID = self.accountID;
     NSUInteger epoch = self.accountEpoch;
-    NSDictionary *configuration = CSStatisticsConfiguredAIModel(accountID, epoch);
-    if (!configuration) {
-        CSStatisticsSettingsShowAlert(self, @"选择模型", @"请先在「人工智能」里保存服务地址、API Key 和模型名称。");
-        return;
-    }
-    NSString *identifier = CSAIConnectionIdentifier(configuration);
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择本账号已配置的模型"
-        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:CSStatisticsAIModelLabel(configuration) style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    CSAIReplyManager *manager = CSAIReplyManager.sharedManager;
+    if (![manager isCurrentAccount:accountID epoch:epoch]) return;
+    CSAIPresentModelPicker(self, manager.store.configuration, CSMessageStatisticsAIConnectionIdentifier(accountID), ^(NSString *identifier) {
         CSBackupPerformAtAccountEpoch(epoch, ^{
-            NSDictionary *current = CSStatisticsConfiguredAIModel(accountID, epoch);
-            if (current && [identifier isEqualToString:CSAIConnectionIdentifier(current)])
+            if ([manager isCurrentAccount:accountID epoch:epoch] &&
+                CSAIModelHasConnection(CSAIModelForSelection(manager.store.configuration, identifier)))
                 CSMessageStatisticsAISetConnectionIdentifier(accountID, identifier);
         });
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIView *anchor = cell ?: (UIView *)self.tableView;
-    sheet.popoverPresentationController.sourceView = anchor;
-    sheet.popoverPresentationController.sourceRect = anchor.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
+    });
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -567,13 +585,15 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 1) return @"聊天指令";
-    return section == 2 ? @"AI 总结" : nil;
+    if (section == CSMessageStatisticsSettingsSectionCommands) return @"聊天指令";
+    return section == CSMessageStatisticsSettingsSectionAI ? @"AI 总结" : nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"开启后，在要统计的单聊或群聊中输入一条指令并点发送。自定义天数可用数字替换示例中的 3。指令由插件在本机处理，统计摘要会发到该会话。日期以本机时区为准，统计仅覆盖本机可读的消息。";
-    return section == 2 ? @"开启并选择模型后，在单聊或群聊中发送 /zybh aifx 3 可总结近 3 天，含今天。直接发送 /zybh aifx 则总结今天。可见的文字聊天记录会发送至所选模型服务，正文上限为 100,000 字。" : nil;
+    if (section == CSMessageStatisticsSettingsSectionCommands)
+        return @"在单聊或群聊中发送指令，结果发回原会话。将 N 替换为天数，含今天。";
+    return section == CSMessageStatisticsSettingsSectionAI
+        ? @"启用后请选择模型。聊天正文会发送至所选模型服务，最多 100,000 字。\n在「设置 → 其他设置 → 模型连接配置」管理模型连接。" : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -587,21 +607,25 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (!CSStatisticsSettingsAccountIsCurrent(self.accountID, self.accountEpoch)) return;
-    if (indexPath.section == 3) {
+    if (indexPath.section == CSMessageStatisticsSettingsSectionGeneral && indexPath.row == 1) {
+        [self chooseDisplayNameFromCell:[tableView cellForRowAtIndexPath:indexPath]];
+        return;
+    }
+    if (indexPath.section == CSMessageStatisticsSettingsSectionIncoming) {
         CSMessageStatisticsIncomingViewController *incoming = [[CSMessageStatisticsIncomingViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
         incoming.accountID = self.accountID;
         incoming.epoch = self.accountEpoch;
         [self.navigationController pushViewController:incoming animated:YES];
         return;
     }
-    if (indexPath.section != 2) return;
+    if (indexPath.section != CSMessageStatisticsSettingsSectionAI) return;
     if (indexPath.row == 1) {
         CSMessageStatisticsPromptEditor *editor = [CSMessageStatisticsPromptEditor new];
         editor.accountID = self.accountID;
         editor.epoch = self.accountEpoch;
         [self.navigationController pushViewController:editor animated:YES];
     } else if (indexPath.row == 2) {
-        [self chooseAIModelFromCell:[tableView cellForRowAtIndexPath:indexPath]];
+        [self chooseAIModel];
     }
 }
 

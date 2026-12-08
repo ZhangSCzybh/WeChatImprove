@@ -5,7 +5,7 @@
 static NSUInteger checks, nativeDoneCalls;
 static NSUInteger groupInitCalls, groupButtonCalls, friendButtonCalls, friendPanelCalls;
 static BOOL wrapPickerBeforeLoad, useBottomToolView;
-static BOOL omitGroupNavigationAction, resetPickerNavigationOnAppear;
+static BOOL resetPickerNavigationOnAppear;
 static NSUInteger toolDoneCalls;
 static NSString *account=@"me";
 static void (^duringDismissal)(void);
@@ -247,7 +247,6 @@ CSGroupRowCategory CSGroupCategoryForContact(id contact){return [[contact m_nsUs
 - (void)onCancelBack:(id)sender {nativeDoneCalls++;}
 - (void)updateRightBarBtn {
     groupButtonCalls++;
-    if (omitGroupNavigationAction) { self.navigationItem.rightBarButtonItem = nil; return; }
     if(!self.m_rightBarButtonTitle.length)return;
     UIBarButtonItem *button=[UIBarButtonItem new];button.target=self;button.action=@selector(onDone);
     button.title=self.m_dicMultiSelect.count ? [NSString stringWithFormat:@"%@(%lu)",self.m_rightBarButtonTitle,(unsigned long)self.m_dicMultiSelect.count] : self.m_rightBarButtonTitle;
@@ -284,71 +283,72 @@ static void TapGroupDone(GroupSelectContactsViewController *picker) {
     Check(button.enabled&&button.target==picker&&[button.target respondsToSelector:button.action],@"native Done button has an enabled action and target");
     ((void(*)(id,SEL))objc_msgSend)(button.target,button.action);
 }
-static void InvokeSave(UIViewController *picker) {
-    UIBarButtonItem *button = picker.navigationItem.rightBarButtonItem;
-    Check([button.title isEqual:@"保存"] && button.target == picker && [button.target respondsToSelector:button.action],
-        @"explicit Save has a live action on the picker");
-    if ([button.target methodSignatureForSelector:button.action].numberOfArguments == 2)
-        ((void(*)(id,SEL))objc_msgSend)(button.target,button.action);
-    else
-        ((void(*)(id,SEL,id))objc_msgSend)(button.target,button.action,button);
+static UIBarButtonItem *NativeSaveItem(UIViewController *picker, BOOL group) {
+    return group ? picker.navigationItem.rightBarButtonItem : ((MultiSelectContactsViewController *)picker).m_panelBtnItem;
 }
-static void TestSinglePickerExplicitSave(void) {
+static void InvokeNativeCompletion(UIViewController *picker, BOOL group) {
+    if (group) [(GroupSelectContactsViewController *)picker onDone];
+    else [((MultiSelectContactsViewController *)picker).m_toolView onDone:nil];
+}
+static void TestSinglePickerNativeSave(void) {
     UIViewController *presenter = [UIViewController new];
     __block NSUInteger saves = 0;
     __block NSString *saved;
     __block BOOL valid = YES;
     void (^completion)(NSString *) = ^(NSString *name) {
-        Check(!presenter.presentedViewController, @"explicit Save callback runs after the modal closes");
+        Check(!presenter.presentedViewController, @"native Save callback runs after the modal closes");
         saved = name;
         saves++;
     };
-    useBottomToolView = YES;
-    omitGroupNavigationAction = YES;
-    resetPickerNavigationOnAppear = YES;
     wrapPickerBeforeLoad = YES;
     for (NSNumber *groupKind in @[@YES, @NO]) {
         BOOL group = groupKind.boolValue;
+        useBottomToolView = !group;
+        resetPickerNavigationOnAppear = !group;
         NSString *name = group ? @"room@chatroom" : @"alice";
         NSString *other = group ? @"second@chatroom" : @"bob";
         NSUInteger previousSaves = saves;
         NSError *error = nil;
-        Check(CSNativeContactPickerPresentSingleWithSave(presenter,@"选择会话",group,nil,^BOOL{return valid;},completion,&error),
-            @"statistics opens its native single selector with explicit Save");
+        Check(CSNativeContactPickerPresentSingleWithNativeSave(presenter,@"选择会话",group,nil,^BOOL{return valid;},completion,&error),
+            @"statistics opens its native single selector with native Save");
         UIViewController *picker = Picker(presenter);
-        UIBarButtonItem *saveButton = picker.navigationItem.rightBarButtonItem;
-        Check([saveButton.title isEqual:@"保存"] && !saveButton.enabled && !picker.navigationController.isNavigationBarHidden,
-            @"appearance restores the visible disabled Save button without a native navigation item");
-        Check(picker.navigationItem.searchController && !picker.navigationItem.searchController.hidesNavigationBarDuringPresentation,
-            @"search leaves Save visible");
-        InvokeSave(picker);
+        UIBarButtonItem *saveButton = NativeSaveItem(picker,group);
+        Check([saveButton.title isEqual:@"保存"] && !saveButton.enabled && saveButton.action == (group ? @selector(onDone) : @selector(onDone:)),
+            @"native Save keeps its own title, action and disabled state");
+        if (!group) {
+            Check(!picker.navigationItem.rightBarButtonItem && picker.navigationController.isNavigationBarHidden &&
+                picker.navigationItem.searchController.hidesNavigationBarDuringPresentation,
+                @"bottom Save leaves navigation and search under native control");
+        }
+        InvokeNativeCompletion(picker,group);
         Check(presenter.presentedViewController && saves == previousSaves, @"empty selection cannot save");
         [(id)picker selectContact:Contact(name)];
         [(id)picker selectContact:Contact(other)];
-        Check(picker.navigationItem.rightBarButtonItem == saveButton && saveButton.enabled,
-            @"native updates keep the same enabled explicit Save for one selected contact");
+        saveButton = NativeSaveItem(picker,group);
+        Check([saveButton.title isEqual:@"保存(1)"] && saveButton.enabled,
+            @"native Save reflects one selected contact");
         [(id)picker selectContact:Contact(name)];
-        Check(!saveButton.enabled, @"deselecting disables Save again");
+        Check(!NativeSaveItem(picker,group).enabled, @"deselecting disables native Save again");
         [(id)picker selectContact:Contact(other)];
-        [picker viewDidAppear:YES];
-        Check(picker.navigationItem.rightBarButtonItem == saveButton && saveButton.enabled && !picker.navigationController.isNavigationBarHidden,
-            @"another appearance restores the selected Save after the native button reset");
-        InvokeSave(picker);
+        if (group) TapGroupDone((GroupSelectContactsViewController *)picker);
+        else {
+            Check(!picker.navigationItem.rightBarButtonItem, @"selection updates do not add a second Save control");
+            TapFriendDone((MultiSelectContactsViewController *)picker);
+        }
         Check(saves == previousSaves + 1 && [saved isEqual:other], @"exactly one selected conversation is returned");
 
-        Check(CSNativeContactPickerPresentSingleWithSave(presenter,@"选择会话",group,name,^BOOL{return valid;},completion,&error),
-            @"explicit Save can reopen an existing selection");
+        Check(CSNativeContactPickerPresentSingleWithNativeSave(presenter,@"选择会话",group,name,^BOOL{return valid;},completion,&error),
+            @"native Save can reopen an existing selection");
         picker = Picker(presenter);
-        Check(picker.navigationItem.rightBarButtonItem.enabled, @"a valid preselection enables Save");
+        Check(NativeSaveItem(picker,group).enabled, @"a valid preselection enables Save");
         valid = NO;
         CSNativeContactPickerRevalidate(presenter);
         valid = YES;
-        Check(picker.view.hidden && !picker.navigationItem.rightBarButtonItem.enabled, @"revalidation conceals the expired selection and disables Save");
-        InvokeSave(picker);
+        Check(picker.view.hidden && !NativeSaveItem(picker,group).enabled, @"revalidation conceals the expired selection and disables Save");
+        InvokeNativeCompletion(picker,group);
         Check(saves == previousSaves + 1, @"expired selection never reaches the save callback");
     }
     resetPickerNavigationOnAppear = NO;
-    omitGroupNavigationAction = NO;
     useBottomToolView = NO;
     wrapPickerBeforeLoad = NO;
 }
@@ -531,7 +531,7 @@ int main(void){@autoreleasepool{
     CSNativeContactPickerPresentSingle(presenter,@"选择一个好友",NO,@"alice",^BOOL{return valid;},saveSingle,&error);friends=(id)Picker(presenter);
     duringDismissal=^{valid=NO;};[friends actionDone];duringDismissal=nil;valid=YES;
     Check(singleSaves==before,@"single target validity is rechecked after dismissal");
-    TestSinglePickerExplicitSave();
+    TestSinglePickerNativeSave();
     Check(nativeDoneCalls==0,@"single target selection never sends a message or creates a group");
     printf("Native contact picker: %lu checks passed\n",(unsigned long)checks);
 }return 0;}

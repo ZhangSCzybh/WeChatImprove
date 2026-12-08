@@ -60,6 +60,18 @@ int main(void) {
         NSString *summary=CSMessageStatisticsFormatSummary(result,@"再也不会测试群",nil,YES,today,CSMessageStatisticsPresetToday,0,cutoff,NO,names);
         NSString *expected=@"再也不会测试群\n消息统计(今天)\n------------\n时间起: 2026-12-08 00:00:00\n时间止: 2026-12-08 10:16:42\n------------\n文本消息: 2\n拍了拍: 1\n微信红包: 1\n微信转账: 1\n转账总计: 9.9元\n发言人数: 2\n总消息: 5\n------------\n发言Top10\n1.豆包 表妹【3】\n2.JOJO【2】\n------------\nTop1名单\n【JOJO】拍了拍1次\n【豆包 表妹】发红包1次\n【豆包 表妹】转账1次\n【豆包 表妹】提问题1次\n【JOJO】求分享1次";
         Check([summary isEqualToString:expected],summary);
+        NSMutableSet<NSString *> *resolvedNames=[NSMutableSet set];
+        NSString *(^remarkNames)(NSString *)=^NSString *(NSString *sender) {
+            Check(![resolvedNames containsObject:sender],@"Top10 and Top1 share the resolved name");
+            [resolvedNames addObject:sender];
+            return @{@"alpha":@"本机\n备注", @"beta":@"朋友备注"}[sender];
+        };
+        NSString *withRemarks=CSMessageStatisticsFormatSummary(result,@"群备注",nil,YES,today,
+            CSMessageStatisticsPresetToday,0,cutoff,NO,remarkNames);
+        NSString *expectedRemarks=[[[expected stringByReplacingOccurrencesOfString:@"再也不会测试群" withString:@"群备注"]
+            stringByReplacingOccurrencesOfString:@"豆包 表妹" withString:@"本机 备注"]
+            stringByReplacingOccurrencesOfString:@"JOJO" withString:@"朋友备注"];
+        Check([withRemarks isEqualToString:expectedRemarks],@"The title, Top10 and all Top1 leaders use the selected display names");
         NSString *daily=CSMessageStatisticsFormatSummary(result,@"测试群",nil,YES,yesterday,CSMessageStatisticsPresetYesterday,0,
             (int64_t)yesterday.endDate.timeIntervalSince1970-1,NO,names);
         Check([daily containsString:@"时间止: 2026-12-07 23:59:59"] && ![daily containsString:@"活跃"],@"yesterday ends in its final second and omits active days");

@@ -18,7 +18,7 @@ def method(selector):
         elif source[index]=='}': depth-=1
         index+=1
     return source[start:index]
-prefix=method('static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextStyle style, CGFloat maximum) {')+'''
+prefix=source[source.index('static const CGFloat CSQuickPanelFooterGap'):source.index('@interface CSQuickPanelActionCell')]+'''
 @interface CSQuickPanelActionCell : UIView
 @property(nonatomic,strong) UIView *iconTile;
 @property(nonatomic,strong) UIImageView *iconView;
@@ -32,7 +32,7 @@ content='''
 @end
 @interface CSQuickPanelContentView : UIView
 @property(nonatomic,strong) UIImageView *avatarView;
-@property(nonatomic,strong) UILabel *nicknameLabel,*wechatIDLabel,*timeLabel,*dateLabel,*emptyLabel;
+@property(nonatomic,strong) UILabel *nicknameLabel,*wechatIDLabel,*timeLabel,*dateLabel,*emptyLabel,*footerLabel;
 @property(nonatomic,strong) UIView *separator;
 @property(nonatomic,strong) UIButton *emptySettingsButton;
 @property(nonatomic,strong) UICollectionView *collection;
@@ -40,10 +40,18 @@ content='''
 @property(nonatomic) BOOL backgroundUsesLightContent;
 - (void)updateTheme;
 - (void)updateFonts;
+- (CGFloat)preferredHeightForWidth:(CGFloat)width;
 @end
 @implementation CSQuickPanelContentView
 '''
-selected=[method('- (void)updateFonts {'),method('- (void)updateTheme {'),method('- (void)setBackgroundUsesLightContent:(BOOL)backgroundUsesLightContent {')]
+selected=[method(selector) for selector in [
+    '- (void)updateFonts {', '- (void)updateTheme {', '- (void)setBackgroundUsesLightContent:(BOOL)backgroundUsesLightContent {',
+    '- (CGFloat)headerHeight {', '- (CGFloat)itemHeight {', '- (CGFloat)gridTop {', '- (CGFloat)bodyHeight {',
+    '- (CGFloat)footerHeightForContentWidth:(CGFloat)width {',
+    '- (CGFloat)preferredHeightForWidth:(CGFloat)width {',
+]]
+layout_start=source.index('- (void)layoutSubviews {', source.index('@implementation CSQuickPanelContentView'))
+selected.append(source[layout_start:source.index('- (NSInteger)collectionView:', layout_start)])
 (output/'QuickPanelAppearanceProduction.inc').write_text(prefix+cell+content+'\n'.join(selected)+'\n@end\n')
 PY
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations \

@@ -4,8 +4,15 @@
 #import "CSSettingsHomeTheme.h"
 #import "CSNavigationImageLoader.h"
 #import "CSBackupBootstrap.h"
+#import "CSPluginCopyright.h"
 #import "../Headers/CSUserInfoHelper.h"
 #import <math.h>
+
+static const CGFloat CSQuickPanelFooterGap=8;
+
+static CGFloat CSQuickPanelContentInset(CGFloat width) {
+    return width<300 ? 14 : 20;
+}
 
 static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextStyle style, CGFloat maximum) {
     return [[UIFontMetrics metricsForTextStyle:style] scaledFontForFont:[UIFont systemFontOfSize:size weight:weight]
@@ -95,6 +102,7 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
 @property(nonatomic, strong) UICollectionView *collection;
 @property(nonatomic, strong) UILabel *emptyLabel;
 @property(nonatomic, strong) UIButton *emptySettingsButton;
+@property(nonatomic, strong) UILabel *footerLabel;
 @property(nonatomic, copy) NSArray<NSString *> *identifiers;
 @property(nonatomic, strong) NSDateFormatter *timeFormatter;
 @property(nonatomic, strong) NSDateFormatter *dateFormatter;
@@ -178,6 +186,11 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     _emptySettingsButton.layer.cornerRadius=12;
     [_emptySettingsButton addTarget:self action:@selector(openPanelSettings) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:_emptySettingsButton];
+    _footerLabel=[UILabel new];
+    _footerLabel.text=CSPluginCopyrightText(NSDate.date,NSTimeZone.localTimeZone);
+    _footerLabel.textAlignment=NSTextAlignmentCenter;
+    _footerLabel.numberOfLines=0;
+    [self addSubview:_footerLabel];
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     for (NSString *name in @[CSQuickPanelPreferencesDidChangeNotification,CSSettingsHomeThemeDidChangeNotification,
                             UIContentSizeCategoryDidChangeNotification,@"CSBackupAccountChanged"])
@@ -331,6 +344,7 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     self.dateLabel.font=[CSQuickPanelAppearance headerFontForRole:CSQuickPanelHeaderFontDate];
     self.emptyLabel.font=CSQuickPanelFont(14,UIFontWeightRegular,UIFontTextStyleSubheadline,20);
     self.emptySettingsButton.titleLabel.font=CSQuickPanelFont(14,UIFontWeightMedium,UIFontTextStyleSubheadline,20);
+    self.footerLabel.font=CSQuickPanelFont(11,UIFontWeightRegular,UIFontTextStyleCaption2,15);
 }
 - (void)updateTheme {
     UIColor *accent=CSQuickPanelAppearance.iconColor;
@@ -338,6 +352,7 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     UIColor *secondary=[CSQuickPanelAppearance secondaryTextColorForLightContent:self.backgroundUsesLightContent];
     for (UILabel *label in @[self.nicknameLabel,self.timeLabel]) label.textColor=primary;
     for (UILabel *label in @[self.wechatIDLabel,self.dateLabel,self.emptyLabel]) label.textColor=secondary;
+    self.footerLabel.textColor=UIColor.secondaryLabelColor;
     for (UILabel *label in @[self.nicknameLabel,self.wechatIDLabel,self.timeLabel,self.dateLabel,self.emptyLabel]) {
         label.shadowColor=[(self.backgroundUsesLightContent ? UIColor.blackColor : UIColor.whiteColor) colorWithAlphaComponent:.22];
         label.shadowOffset=CGSizeMake(0,1);
@@ -389,6 +404,12 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     NSDate *now=NSDate.date;
     self.timeLabel.text=[self.timeFormatter stringFromDate:now];
     self.dateLabel.text=[self.dateFormatter stringFromDate:now];
+    NSString *copyright=CSPluginCopyrightText(now,NSTimeZone.localTimeZone);
+    if (![self.footerLabel.text isEqualToString:copyright]) {
+        self.footerLabel.text=copyright;
+        [self invalidateIntrinsicContentSize];
+        [self setNeedsLayout];
+    }
 }
 - (void)startClock {
     [self stopClock];
@@ -416,17 +437,23 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
 - (CGFloat)gridTop {
     return 20+[self headerHeight]+18+1+20;
 }
-- (CGFloat)preferredHeightForWidth:(CGFloat)width {
+- (CGFloat)bodyHeight {
     CGFloat rows=ceil(self.identifiers.count/4.0);
-    CGFloat body=rows>0 ? rows*[self itemHeight]+MAX(0,rows-1)*16 : 112;
-    return ceil([self gridTop]+body+12);
+    return rows>0 ? rows*[self itemHeight]+(rows-1)*16 : 112;
+}
+- (CGFloat)footerHeightForContentWidth:(CGFloat)width {
+    return width>0 ? ceil([self.footerLabel sizeThatFits:CGSizeMake(width,CGFLOAT_MAX)].height) : 0;
+}
+- (CGFloat)preferredHeightForWidth:(CGFloat)width {
+    CGFloat contentWidth=MAX(0,width-2*CSQuickPanelContentInset(width));
+    return ceil([self gridTop]+[self bodyHeight]+CSQuickPanelFooterGap+[self footerHeightForContentWidth:contentWidth]+12);
 }
 - (CGSize)intrinsicContentSize {
     return CGSizeMake(UIViewNoIntrinsicMetric,[self preferredHeightForWidth:CGRectGetWidth(self.bounds)]);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat width=CGRectGetWidth(self.bounds),inset=width<300 ? 14 : 20;
+    CGFloat width=CGRectGetWidth(self.bounds),inset=CSQuickPanelContentInset(width);
     CGFloat available=MAX(0,width-2*inset),headerHeight=[self headerHeight];
     CGFloat avatar=width<320 ? 46 : 52;
     CGFloat clockWidth=MIN(104,MAX(82,available*.32));
@@ -445,8 +472,8 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     CGFloat separatorY=20+headerHeight+18;
     self.separator.frame=CGRectMake(inset,separatorY,available,1/MAX(1,self.traitCollection.displayScale));
     CGFloat top=[self gridTop];
-    CGFloat rows=ceil(self.identifiers.count/4.0);
-    CGFloat gridHeight=rows*[self itemHeight]+MAX(0,rows-1)*16;
+    CGFloat bodyHeight=[self bodyHeight];
+    CGFloat gridHeight=self.identifiers.count ? bodyHeight : 0;
     CGRect collectionFrame=CGRectMake(inset,top,available,gridHeight);
     BOOL changed=!CGSizeEqualToSize(self.collection.bounds.size,collectionFrame.size);
     self.collection.frame=collectionFrame;
@@ -454,6 +481,7 @@ static UIFont *CSQuickPanelFont(CGFloat size, UIFontWeight weight, UIFontTextSty
     self.emptyLabel.frame=CGRectMake(inset,top+2,available,40);
     CGFloat buttonWidth=MIN(180,available);
     self.emptySettingsButton.frame=CGRectMake((width-buttonWidth)/2,top+54,buttonWidth,44);
+    self.footerLabel.frame=CGRectMake(inset,top+bodyHeight+CSQuickPanelFooterGap,available,[self footerHeightForContentWidth:available]);
 }
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
     return self.identifiers.count;

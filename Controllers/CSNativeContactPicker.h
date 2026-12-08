@@ -17,8 +17,8 @@ FOUNDATION_EXPORT BOOL CSNativeContactPickerPresentTags(UIViewController *presen
 FOUNDATION_EXPORT BOOL CSNativeContactPickerPresentSingle(UIViewController *presenter, NSString *title,
     BOOL groups, NSString *_Nullable selectedName, BOOL (^_Nullable isValid)(void),
     void (^completion)(NSString *name), NSError **error);
-/// Owns the navigation Save action even when WeChat builds only a bottom panel.
-FOUNDATION_EXPORT BOOL CSNativeContactPickerPresentSingleWithSave(UIViewController *presenter, NSString *title,
+/// Uses the native completion control labeled Save, wherever WeChat places it.
+FOUNDATION_EXPORT BOOL CSNativeContactPickerPresentSingleWithNativeSave(UIViewController *presenter, NSString *title,
     BOOL groups, NSString *_Nullable selectedName, BOOL (^_Nullable isValid)(void),
     void (^completion)(NSString *name), NSError **error);
 FOUNDATION_EXPORT void CSNativeContactPickerRevalidate(UIViewController *presenter);

@@ -16,11 +16,13 @@ FOUNDATION_EXPORT CGFloat CSQuickPanelTestFontScale;
 FOUNDATION_EXPORT BOOL CSQuickPanelTestRoundedUnavailable;
 
 @interface UITraitCollection : NSObject
+@property(nonatomic) CGFloat displayScale;
 @end
 @interface UIColor : NSObject
 @property(nonatomic) CGFloat red,green,blue,alpha;
 + (instancetype)whiteColor;
 + (instancetype)blackColor;
++ (instancetype)secondaryLabelColor;
 + (instancetype)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 - (UIColor *)colorWithAlphaComponent:(CGFloat)alpha;
 - (BOOL)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha;
@@ -49,14 +51,18 @@ FOUNDATION_EXPORT BOOL CSQuickPanelTestRoundedUnavailable;
 @interface UIView : NSObject
 @property(nonatomic,strong) UIColor *backgroundColor,*tintColor;
 @property(nonatomic,copy) NSString *accessibilityLabel;
+@property(nonatomic,strong) UITraitCollection *traitCollection;
+@property(nonatomic) CGRect frame,bounds;
 @property(nonatomic) NSUInteger layoutRequests;
 - (void)setNeedsLayout;
+- (void)layoutSubviews;
 @end
 @interface UILabel : UIView
 @property(nonatomic,strong) UIFont *font;
 @property(nonatomic,copy) NSString *text;
 @property(nonatomic,strong) UIColor *textColor,*shadowColor;
 @property(nonatomic) CGSize shadowOffset;
+- (CGSize)sizeThatFits:(CGSize)size;
 @end
 typedef NSInteger UIControlState;
 static const UIControlState UIControlStateNormal=0;
@@ -81,7 +87,11 @@ static const NSInteger UIImageSymbolWeightRegular=0;
 @property(nonatomic,readonly) NSInteger item;
 + (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section;
 @end
+@interface UICollectionViewLayout : NSObject
+- (void)invalidateLayout;
+@end
 @interface UICollectionView : UIView
 @property(nonatomic,copy) NSArray *visibleCells;
+@property(nonatomic,strong) UICollectionViewLayout *collectionViewLayout;
 - (NSIndexPath *)indexPathForCell:(id)cell;
 @end

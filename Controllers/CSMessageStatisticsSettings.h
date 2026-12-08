@@ -6,6 +6,8 @@ FOUNDATION_EXPORT NSNotificationName const CSMessageStatisticsSettingsDidChangeN
 
 FOUNDATION_EXPORT BOOL CSMessageStatisticsIsEnabled(void);
 FOUNDATION_EXPORT void CSMessageStatisticsSetEnabled(BOOL enabled);
+FOUNDATION_EXPORT BOOL CSMessageStatisticsPrefersRemark(NSString *accountID);
+FOUNDATION_EXPORT void CSMessageStatisticsSetPrefersRemark(NSString *accountID, BOOL prefersRemark);
 
 FOUNDATION_EXPORT NSNotificationName const CSMessageStatisticsAISettingsDidChangeNotification;
 FOUNDATION_EXPORT NSUInteger const CSMessageStatisticsAIPromptLengthLimit;

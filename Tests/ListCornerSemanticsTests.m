@@ -363,6 +363,7 @@ static CSGroupRow *CardRow(NSUInteger row,NSString *name) {
 }
 static void OwnershipAndSessionTests(void) {
     UITableView *t=Table();id owner=Owner(CSListCornerPageSession,t);UITableViewCell *c=Cell(t,0,0);
+    t.window=[UIWindow new];
     UIView *item=View(MainFrameItemView.class,c.bounds);item.backgroundColor=UIColor.whiteColor;[c.contentView addSubview:item];
     UIView *banner=View(MFBannerBtn.class,CGRectMake(0,0,390,44));[c.contentView addSubview:banner];
     UIView *unrelated=View(UIView.class,CGRectMake(4,3,10,10));unrelated.backgroundColor=UIColor.whiteColor;[c.contentView addSubview:unrelated];
@@ -540,6 +541,7 @@ static void SessionViewportTests(void) {
             CSListCornerSessionDecorate(last,table,last.path,owner);
             Check([Background(last).backgroundColor isEqual:UIColor.whiteColor] && ![Background(last).backgroundColor isEqual:table.backgroundView.backgroundColor],@"white session card stays distinct from its gray canvas below the short list");
         }
+        table.window=[UIWindow new];
         table.throwsOnQuery=YES;NSUInteger queries=table.queries;__block NSUInteger calls=0;
         HookSessionViewportLayout(owner,^{calls++;table.traitCollection.userInterfaceStyle=UIUserInterfaceStyleDark;table.backgroundView=View(UIView.class,table.bounds);table.backgroundView.backgroundColor=CSListCornerCanvasColor();});
         Check(calls==1 && [table.backgroundColor isEqual:enabled.boolValue ? UIColor.blackColor : [FixtureConfiguration.snapshot backgroundForStyle:UIUserInterfaceStyleDark]] && [table.backgroundColor isEqual:table.backgroundView.backgroundColor],@"native layout updates replaced viewport and dark theme even with zero cells");
@@ -555,6 +557,7 @@ static void SessionFirstLayoutTests(void) {
     for(NSUInteger fake=0;fake<2;fake++) {
         void (*layout)(id,void (^)(void))=fake ? HookFakeMainFrameCellLayout : HookNewMainFrameCellLayout;
         UITableView *table=Table();id owner=Owner(CSListCornerPageSession,table);
+        table.window=[UIWindow new];
         for(NSUInteger role=0;role<4;role++) {
             table.rows=role==3 ? @[@1] : @[@3];
             NSInteger row=role==0 || role==3 ? 0 : (role==1 ? 1 : 2);
@@ -588,6 +591,7 @@ static void SessionFirstLayoutTests(void) {
         Check(search.queries==0 && searchCell.contentView.subviews.count==0,@"session-class cells in search tables are excluded");
     }
     UITableView *grouped=Table();id groupOwner=Owner(CSListCornerPageSession,grouped);
+    grouped.window=[UIWindow new];
     CSGroupListAdapter *adapter=[CSGroupListAdapter new];adapter.active=YES;adapter.projection=[ProjectionFixture new];adapter.projection.sections=@[@[CardRow(1,@"B"),CardRow(3,@"D")]];adapter.nativeToDisplay=@{Path(3,0):Path(1,0)};grouped.groupAdapter=adapter;
     UITableViewCell *groupCell=Cell(grouped,3,0);groupCell.contentView.frame=CGRectMake(0,0,390,44);grouped.throwsOnQuery=YES;
     CSGroupWithNativeIndices(grouped,^{CSListCornerSessionDecorate(groupCell,grouped,Path(3,0),groupOwner);});
@@ -607,6 +611,7 @@ static void SessionGeometrySnapshotTests(void) {
     Configure();
     UITableView *table=Table();
     id owner=Owner(CSListCornerPageSession,table);
+    table.window=[UIWindow new];
     UITableViewCell *cell=Cell(table,0,0);
     cell.separatorInset=(UIEdgeInsets){1,2,3,4};
     cell.layoutMargins=(UIEdgeInsets){5,6,7,8};
@@ -762,6 +767,8 @@ int main(int argc,const char **argv) { @autoreleasepool {
     FixtureDefaults=[MemoryDefaults new];FixtureConfiguration=[[CountingListCornerConfiguration alloc] initWithDefaults:FixtureDefaults];
     method_setImplementation(class_getClassMethod(CSListCornerConfiguration.class,@selector(sharedConfiguration)),(IMP)SharedConfiguration);
     ConfigurationTests(baseline);ConfigurationBoundaryTests();HeightTests(baseline);SessionSectionSpacingTests();SessionSpacingAppearanceTests();RendererTests();GroupRegionBackgroundTests();OwnershipAndSessionTests();ContactsDiscoverMoreTests();ReviewCompatibilityTests();ScreenshotRegressionTests();ContactsCountFooterTests();SessionFirstLayoutTests();SessionGeometrySnapshotTests();SessionViewportTests();FoldedCardIntegrationTests();SessionLifecycleRestoreTests();SessionRestoreBoundaryTests();SessionAttachedCellTests();SharedCellLayoutScopeTests();SessionRestorePaintTests();ListCornerPageAppearanceTests();
+    SessionDecorationLifecycleTests();
+    SessionAliasedContentPaintTests();
     fprintf(stdout,"List corners: %lu checks, %lu failures (production modules, extracted Hooks + group role function, real index scopes; host doubles, no device rendering claim)\n",(unsigned long)checks,(unsigned long)failures);
     return failures?1:0;
 } }

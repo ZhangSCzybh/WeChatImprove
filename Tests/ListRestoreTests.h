@@ -97,6 +97,118 @@ static void SessionRestoreBoundaryTests(void) {
     Configure();
 }
 
+@interface SessionPaintProbeView : UIView
+@property(nonatomic) NSUInteger paintWrites;
+@end
+@implementation SessionPaintProbeView
+- (void)setBackgroundColor:(UIColor *)color {
+    self.paintWrites++;
+    [super setBackgroundColor:color];
+}
+@end
+
+static void SessionDecorationLifecycleTests(void) {
+    Configure();
+    UITableView *table=Table();
+    id owner=Owner(CSListCornerPageSession,table);
+    UIWindow *window=[UIWindow new];
+    table.window=window;
+    UITableViewCell *cell=Cell(table,0,0);
+    cell.window=window;
+    UIView *item=View(MainFrameItemView.class,cell.bounds);
+    [cell.contentView addSubview:item];
+    HookSessionViewportLayout(owner,^{});
+    CSListCornerSessionDecorate(cell,table,cell.path,owner);
+    UIView *gap=CSListCornerSectionView(owner,table,nil,1,CSListCornerPageSession,NO);
+    [table addSubview:gap];
+    UIView *card=CSListCornerExistingSessionBackground(cell);
+    CGRect attachedCardFrame=card.frame;
+    NSUInteger queries=table.queries;
+    table.throwsOnQuery=YES;
+
+    RestorePost(UIApplicationWillResignActiveNotification,nil);
+    RestorePost(UIApplicationDidEnterBackgroundNotification,nil);
+    __block NSUInteger nativeLayouts=0;
+    CGRect nextFrame=CGRectMake(0,0,390,81);
+    HookNewMainFrameCellLayout(cell,^{
+        nativeLayouts++;
+        cell.contentView.frame=nextFrame;
+        cell.contentView.backgroundColor=UIColor.whiteColor;
+    });
+    Check(nativeLayouts==1 && CGRectEqualToRect(card.frame,attachedCardFrame) &&
+          [cell.contentView.backgroundColor isEqual:UIColor.whiteColor],
+          @"background cell layout preserves native paint and skips card geometry repair");
+    Check(CGRectEqualToRect(CSListCornerSessionItemFrame(item,nextFrame),nextFrame),
+          @"background item layout forwards the native frame");
+    UIColor *nativeColor=[UIColor colorWithRed:.1 green:.3 blue:.5 alpha:1];
+    HookSessionViewportLayout(owner,^{table.backgroundColor=nativeColor;});
+    gap.backgroundColor=nativeColor;
+    [gap layoutSubviews];
+    Check([table.backgroundColor isEqual:nativeColor] && [gap.backgroundColor isEqual:nativeColor],
+          @"background viewport and gap layouts preserve native paint");
+
+    RestorePost(UIApplicationWillEnterForegroundNotification,nil);
+    RestorePost(UIApplicationDidBecomeActiveNotification,nil);
+    Check(card.frame.size.height==81 && [cell.contentView.backgroundColor isEqual:CSListCornerCanvasColor()],
+          @"return to foreground repairs the existing card with final native geometry and paint");
+    UIColor *gapColor=[FixtureConfiguration.snapshot pinnedColorForStyle:table.traitCollection.userInterfaceStyle];
+    Check([table.backgroundColor isEqual:CSListCornerCanvasColor()] && [gap.backgroundColor isEqual:gapColor],
+          @"return to foreground restores viewport and gap paint");
+
+    table.window=nil;
+    cell.window=nil;
+    nextFrame=CGRectMake(0,0,390,97);
+    HookFakeMainFrameCellLayout(cell,^{
+        nativeLayouts++;
+        cell.contentView.frame=nextFrame;
+        cell.contentView.backgroundColor=UIColor.whiteColor;
+    });
+    Check(nativeLayouts==2 && card.frame.size.height==81 &&
+          [cell.contentView.backgroundColor isEqual:UIColor.whiteColor],
+          @"detached cell layout preserves native paint and skips card geometry repair");
+    Check(CGRectEqualToRect(CSListCornerSessionItemFrame(item,nextFrame),nextFrame),
+          @"detached item layout forwards the native frame");
+
+    table.window=window;
+    cell.window=window;
+    HookSessionTableLayout(table,^{});
+    Check(card.frame.size.height==97 && [cell.contentView.backgroundColor isEqual:CSListCornerCanvasColor()],
+          @"native layout after window reattachment resumes card repair");
+    Check(table.queries==queries && table.reloads==0,@"lifecycle and reattachment repairs preserve the native data source");
+}
+
+static void SessionAliasedContentPaintTests(void) {
+    Configure();
+    UITableView *table=Table();
+    id owner=Owner(CSListCornerPageSession,table);
+    table.window=[UIWindow new];
+    UITableViewCell *cell=Cell(table,0,0);
+    cell.window=table.window;
+    SessionPaintProbeView *content=(id)View(SessionPaintProbeView.class,cell.bounds);
+    [cell.contentView removeFromSuperview];
+    cell.contentView=content;
+    [cell addSubview:content];
+    cell->m_subContentView=content;
+    content.backgroundColor=UIColor.whiteColor;
+    HookSessionViewportLayout(owner,^{});
+    CSListCornerSessionDecorate(cell,table,cell.path,owner);
+    Check([content.backgroundColor isEqual:CSListCornerCanvasColor()],
+          @"aliased native and cell content retain the canvas paint");
+
+    NSUInteger writes=content.paintWrites;
+    for (NSUInteger index=0; index<10; index++) HookNewMainFrameCellLayout(cell,^{});
+    Check(content.paintWrites==writes,@"stable aliased content layout writes no background colors");
+
+    HookNewMainFrameCellLayout(cell,^{content.backgroundColor=UIColor.blackColor;});
+    Check(content.paintWrites==writes+2 && [content.backgroundColor isEqual:CSListCornerCanvasColor()],
+          @"native repaint of aliased content is followed by one canvas repair");
+    [FixtureConfiguration saveEnabled:NO];
+    HookNewMainFrameCellLayout(cell,^{});
+    Check(!CSListCornerExistingSessionBackground(cell) && [content.backgroundColor isEqual:UIColor.blackColor],
+          @"disabling the card restores the latest native paint on aliased content");
+    Configure();
+}
+
 static void SessionAttachedCellTests(void) {
     Configure();
     UITableView *table=Table();

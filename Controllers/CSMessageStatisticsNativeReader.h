@@ -21,9 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSArray<CSMessageStatisticsRecord *> *)readNextPageWithTextBodies:
     (NSDictionary<NSNumber *, NSString *> * _Nullable * _Nullable)textBodies error:(NSError * _Nullable * _Nullable)error;
 - (nullable NSDictionary<NSString *, NSString *> *)currentRosterWithError:(NSError * _Nullable * _Nullable)error;
-// Returns the contact's public nickname for use in shared summaries.
-- (nullable NSString *)displayNameForUserID:(NSString *)userID;
-- (nullable NSString *)conversationDisplayName;
+// Uses the reader's conversation to resolve group member names.
+- (nullable NSString *)displayNameForUserID:(NSString *)userID prefersRemark:(BOOL)prefersRemark;
+- (nullable NSString *)conversationDisplayNamePreferringRemark:(BOOL)prefersRemark;
 @end
 
 NS_ASSUME_NONNULL_END

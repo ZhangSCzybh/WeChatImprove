@@ -4,6 +4,7 @@
 #import "CSQuickPanelAppearance.h"
 #import "CSQuickPanelPreferences.h"
 #import "CSSettingsHomeTheme.h"
+#import "CSPluginCopyright.h"
 #import "QuickPanelAppearanceProduction.inc"
 
 static NSUserDefaults *CSQuickPanelAppearanceDefaults;
@@ -26,6 +27,8 @@ static CSQuickPanelContentView *Content(CSQuickPanelActionCell **cellOut) {
     CSQuickPanelContentView *content=[CSQuickPanelContentView new];
     content.nicknameLabel=[UILabel new];content.wechatIDLabel=[UILabel new];content.timeLabel=[UILabel new];content.dateLabel=[UILabel new];
     content.emptyLabel=[UILabel new];content.emptySettingsButton=[UIButton new];content.separator=[UIView new];content.avatarView=[UIImageView new];
+    content.footerLabel=[UILabel new];
+    content.footerLabel.text=CSPluginCopyrightText(NSDate.date,NSTimeZone.localTimeZone);
     content.collection=[UICollectionView new];content.identifiers=@[@"scan"];
     CSQuickPanelActionCell *cell=[CSQuickPanelActionCell new];cell.iconView=[UIImageView new];cell.iconTile=[UIView new];cell.titleLabel=[UILabel new];
     content.collection.visibleCells=@[cell];*cellOut=cell;return content;
@@ -77,12 +80,14 @@ static void VerifyAppliedForeground(void) {
     [content updateTheme];
     Require(Color(content.nicknameLabel.textColor,0,1)&&Color(content.timeLabel.textColor,0,1),@"production header primary labels use default text");
     Require(Color(content.wechatIDLabel.textColor,0,.67)&&Color(content.dateLabel.textColor,0,.67)&&Color(content.emptyLabel.textColor,0,.67),@"production auxiliary labels use shared hierarchy");
+    Require(Color(content.footerLabel.textColor,0x3c3c43,.6),@"footer uses UIKit secondary label color");
     Require(Color(cell.iconView.tintColor,0x05944a,1)&&Color(cell.titleLabel.textColor,0,1),@"production visible cell receives shared defaults");
     Require(Color(content.emptySettingsButton.titleColor,0,1),@"empty settings button follows text preference");
     [CSQuickPanelPreferences setTextColorHex:@"#556677"];[CSQuickPanelPreferences setIconColorHex:@"#ABCDEF"];
     [content updateTheme];
     Require(Color(content.nicknameLabel.textColor,0x556677,1)&&Color(content.timeLabel.textColor,0x556677,1),@"production header receives custom text");
     Require(Color(content.wechatIDLabel.textColor,0x556677,.67)&&Color(content.dateLabel.textColor,0x556677,.67)&&Color(content.emptyLabel.textColor,0x556677,.67),@"production secondary labels receive custom text hue");
+    Require(Color(content.footerLabel.textColor,0x3c3c43,.6),@"footer retains UIKit color after panel text customization");
     Require(Color(content.emptySettingsButton.titleColor,0x556677,1)&&Color(content.emptySettingsButton.tintColor,0x556677,1),@"production button text uses custom text rather than icon color");
     Require(Color(cell.titleLabel.textColor,0x556677,1)&&Color(cell.iconView.tintColor,0xabcdef,1)&&Color(cell.iconTile.backgroundColor,0xabcdef,.10),@"production cell independently applies custom title/icon/tile");
     content.backgroundUsesLightContent=YES;
@@ -91,6 +96,7 @@ static void VerifyAppliedForeground(void) {
     Require(Color(cell.iconView.tintColor,0xabcdef,1),@"visible custom cell survives interface theme refresh");
     [CSQuickPanelPreferences resetForegroundColors];[content updateTheme];
     Require(Color(cell.titleLabel.textColor,0xffffff,1)&&Color(cell.iconView.tintColor,0x7b45df,1),@"visible reused cell returns to latest default text and tint");
+    Require(Color(content.footerLabel.textColor,0x3c3c43,.6),@"footer retains UIKit color after panel background and foreground changes");
     [cell configureWithIdentifier:@"wallet" lightContent:NO];
     Require(Color(cell.titleLabel.textColor,0,1)&&Color(cell.iconView.tintColor,0x7b45df,1)&&[cell.titleLabel.text isEqual:@"钱包"],@"reconfigured reused cell resolves current defaults");
     [CSQuickPanelPreferences setTextColorHex:@"#102030"];[CSQuickPanelPreferences setIconColorHex:@"#C0D0E0"];
@@ -125,6 +131,34 @@ static void VerifyFonts(void) {
     Require([[cell.titleLabel.font.fontDescriptor objectForKey:@"design"] isEqual:@"system"]&&Near(cell.titleLabel.font.pointSize,12),@"entry label typography remains unchanged");
 }
 
+static void VerifyFooterLayout(void) {
+    CSQuickPanelActionCell *cell=nil;
+    CSQuickPanelContentView *content=Content(&cell);
+    NSArray<NSString *> *actions=[CSQuickPanelPreferences allActionIdentifiers];
+    for (NSNumber *scale in @[@1,@3]) {
+        CSQuickPanelTestFontScale=scale.doubleValue;
+        [content updateFonts];
+        Require(Near(content.footerLabel.font.pointSize,scale.doubleValue==1 ? 11 : 15),@"footer scales with Dynamic Type up to the caption cap");
+        for (NSArray<NSString *> *identifiers in @[@[],@[@"scan"],actions]) {
+            content.identifiers=identifiers;
+            for (NSNumber *width in @[@220,@288,@397,@480]) {
+                CGFloat panelWidth=width.doubleValue;
+                CGFloat preferredHeight=[content preferredHeightForWidth:panelWidth];
+                content.bounds=CGRectMake(0,0,panelWidth,preferredHeight);
+                [content layoutSubviews];
+                CGRect footer=content.footerLabel.frame;
+                CGRect body=identifiers.count ? content.collection.frame : content.emptySettingsButton.frame;
+                Require(CGRectGetMinY(footer)>CGRectGetMaxY(body),@"footer follows the last action or empty-state button");
+                Require(Near(CGRectGetMidX(footer),panelWidth/2)&&CGRectGetWidth(footer)<panelWidth,@"footer stays centered within content margins across panel widths");
+                Require(Near(preferredHeight-CGRectGetMaxY(footer),12),@"preferred height includes the footer and bottom inset");
+                if (scale.doubleValue==3 && panelWidth==220)
+                    Require(CGRectGetHeight(footer)>ceil(content.footerLabel.font.lineHeight),@"a narrow panel expands the footer for large text");
+            }
+        }
+    }
+    CSQuickPanelTestFontScale=1;
+}
+
 int main(void) {
     @autoreleasepool {
         NSString *suite=[@"com.wechatimprove.tests.panel-appearance." stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -132,9 +166,9 @@ int main(void) {
         [CSQuickPanelAppearanceDefaults removePersistentDomainForName:suite];
         Method method=class_getClassMethod(NSUserDefaults.class,@selector(standardUserDefaults));
         IMP old=method_setImplementation(method,(IMP)CSIsolatedDefaults);
-        @try { VerifyColors();VerifyAppliedForeground();VerifyFonts(); }
+        @try { VerifyColors();VerifyAppliedForeground();VerifyFonts();VerifyFooterLayout(); }
         @finally { method_setImplementation(method,old);[CSQuickPanelAppearanceDefaults removePersistentDomainForName:suite]; }
-        printf("Quick panel appearance: %lu checks passed (production colors, header fonts and applied content/cell methods).\n",(unsigned long)checks);
+        printf("Quick panel appearance: %lu checks passed (production colors, fonts and footer layout).\n",(unsigned long)checks);
     }
     return 0;
 }

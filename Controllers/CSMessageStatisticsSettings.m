@@ -77,7 +77,7 @@ void CSMessageStatisticsAISetConnectionIdentifier(NSString *accountID, NSString 
     CSMessageStatisticsAISetValue(accountID, @"connection", identifier);
 }
 
-static BOOL CSMessageStatisticsIncomingIdentity(id value) {
+static BOOL CSMessageStatisticsPreferenceIdentity(id value) {
     if (![value isKindOfClass:NSString.class] || ![value length] || [value length] > 256) return NO;
     static NSCharacterSet *invalidCharacters;
     static dispatch_once_t once;
@@ -89,8 +89,28 @@ static BOOL CSMessageStatisticsIncomingIdentity(id value) {
     return [value rangeOfCharacterFromSet:invalidCharacters].location == NSNotFound;
 }
 
+static NSString *CSMessageStatisticsRemarkKey(NSString *accountID) {
+    // Preserve the account's saved choice from the original Top10 setting.
+    return CSMessageStatisticsPreferenceIdentity(accountID)
+        ? [@"com.wechat.enhance.message_statistics.top10_remark." stringByAppendingString:accountID] : nil;
+}
+
+BOOL CSMessageStatisticsPrefersRemark(NSString *accountID) {
+    NSString *key = CSMessageStatisticsRemarkKey(accountID);
+    id value = key ? [NSUserDefaults.standardUserDefaults objectForKey:key] : nil;
+    return [value isKindOfClass:NSNumber.class] && [value isEqual:@YES];
+}
+
+void CSMessageStatisticsSetPrefersRemark(NSString *accountID, BOOL prefersRemark) {
+    NSString *key = CSMessageStatisticsRemarkKey(accountID);
+    if (!key) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (prefersRemark) [defaults setBool:YES forKey:key];
+    else [defaults removeObjectForKey:key];
+}
+
 static NSString *CSMessageStatisticsIncomingKey(NSString *accountID) {
-    return CSMessageStatisticsIncomingIdentity(accountID)
+    return CSMessageStatisticsPreferenceIdentity(accountID)
         ? [@"com.wechat.enhance.message_statistics.incoming." stringByAppendingString:accountID] : nil;
 }
 
@@ -107,14 +127,14 @@ NSDictionary<NSString *, NSDictionary *> *CSMessageStatisticsIncomingRules(NSStr
 BOOL CSMessageStatisticsIncomingSetRule(NSString *accountID, NSString *conversationID,
     BOOL statistics, BOOL analyze, NSArray<NSString *> *aiMembers) {
     NSString *key = CSMessageStatisticsIncomingKey(accountID);
-    if (!key || !CSMessageStatisticsIncomingIdentity(conversationID) || [conversationID isEqual:accountID] ||
+    if (!key || !CSMessageStatisticsPreferenceIdentity(conversationID) || [conversationID isEqual:accountID] ||
         ![aiMembers isKindOfClass:NSArray.class]) return NO;
 
     BOOL group = [conversationID hasSuffix:@"@chatroom"];
     if (!group && aiMembers.count) return NO;
     NSMutableSet<NSString *> *validated = [NSMutableSet setWithCapacity:aiMembers.count];
     for (NSString *member in aiMembers) {
-        if (!CSMessageStatisticsIncomingIdentity(member) || [member isEqual:accountID] || [member hasSuffix:@"@chatroom"]) return NO;
+        if (!CSMessageStatisticsPreferenceIdentity(member) || [member isEqual:accountID] || [member hasSuffix:@"@chatroom"]) return NO;
         [validated addObject:member];
     }
     if (group && analyze && !validated.count) return NO;
@@ -134,7 +154,7 @@ BOOL CSMessageStatisticsIncomingSetRule(NSString *accountID, NSString *conversat
 }
 
 BOOL CSMessageStatisticsIncomingAllows(NSString *accountID, NSString *conversationID, NSString *senderID, BOOL analyze) {
-    if (!CSMessageStatisticsIncomingIdentity(conversationID) || !CSMessageStatisticsIncomingIdentity(senderID) ||
+    if (!CSMessageStatisticsPreferenceIdentity(conversationID) || !CSMessageStatisticsPreferenceIdentity(senderID) ||
         [senderID isEqual:accountID] || [senderID hasSuffix:@"@chatroom"]) return NO;
     id rule = CSMessageStatisticsIncomingRules(accountID)[conversationID];
     if (![rule isKindOfClass:NSDictionary.class] || !CSMessageStatisticsIncomingEnabled(rule[analyze ? @"analyze" : @"statistics"])) return NO;

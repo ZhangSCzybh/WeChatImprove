@@ -34,12 +34,16 @@ static NSString *CSStatisticsNativeString(id value) {
     return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
 }
 
-static NSString *CSStatisticsPublicNickname(id contact, NSString *userID) {
+static BOOL CSStatisticsMatchesContact(id contact, NSString *userID) {
     Class contactClass = NSClassFromString(@"CContact");
-    if (!contactClass || ![contact isKindOfClass:contactClass]) return nil;
+    if (!contactClass || ![contact isKindOfClass:contactClass]) return NO;
     NSString *contactID = CSStatisticsNativeString(CSMessageActionNativeObject(contact, @"m_nsUsrName"));
-    if (![contactID isEqualToString:userID]) return nil;
-    return CSStatisticsNativeString(CSMessageActionNativeObject(contact, @"m_nsNickName"));
+    return [contactID isEqualToString:userID];
+}
+
+static NSString *CSStatisticsDisplayName(id value) {
+    NSString *name = [CSStatisticsNativeString(value) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return name.length ? name : nil;
 }
 
 static BOOL CSStatisticsCursorAdvanced(unsigned int time, unsigned int localID,
@@ -362,16 +366,45 @@ static NSString *CSStatisticsPatSender(id wrap, NSString *conversation, NSString
     }
 }
 
-- (NSString *)displayNameForUserID:(NSString *)userID {
+- (NSString *)displayNameForUserID:(NSString *)userID prefersRemark:(BOOL)prefersRemark {
     if (!userID.length || ![self isCurrent]) return nil;
     @try {
         id manager = [self.environment serviceNamed:@"CContactMgr"];
-        NSString *nickname = nil;
+        id contact = nil;
         if (CSMessageNativeSupports(manager, @"getContactByName:", @"@", @[@"@"])) {
-            nickname = CSStatisticsPublicNickname(CSMessageNativeInvoke(manager, @"getContactByName:", @[userID]), userID);
+            contact = CSMessageNativeInvoke(manager, @"getContactByName:", @[userID]);
         }
-        if (!nickname && [userID isEqualToString:self.accountID] && [self isCurrent]) {
-            nickname = CSStatisticsPublicNickname(CSMessageActionNativeObject(manager, @"getSelfContact"), userID);
+        BOOL isSelf = [userID isEqualToString:self.accountID];
+        id selfContact = nil;
+        if (isSelf && !CSStatisticsMatchesContact(contact, userID) && [self isCurrent]) {
+            selfContact = CSMessageActionNativeObject(manager, @"getSelfContact");
+            contact = selfContact;
+        }
+        if (!CSStatisticsMatchesContact(contact, userID) || ![self isCurrent]) return nil;
+        if (prefersRemark && !isSelf) {
+            NSString *remark = CSStatisticsDisplayName(CSMessageActionNativeObject(contact, @"m_nsRemark"));
+            if (remark) return [self isCurrent] ? [remark copy] : nil;
+        }
+
+        if ([self.conversationID hasSuffix:@"@chatroom"] && ![userID hasSuffix:@"@chatroom"] && [self isCurrent]) {
+            @try {
+                id room = CSGroupChatRoomContact(self.conversationID);
+                NSString *aliasSelector = @"getChatRoomMembrGroupNickName:";
+                // The native room logic passes a member CContact to this group-only nickname getter.
+                if (CSStatisticsMatchesContact(room, self.conversationID) && [self isCurrent] &&
+                    CSMessageNativeSupports(room, aliasSelector, @"@", @[@"@"])) {
+                    NSString *alias = CSStatisticsDisplayName(CSMessageNativeInvoke(room, aliasSelector, @[contact]));
+                    if (alias) return [self isCurrent] ? [alias copy] : nil;
+                }
+            } @catch (__unused NSException *exception) {}
+        }
+        if (![self isCurrent]) return nil;
+        NSString *nickname = CSStatisticsDisplayName(CSMessageActionNativeObject(contact, @"m_nsNickName"));
+        if (!nickname && isSelf && !selfContact && [self isCurrent]) {
+            selfContact = CSMessageActionNativeObject(manager, @"getSelfContact");
+            if (CSStatisticsMatchesContact(selfContact, userID)) {
+                nickname = CSStatisticsDisplayName(CSMessageActionNativeObject(selfContact, @"m_nsNickName"));
+            }
         }
         return [self isCurrent] ? [nickname copy] : nil;
     } @catch (__unused NSException *exception) {
@@ -379,8 +412,8 @@ static NSString *CSStatisticsPatSender(id wrap, NSString *conversation, NSString
     }
 }
 
-- (NSString *)conversationDisplayName {
-    return [self displayNameForUserID:self.conversationID];
+- (NSString *)conversationDisplayNamePreferringRemark:(BOOL)prefersRemark {
+    return [self displayNameForUserID:self.conversationID prefersRemark:prefersRemark];
 }
 
 - (NSDictionary<NSString *, NSString *> *)currentRosterWithError:(NSError **)error {

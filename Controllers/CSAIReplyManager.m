@@ -274,7 +274,7 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
     if(![self isCurrentAccount:account epoch:epoch]){if(error)*error=CSAIError(20,@"账号或配置状态已改变，请重新打开 AI 设置。");return NO;}
     if(!CSAIReplyValidateConfiguration(configuration,error))return NO;
     BOOL connectionChanged=![CSAIConnectionIdentifier(configuration) isEqual:CSAIConnectionIdentifier(self.store.configuration)];
-    if(connectionChanged){NSMutableDictionary *updated=[configuration mutableCopy];updated[@"verifiedConnection"]=@"";[updated removeObjectForKey:@"verifiedAt"];configuration=updated;}
+    if(connectionChanged && !configuration[@"models"]){NSMutableDictionary *updated=[configuration mutableCopy];updated[@"verifiedConnection"]=@"";[updated removeObjectForKey:@"verifiedAt"];configuration=updated;}
     self.savingConfiguration++;[self invalidateBackgroundSyncContext];
     __block BOOL saved=NO;__block NSError *failure=nil;
     CSBackupResourceMutationScope();
@@ -291,7 +291,7 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
     NSError *error=nil;if(!CSAIReplyValidateConfiguration(configuration,&error)){completion(NO,error);return;}
     CSAIReplyStore *store=self.store;NSDictionary *expected=store.configuration;
     BOOL connectionChanged=![CSAIConnectionIdentifier(configuration) isEqual:CSAIConnectionIdentifier(expected)];
-    if(connectionChanged){NSMutableDictionary *updated=[configuration mutableCopy];updated[@"verifiedConnection"]=@"";[updated removeObjectForKey:@"verifiedAt"];configuration=updated;}
+    if(connectionChanged && !configuration[@"models"]){NSMutableDictionary *updated=[configuration mutableCopy];updated[@"verifiedConnection"]=@"";[updated removeObjectForKey:@"verifiedAt"];configuration=updated;}
     self.savingConfiguration++;[self invalidateBackgroundSyncContext];[self.coordinator cancelAll];[self.backgroundSync stop];
     if(connectionChanged)[self invalidateConnectionTest];
     [store saveConfiguration:configuration expectedConfiguration:expected completion:^(BOOL success,NSError *failure){
@@ -330,6 +330,92 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
             }];
         });
     });
+}
+- (void)saveModel:(NSDictionary *)model original:(NSDictionary *)original key:(NSString *)key account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion {
+    if (self.savingConfiguration) {
+        completion(NO, CSAIError(20, @"配置正在保存，请完成后再修改。"));
+        return;
+    }
+    NSDictionary *expected = self.store.configuration;
+    NSString *requestedID = [model[@"id"] isKindOfClass:NSString.class] ? model[@"id"] : nil;
+    NSString *identifier = original[@"id"] ?: (requestedID.length ? requestedID : NSUUID.UUID.UUIDString);
+    NSDictionary *existing = CSAIModelForSelection(expected, identifier);
+    if (![self isCurrentAccount:account epoch:epoch] ||
+        (original ? ![original isEqual:existing] : (existing || [identifier isEqual:@"legacy"]))) {
+        completion(NO, CSAIError(20, @"账号或模型已改变，请重新打开后编辑。"));
+        return;
+    }
+    NSMutableDictionary *profile = [@{@"id": identifier} mutableCopy];
+    for (NSString *field in @[@"name", @"endpoint", @"model"]) {
+        id value = model[field];
+        profile[field] = [value isKindOfClass:NSString.class] ?
+            [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+    }
+    if (![profile[@"name"] length]) profile[@"name"] = profile[@"model"];
+    if (![profile[@"model"] length] || ![profile[@"endpoint"] length]) {
+        completion(NO, CSAIError(21, @"请填写 API 请求地址和模型名称。"));
+        return;
+    }
+    NSDictionary *defaults = CSAIReplyDefaultConfiguration();
+    for (NSString *field in @[@"provider", @"imageEnabled", @"searchMode", @"thinkingEnabled"])
+        profile[field] = model[field] ?: defaults[field];
+    profile[@"legacySelection"] = original[@"legacySelection"];
+    NSString *secret = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *newRevision = secret.length ? NSUUID.UUID.UUIDString : nil;
+    profile[@"credentialRevision"] = key ? (newRevision ?: @"") : (original[@"credentialRevision"] ?: @"");
+    BOOL sameConnection = original && [CSAIConnectionIdentifier(profile) isEqual:CSAIConnectionIdentifier(original)];
+    profile[@"verifiedConnection"] = sameConnection ? (original[@"verifiedConnection"] ?: @"") : @"";
+    if (sameConnection) profile[@"verifiedAt"] = original[@"verifiedAt"];
+
+    NSMutableArray *profiles = [CSAIModelProfiles(expected) mutableCopy];
+    if (original) [profiles replaceObjectAtIndex:[profiles indexOfObject:original] withObject:[profile copy]];
+    else [profiles addObject:[profile copy]];
+    NSDictionary *updated = CSAIConfigurationWithModels(expected, [profiles copy], CSAISelectedModel(expected)[@"id"]);
+    NSError *error = nil;
+    if (!CSAIReplyValidateConfiguration(updated, &error)) {
+        completion(NO, error);
+        return;
+    }
+    if (!newRevision) {
+        [self saveConfiguration:updated account:account epoch:epoch completion:completion];
+        return;
+    }
+    CSAIReplyStore *store = self.store;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *writeError = nil;
+        BOOL wrote = CSAIWriteCredential(account, newRevision, secret, &writeError);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!wrote) {
+                completion(NO, writeError);
+                return;
+            }
+            CSAIReplyStoreCompletion finish = ^(BOOL saved, NSError *saveError) {
+                if (!saved && ![saveError.userInfo[CSAIReplyStoreCommitUncertainKey] boolValue])
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ CSAIRemoveCredential(account, newRevision); });
+                completion(saved, saveError);
+            };
+            if (self.store != store || ![self isCurrentAccount:account epoch:epoch] || ![expected isEqual:store.configuration]) {
+                finish(NO, CSAIError(20, @"账号或配置已改变，请重新打开后编辑。"));
+                return;
+            }
+            [self saveConfiguration:updated account:account epoch:epoch completion:finish];
+        });
+    });
+}
+- (void)removeModel:(NSDictionary *)model account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion {
+    NSDictionary *expected = self.store.configuration;
+    NSString *identifier = model[@"id"];
+    if (![self isCurrentAccount:account epoch:epoch] ||
+        ![model isEqual:CSAIModelForSelection(expected, identifier)]) {
+        completion(NO, CSAIError(20, @"账号或模型已改变，请重新打开后操作。"));
+        return;
+    }
+    NSMutableArray *profiles = [CSAIModelProfiles(expected) mutableCopy];
+    [profiles removeObject:model];
+    NSString *selectedID = CSAISelectedModel(expected)[@"id"];
+    if ([selectedID isEqual:identifier]) selectedID = nil;
+    NSDictionary *updated = CSAIConfigurationWithModels(expected, [profiles copy], selectedID);
+    [self saveConfiguration:updated account:account epoch:epoch completion:completion];
 }
 - (void)setConversation:(NSString *)conversation enabled:(BOOL)enabled presetID:(NSString *)presetID account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion {
     if(![self isCurrentAccount:account epoch:epoch] || ![self allowsConversation:conversation]){completion(NO,CSAIError(23,@"当前会话不可用或正受保护，未修改配置。"));return;}
@@ -422,8 +508,17 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
 }
 #endif
 - (id<CSAICancellable>)testConnectionForAccount:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAICompletion)completion {
-    NSError *error=nil;NSDictionary *config=self.store.configuration;
+    NSDictionary *configuration = self.store.configuration;
+    NSDictionary *model = configuration[@"models"] ? CSAISelectedModel(configuration) : nil;
+    return [self testModel:model account:account epoch:epoch completion:completion];
+}
+- (id<CSAICancellable>)testModel:(NSDictionary * _Nullable)model account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAICompletion)completion {
+    NSError *error=nil;NSDictionary *expected=self.store.configuration;
+    NSString *profileID=model[@"id"];
+    NSDictionary *config=model ?: expected;
     if(![self isCurrentAccount:account epoch:epoch] || ![config[@"endpoint"] length] || ![config[@"model"] length])error=CSAIError(21,@"请先保存 API 地址、API Key 和模型名称。");
+    else if (profileID && ![model isEqual:CSAIModelForSelection(expected, profileID)])
+        error=CSAIError(22,@"模型已改变，请重新打开后测试。");
     if(error){dispatch_async(dispatch_get_main_queue(),^{completion(nil,error);});return [CSAIEmptyCancellation new];}
     [self invalidateConnectionTest];NSUInteger generation=self.testGeneration;
     NSString *identifier=CSAIConnectionIdentifier(config);NSDate *started=NSDate.date;
@@ -434,8 +529,9 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
     __block BOOL networkStarted=NO;
     BOOL (^current)(void)=^BOOL{
         typeof(self) self=weakSelf;CSAIConnectionTestOperation *live=weakOperation;
+        NSDictionary *active=self.store.configuration;
         return self && live && self.connectionTest==live && self.testGeneration==generation && self.store==store &&
-            [self isCurrentAccount:account epoch:epoch] && [config isEqual:self.store.configuration];
+            [self isCurrentAccount:account epoch:epoch] && [expected isEqual:active];
     };
     operation.completion=^(NSString *text,NSError *failure){
         typeof(self) self=weakSelf;
@@ -446,13 +542,21 @@ BOOL CSAIReplyMessageIngressAllowsSession(id session,NSUInteger epoch) {
         self.connectionTest=nil;
         if(!failure && !text.length)failure=CSAIError(23,@"连接测试未返回有效内容。");
         void (^finish)(NSError *)=^(NSError *resultError){
-            if(self.testGeneration!=generation || ![self isCurrentAccount:account epoch:epoch] || ![identifier isEqual:CSAIConnectionIdentifier(self.store.configuration)]){completion(nil,CSAIError(22,@"配置或账号已改变，请重新测试。"));return;}
+            NSDictionary *active=self.store.configuration;
+            NSDictionary *activeModel=profileID ? CSAIModelForSelection(active, profileID) : active;
+            if(self.testGeneration!=generation || ![self isCurrentAccount:account epoch:epoch] || !activeModel || ![identifier isEqual:CSAIConnectionIdentifier(activeModel)]){completion(nil,CSAIError(22,@"配置或账号已改变，请重新测试。"));return;}
             self.connectionStatus=resultError?resultError.localizedDescription:[NSString stringWithFormat:@"连接成功 · %.1f 秒",-[started timeIntervalSinceNow]];
             [self notify];completion(resultError?nil:text,resultError);
         };
         if(networkStarted && (!failure || failure.code!=NSURLErrorCancelled)){
-            NSMutableDictionary *updated=[self.store.configuration mutableCopy];updated[@"verifiedConnection"]=failure?@"":identifier;
-            if(failure)[updated removeObjectForKey:@"verifiedAt"];else updated[@"verifiedAt"]=NSDate.date;
+            NSMutableDictionary *verified=[config mutableCopy];verified[@"verifiedConnection"]=failure?@"":identifier;
+            if(failure)[verified removeObjectForKey:@"verifiedAt"];else verified[@"verifiedAt"]=NSDate.date;
+            NSDictionary *updated = verified;
+            if (profileID) {
+                NSMutableArray *profiles = [CSAIModelProfiles(expected) mutableCopy];
+                [profiles replaceObjectAtIndex:[profiles indexOfObject:config] withObject:[verified copy]];
+                updated = CSAIConfigurationWithModels(expected, [profiles copy], CSAISelectedModel(expected)[@"id"]);
+            }
             NSError *requestError=failure;
             [self saveConfiguration:updated account:account epoch:epoch completion:^(BOOL saved,NSError *saveError){finish(saved?requestError:saveError);}];
         }else finish(failure);

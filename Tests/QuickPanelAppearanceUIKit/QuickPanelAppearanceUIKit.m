@@ -17,6 +17,7 @@ BOOL CSQuickPanelTestRoundedUnavailable=NO;
 }
 + (instancetype)whiteColor { return [self colorWithRed:1 green:1 blue:1 alpha:1]; }
 + (instancetype)blackColor { return [self colorWithRed:0 green:0 blue:0 alpha:1]; }
++ (instancetype)secondaryLabelColor { return [self colorWithRed:60.0/255 green:60.0/255 blue:67.0/255 alpha:.6]; }
 - (UIColor *)colorWithAlphaComponent:(CGFloat)alpha { return [UIColor colorWithRed:self.red green:self.green blue:self.blue alpha:alpha]; }
 - (BOOL)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
     if(red)*red=self.red;if(green)*green=self.green;if(blue)*blue=self.blue;if(alpha)*alpha=self.alpha;return YES;
@@ -61,8 +62,14 @@ BOOL CSQuickPanelTestRoundedUnavailable=NO;
 @end
 @implementation UIView
 - (void)setNeedsLayout { self.layoutRequests++; }
+- (void)layoutSubviews {}
 @end
-@implementation UILabel @end
+@implementation UILabel
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGFloat textWidth=self.font.pointSize*self.text.length*.53;
+    return CGSizeMake(MIN(textWidth,size.width),ceil(textWidth/MAX(1,size.width))*self.font.lineHeight);
+}
+@end
 @implementation UIButton
 - (instancetype)init { if((self=[super init]))_titleLabel=[UILabel new];return self; }
 - (void)setTitleColor:(UIColor *)color forState:(UIControlState)state { (void)state;self.titleColor=color; }
@@ -78,6 +85,9 @@ BOOL CSQuickPanelTestRoundedUnavailable=NO;
 @implementation NSIndexPath (QuickPanelHost)
 + (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section { NSUInteger indexes[]={(NSUInteger)section,(NSUInteger)item};return [NSIndexPath indexPathWithIndexes:indexes length:2]; }
 - (NSInteger)item { return (NSInteger)[self indexAtPosition:1]; }
+@end
+@implementation UICollectionViewLayout
+- (void)invalidateLayout {}
 @end
 @implementation UICollectionView
 - (NSIndexPath *)indexPathForCell:(id)cell {

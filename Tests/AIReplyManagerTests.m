@@ -249,11 +249,12 @@ id<CSAICancellable> CSAIReadCredentialAsync(NSString *owner,NSString *revision,C
 @property NSMutableArray<TestCancellation *> *tasks;
 @property NSArray *lastMessages;
 @property NSDictionary *lastConfiguration;
+@property(copy) NSString *lastAPIKey;
 @property BOOL inlineCompletion;
 @end
 @implementation TestClient
 - (instancetype)init{if((self=[super init])){_callbacks=[NSMutableArray array];_tasks=[NSMutableArray array];}return self;}
-- (id<CSAICancellable>)generateWithConfiguration:(NSDictionary *)config apiKey:(NSString *)key messages:(NSArray *)messages completion:(CSAICompletion)completion{(void)key;self.lastConfiguration=config;self.lastMessages=messages;[self.callbacks addObject:[completion copy]];TestCancellation *task=[TestCancellation new];[self.tasks addObject:task];if(self.inlineCompletion)completion(@"合成图测试正常",nil);return task;}
+- (id<CSAICancellable>)generateWithConfiguration:(NSDictionary *)config apiKey:(NSString *)key messages:(NSArray *)messages completion:(CSAICompletion)completion{self.lastAPIKey=key;self.lastConfiguration=config;self.lastMessages=messages;[self.callbacks addObject:[completion copy]];TestCancellation *task=[TestCancellation new];[self.tasks addObject:task];if(self.inlineCompletion)completion(@"合成图测试正常",nil);return task;}
 @end
 @interface TestImages : NSObject <CSAIImagePreparing>
 @property NSDictionary *event;
@@ -1037,6 +1038,117 @@ static void AsyncCredentialBoundaries(NSURL *root){
     }
     [coordinator cancelAll];[store invalidate];deferCredentialReads=NO;credentialCallbacks=nil;credentialTasks=nil;
 }
+static void MultipleModelProfiles(NSURL *url) {
+    CSAIReplyStore *store = [[CSAIReplyStore alloc] initWithURL:url account:account];
+    CHECK([store load]);
+    CSAIReplyManager *manager = [CSAIReplyManager new];
+    TestClient *client = [TestClient new];
+    [manager setValue:store forKey:@"store"];
+    [manager setValue:@(epoch) forKey:@"epoch"];
+    [manager setValue:client forKey:@"client"];
+
+    NSMutableDictionary *legacy = [store.configuration mutableCopy];
+    legacy[@"endpoint"] = @"https://legacy.example.invalid/chat";
+    legacy[@"model"] = @"old-model";
+    legacy[@"credentialRevision"] = @"old-model-slot";
+    legacy[@"verifiedConnection"] = CSAIConnectionIdentifier(legacy);
+    legacy[@"verifiedAt"] = NSDate.date;
+    keys[@[account, @"old-model-slot"]] = @"legacy-test-key";
+    CHECK([store saveConfiguration:legacy error:NULL]);
+    NSDictionary *oldModel = CSAISelectedModel(store.configuration);
+    CHECK([oldModel[@"id"] isEqual:@"legacy"]);
+    CHECK([oldModel[@"verifiedConnection"] isEqual:legacy[@"verifiedConnection"]]);
+    CHECK([CSAIModelForSelection(store.configuration, legacy[@"verifiedConnection"]) isEqual:oldModel]);
+    CHECK(![CSAIReplyStore readStateAtURL:url account:account error:NULL][@"configuration"][@"models"]);
+
+    __block BOOL done = NO;
+    CSAIReplyStoreCompletion save = ^(BOOL ok, NSError *error) {
+        CHECK(ok && !error && NSThread.isMainThread);
+        done = YES;
+    };
+    NSDictionary *secondDraft = @{@"name":@"备用模型", @"model":@"second-model",
+        @"endpoint":@"https://second.example.invalid/chat"};
+    [manager saveModel:secondDraft original:nil key:@"second-test-key" account:account epoch:epoch completion:save];
+    WaitFor(^BOOL { return done; });
+    NSArray *profiles = CSAIModelProfiles(store.configuration);
+    CHECK(profiles.count == 2 && [profiles.firstObject isEqual:oldModel]);
+    CHECK([CSAISelectedModel(store.configuration) isEqual:oldModel]);
+    CHECK([CSAIModelForSelection(store.configuration, legacy[@"verifiedConnection"]) isEqual:oldModel]);
+    NSDictionary *second = profiles.lastObject;
+    NSString *secondID = second[@"id"];
+    CHECK([CSAIModelTitle(second) isEqual:@"备用模型"] && CSAIModelHasConnection(second));
+    CHECK(![second[@"credentialRevision"] isEqual:oldModel[@"credentialRevision"]]);
+    CHECK([CSAIReadCredential(account, second[@"credentialRevision"], NULL) isEqual:@"second-test-key"]);
+
+    done = NO;
+    [manager testModel:second account:account epoch:epoch completion:^(NSString *text, NSError *error) {
+        CHECK([text isEqual:@"连接正常"] && !error);
+        done = YES;
+    }];
+    CHECK([client.lastConfiguration[@"model"] isEqual:@"second-model"] && [client.lastAPIKey isEqual:@"second-test-key"]);
+    client.callbacks.lastObject(@"连接正常", nil);
+    WaitFor(^BOOL { return done; });
+    second = CSAIModelForSelection(store.configuration, secondID);
+    CHECK([second[@"verifiedConnection"] isEqual:CSAIConnectionIdentifier(second)]);
+    CHECK([CSAISelectedModel(store.configuration) isEqual:oldModel]);
+    CHECK([store.configuration[@"credentialRevision"] isEqual:oldModel[@"credentialRevision"]]);
+
+    done = NO;
+    [manager testConnectionForAccount:account epoch:epoch completion:^(NSString *text, NSError *error) {
+        CHECK([text isEqual:@"连接正常"] && !error);
+        done = YES;
+    }];
+    CHECK([client.lastConfiguration[@"model"] isEqual:@"old-model"] && [client.lastAPIKey isEqual:@"legacy-test-key"]);
+    client.callbacks.lastObject(@"连接正常", nil);
+    WaitFor(^BOOL { return done; });
+
+    NSDictionary *selected = CSAIConfigurationWithModels(store.configuration, CSAIModelProfiles(store.configuration), secondID);
+    done = NO;
+    [manager saveConfiguration:selected account:account epoch:epoch completion:save];
+    WaitFor(^BOOL { return done; });
+    CHECK([CSAISelectedModel(store.configuration)[@"id"] isEqual:secondID]);
+    CHECK([store.configuration[@"verifiedConnection"] isEqual:second[@"verifiedConnection"]]);
+
+    NSMutableDictionary *edited = [second mutableCopy];
+    edited[@"name"] = @"已重命名";
+    done = NO;
+    [manager saveModel:edited original:second key:nil account:account epoch:epoch completion:save];
+    WaitFor(^BOOL { return done; });
+    NSDictionary *renamed = CSAISelectedModel(store.configuration);
+    CHECK([renamed[@"id"] isEqual:secondID] && [CSAIModelTitle(renamed) isEqual:@"已重命名"]);
+    CHECK([renamed[@"credentialRevision"] isEqual:second[@"credentialRevision"]]);
+    CHECK([renamed[@"verifiedConnection"] isEqual:second[@"verifiedConnection"]]);
+
+    done = NO;
+    edited[@"endpoint"] = @"https://changed.example.invalid/chat";
+    [manager saveModel:edited original:renamed key:@"edited-test-key" account:account epoch:epoch completion:save];
+    WaitFor(^BOOL { return done; });
+    NSDictionary *modified = CSAISelectedModel(store.configuration);
+    CHECK([modified[@"id"] isEqual:secondID] && [modified[@"endpoint"] isEqual:edited[@"endpoint"]]);
+    CHECK(![modified[@"verifiedConnection"] length] && !modified[@"verifiedAt"]);
+    CHECK([CSAIReadCredential(account, modified[@"credentialRevision"], NULL) isEqual:@"edited-test-key"]);
+    CHECK([CSAIReadCredential(account, oldModel[@"credentialRevision"], NULL) isEqual:@"legacy-test-key"]);
+    CHECK(!CSAIReadCredential(@"bob", modified[@"credentialRevision"], NULL));
+
+    NSDictionary *beforeRemoval = store.configuration;
+    [manager removeModel:renamed account:account epoch:epoch completion:^(BOOL ok, NSError *error) {
+        CHECK(!ok && error.code == 20);
+    }];
+    [manager removeModel:modified account:@"bob" epoch:epoch completion:^(BOOL ok, NSError *error) {
+        CHECK(!ok && error.code == 20);
+    }];
+    CHECK(store.configuration == beforeRemoval);
+
+    done = NO;
+    [manager removeModel:modified account:account epoch:epoch completion:save];
+    WaitFor(^BOOL { return done; });
+    CHECK(!CSAISelectedModel(store.configuration) && ![store.configuration[@"credentialRevision"] length]);
+    CHECK(!CSAIModelForSelection(store.configuration, secondID));
+    CHECK([CSAIModelForSelection(store.configuration, legacy[@"verifiedConnection"])[@"id"] isEqual:@"legacy"]);
+    CSAIReplyStore *reopened = [[CSAIReplyStore alloc] initWithURL:url account:account];
+    CHECK([reopened load] && [reopened.configuration isEqual:store.configuration]);
+}
+
 int main(int argc,const char **argv){@autoreleasepool{
     CHECK(argc==2);keys=[NSMutableDictionary dictionary];NSURL *url=[NSURL fileURLWithPath:@(argv[1])];
     TestStore *store=[[TestStore alloc]initWithURL:url account:account];CHECK([store load]);
@@ -1108,5 +1220,6 @@ int main(int argc,const char **argv){@autoreleasepool{
     CapabilityAndImageIntegration([[url URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"image-integration.plist"]);
     AsyncManagerMutations([[url URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"async-manager.plist"]);
     AsyncCredentialBoundaries([url URLByDeletingLastPathComponent]);
+    MultipleModelProfiles([[url URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"multiple-models.plist"]);
     printf("AI reply manager: %lu checks passed\n",(unsigned long)checks);return 0;
 }}

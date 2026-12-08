@@ -24,6 +24,9 @@ FOUNDATION_EXPORT BOOL CSAIReplyMessageIngressAllowsSession(id _Nullable session
 - (void)saveConfiguration:(NSDictionary *)configuration account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
 - (void)saveConnection:(NSString *)endpoint model:(NSString *)model key:(nullable NSString *)key account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
 - (id<CSAICancellable>)testConnectionForAccount:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAICompletion)completion;
+- (void)saveModel:(NSDictionary *)model original:(nullable NSDictionary *)original key:(nullable NSString *)key account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
+- (void)removeModel:(NSDictionary *)model account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
+- (id<CSAICancellable>)testModel:(nullable NSDictionary *)model account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAICompletion)completion;
 - (void)setConversation:(NSString *)conversation enabled:(BOOL)enabled presetID:(NSString *)presetID account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
 - (void)setConversation:(NSString *)conversation allowUnmentioned:(BOOL)allowUnmentioned account:(NSString *)account epoch:(NSUInteger)epoch completion:(CSAIReplyStoreCompletion)completion;
 #if !TARGET_OS_IPHONE

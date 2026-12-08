@@ -19,7 +19,7 @@ source = source.replace('#import "CSSettingTableViewCell.h"', '')
 controller = (root / 'Controllers/CSCustomViewController.m').read_text()
 methods = []
 for name in ['setupData', 'currentHomeDistance', 'setHomeDistance:', 'positionSettingsTabBar',
-             'updateHomeFooter', 'reloadSettingsKeepingPosition', 'reloadHomeAtDistance:',
+             'homeCopyrightTimeChanged:', 'updateHomeFooter', 'reloadSettingsKeepingPosition', 'reloadHomeAtDistance:',
              'selectHomeTab:', 'revealHomeAccountSection', 'openHomeSearch', 'updateHomeSearch:', 'closeHomeSearch',
              'updateHeaderLayout', 'viewWillAppear:', 'viewDidAppear:', 'viewWillDisappear:', 'viewDidLayoutSubviews',
              'currentOtherSettingsScope', 'currentHomePreparationScope',
@@ -45,7 +45,7 @@ selection_source = controller[selection.start():end]
 methods.append(selection_source)
 # Compile the real selection method against navigation destinations that retain
 # their actual class names. Tests execute every registered navigation branch.
-destinations = sorted(set(re.findall(r'\[\[(\w+) alloc\]', selection_source)))
+destinations = sorted(set(re.findall(r'\[(CS\w+) (?:alloc|new)\]', selection_source)))
 (output / 'SettingsHomeRouteControllers.h').write_text('\n'.join(
     '@interface ' + name + ' : HomeFixtureRouteController @end\n@implementation ' + name + ' @end'
     for name in destinations))

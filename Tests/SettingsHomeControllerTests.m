@@ -3,6 +3,7 @@
 #include "SettingsHomeModelTests.m"
 #undef main
 #import "CSUserInfoHelper.h"
+#import "CSPluginCopyright.h"
 
 typedef struct { CGFloat top,left,bottom,right; } UIEdgeInsets;
 enum { UIViewAnimationOptionBeginFromCurrentState=1, UIViewAnimationOptionAllowUserInteraction=2,
@@ -44,6 +45,7 @@ typedef NS_ENUM(NSUInteger, CSSettingItemType) { CSSettingItemTypeNormal, CSSett
 - (instancetype)initWithStyle:(NSUInteger)style;
 @end
 @implementation HomeFixtureRouteController
+- (instancetype)init { return [self initWithStyle:UITableViewStyleInsetGrouped]; }
 - (instancetype)initWithStyle:(NSUInteger)style { if ((self=[super init])) _style=style; return self; }
 @end
 #include "SettingsHomeRouteControllers.h"
@@ -111,8 +113,13 @@ typedef NS_ENUM(NSUInteger, CSSettingItemType) { CSSettingItemTypeNormal, CSSett
 + (void)animateWithDuration:(NSTimeInterval)duration delay:(NSTimeInterval)delay options:(NSUInteger)options
                 animations:(void (^)(void))actions completion:(void (^)(BOOL))completion { actions(); if (completion) completion(YES); }
 @end
-@interface UILabel : UIView @end
-@implementation UILabel @end
+@interface UILabel : UIView
+@property(nonatomic,copy) NSString *text;
+- (CGSize)sizeThatFits:(CGSize)size;
+@end
+@implementation UILabel
+- (CGSize)sizeThatFits:(CGSize)size { return CGSizeMake(size.width,size.width<200 ? 28 : 14); }
+@end
 @interface UITableViewCell : NSObject
 @property(nonatomic,strong) UIView *contentView;
 @end
@@ -277,6 +284,7 @@ static UIViewController *CSNativeSettingsHostForContent(UIViewController *contro
 @property(nonatomic,strong) CSSettingsTabBar *settingsTabBar;
 @property(nonatomic,strong) UIView *headerContainer,*homeFooter;
 @property(nonatomic,strong) UILabel *emptySearchLabel;
+@property(nonatomic,strong) UILabel *homeCopyrightLabel;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSNumber *> *tabScrollDistances;
 @property(nonatomic,strong) NSNumber *pendingHomeDistance;
 @property(nonatomic) CGFloat laidOutProfileHeight;
@@ -291,6 +299,7 @@ static UIViewController *CSNativeSettingsHostForContent(UIViewController *contro
 - (CGFloat)currentHomeDistance;
 - (void)setHomeDistance:(CGFloat)distance;
 - (void)positionSettingsTabBar;
+- (void)homeCopyrightTimeChanged:(NSNotification *)notification;
 - (void)updateHomeFooter;
 - (void)reloadSettingsKeepingPosition;
 - (void)reloadHomeAtDistance:(CGFloat)distance animated:(BOOL)animated;
@@ -337,6 +346,9 @@ static CSCustomViewController *Controller(void) {
     controller.headerView=[CSPluginHeaderView new]; controller.headerView.measuredHeight=216;
     controller.headerContainer=[UIView new]; controller.homeFooter=[UIView new];
     controller.emptySearchLabel=[UILabel new]; controller.settingsTabBar=[CSSettingsTabBar new];
+    controller.homeCopyrightLabel=[UILabel new];
+    [controller.homeFooter addSubview:controller.homeCopyrightLabel];
+    [controller homeCopyrightTimeChanged:nil];
     controller.homeAnimator=[CSSettingsHomeAnimator new];
     controller.tableView.tableFooterView=controller.homeFooter;
     [controller setupData]; [controller updateHeaderLayout]; [controller reloadSettingsKeepingPosition];
@@ -350,6 +362,8 @@ static void TestController(void) {
     Check(controller.headerView.themeReloads==themeReloads+1,@"existing settings and theme refresh path forwards exactly one theme reload to the header");
     Check(controller.sections.count==2 && controller.sections[0].items.count==3,@"real source initially renders the account Tab with conditional entry hidden");
     Check([controller.sections.lastObject.header isEqual:@"关于"] && controller.sections.lastObject.items.count==2,@"real source includes version and support at the bottom");
+    Check([controller.homeCopyrightLabel.text isEqualToString:CSPluginCopyrightText(NSDate.date,NSTimeZone.localTimeZone)],@"home footer displays current local copyright");
+    Check(Near(CGRectGetMaxY(controller.homeCopyrightLabel.frame)+12,CGRectGetHeight(controller.homeFooter.frame)),@"copyright ends within the table footer bottom inset");
     Check(Near(controller.settingsTabBar.frame.origin.y,88+216),@"real controller initially positions the rail immediately below its measured header");
     Check(Near(controller.tableView.tableHeaderView.frame.size.height,216+76),@"the table reserves exactly one shared Tab/search row");
     Check(Near(controller.headerView.horizontalInset,controller.settingsTabBar.horizontalInset),@"rail and profile share their computed horizontal insets");
@@ -380,6 +394,7 @@ static void TestController(void) {
     CSCloseFriendManager.sharedManager.visible=NO;
     [controller updateHomeSearch:@"捉迷藏呀"];
     Check(controller.sections.count==0 && !controller.emptySearchLabel.hidden,@"real source rebuild removes a newly hidden entry and displays the empty state");
+    Check(CGRectGetMinY(controller.homeCopyrightLabel.frame)>CGRectGetMaxY(controller.emptySearchLabel.frame),@"copyright stays below the empty search state");
     [controller closeHomeSearch]; [controller setHomeDistance:300];
     [controller openHomeSearch];
     accountEpoch++;
@@ -562,7 +577,7 @@ static void TestQuickPanelIntegration(void) {
         @[@"顶栏信息",@"头像设置",@"触摸轨迹",@"界面简化",@"界面净化",@"气泡样式",@"列表圆角",@"底栏样式",
           @"布局设置",@"附件布局",@"文本占位",@"聊天分组",@"信息时间",@"后台模糊",@"广告净化",@"友圈布局"],
         @[@"后台运行",@"游戏辅助",@"防止撤回",@"红包功能",@"自动收款",@"消息手势",@"语音转发",@"复读功能",
-          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板"],
+          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板",@"消息统计"],
         @[@"界面调色",@"入口设置",@"版本控制",@"更新控制",@"备份配置",@"其他设置"]
     ];
     NSDictionary<NSString *,NSString *> *routes=@{
@@ -583,6 +598,7 @@ static void TestQuickPanelIntegration(void) {
         @"定时任务":@"CSScheduledTaskSettingsViewController", @"表情功能":@"CSImageStickerSettingsViewController",
         @"小丑功能":@"CSClownSettingsViewController", @"群聊功能":@"CSGroupChatSettingsViewController",
         @"自动功能":@"CSAutomationSettingsViewController", @"快捷面板":@"CSQuickPanelSettingsViewController",
+        @"消息统计":@"CSMessageStatisticsViewController",
         @"入口设置":@"CSEntrySettingsViewController", @"版本控制":@"CSVersionSettingsViewController",
         @"更新控制":@"CSUpdateControlViewController", @"备份配置":@"CSBackupSettingsViewController",
         @"其他设置":@"CSOtherSettingsViewController", @"版本信息":@"CSReleaseNotesViewController"
@@ -654,7 +670,26 @@ static void TestQuickPanelIntegration(void) {
           @"the conditional account entry retains its existing presentation handler");
     CSCloseFriendManager.sharedManager.visible=NO;
 }
+static void TestCopyrightFooter(void) {
+    NSDate *newYearUTC=[NSDate dateWithTimeIntervalSince1970:1798761600];
+    Check([CSPluginCopyrightText(newYearUTC,[NSTimeZone timeZoneForSecondsFromGMT:-8*3600])
+          isEqualToString:@"© 2026 再也不会 All rights reserved."],@"an instant still in December keeps the 2026 copyright");
+    Check([CSPluginCopyrightText(newYearUTC,[NSTimeZone timeZoneForSecondsFromGMT:8*3600])
+          isEqualToString:@"© 2027 再也不会 All rights reserved."],@"the same instant in January changes only the year");
+    CSCustomViewController *controller=Controller();
+    controller.tableView.bounds=CGRectMake(0,0,250,844);
+    controller.tableView.safeAreaInsets=(UIEdgeInsets){0,49,34,0};
+    [controller updateHomeFooter];
+    CGRect frame=controller.homeCopyrightLabel.frame;
+    Check(Near(CGRectGetMidX(frame),125)&&CGRectGetMinX(frame)>49,@"narrow home footer stays centered inside asymmetric safe areas");
+    Check(Near(CGRectGetHeight(frame),28),@"home footer reserves the measured height for wrapped copyright");
+    controller.homeCopyrightLabel.text=@"old year";
+    [controller homeCopyrightTimeChanged:nil];
+    Check([controller.homeCopyrightLabel.text isEqualToString:CSPluginCopyrightText(NSDate.date,NSTimeZone.localTimeZone)],@"clock changes refresh copyright text");
+}
+
 int main(void) { @autoreleasepool {
     TestController(); TestSearchInPlace(); TestSectionHeaderReflow(); TestHomeAppearancePreparation(); TestEntryVerseAndSafeAreaReflow(); TestQuickPanelIntegration();
+    TestCopyrightFooter();
     printf("SettingsHomeControllerTests: %lu checks, %lu failures (real setupData, selection and lifecycle methods; quick-panel routes, no duplicate completion reload, preserved user scroll, privacy/account/authorization boundaries, width-dependent verse reflow, existing search/Tab restoration and rail geometry; UIKit/navigation/layout/animation are fixtures)\n",(unsigned long)checks,(unsigned long)failures);
 } return failures ? 1 : 0; }

@@ -28,7 +28,10 @@ static char RestoreKey;
     UIColor *color=self.expectedColor;
     if (![self.backgroundColor isEqual:color]) self.backgroundColor=color;
 }
-- (void)layoutSubviews { [super layoutSubviews]; [self repairPaint]; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (CSListCornerSessionCanRefresh(self.table)) [self repairPaint];
+}
 @end
 
 @interface CSListCornerSessionRestore : NSObject
@@ -57,7 +60,7 @@ static char RestoreKey;
 - (void)activityChanged:(NSNotification *)notification {
     if (!NSThread.isMainThread) return;
     UITableView *table=self.table;
-    if (!CSListCornerOwnerForTable(table,CSListCornerPageSession)) return;
+    if (!table) return;
     NSString *name=notification.name;
     BOOL scene=[name isEqual:UISceneWillDeactivateNotification] || [name isEqual:UISceneDidEnterBackgroundNotification] ||
                [name isEqual:UISceneWillEnterForegroundNotification] || [name isEqual:UISceneDidActivateNotification];
@@ -66,7 +69,7 @@ static char RestoreKey;
                    [name isEqual:UISceneWillEnterForegroundNotification] || [name isEqual:UISceneDidActivateNotification];
     if (!returning) { self.inactive=YES;return; }
     self.inactive=NO;
-    if (!table.window) return;
+    if (!table.window || !CSListCornerOwnerForTable(table,CSListCornerPageSession)) return;
     CSListCornerRestoreSessionTable(table,YES);
     // A retained layer can need repaint even when its model color still matches.
     // Invalidate existing surfaces without replacing views or rebuilding the list.
@@ -98,7 +101,7 @@ void CSListCornerRefreshSessionSpacing(id owner) {
     if (!NSThread.isMainThread) return;
     UITableView *table=CSListCornerOwnedTable(owner,CSListCornerPageSession);
     CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
-    if (!state || !table.window || state.inactive || state.restoring || state.tableLayoutDepth || table.hasUncommittedUpdates) return;
+    if (!state || !CSListCornerSessionCanRefresh(table) || state.restoring || state.tableLayoutDepth || table.hasUncommittedUpdates) return;
     CSGroupListAdapter *adapter=[CSGroupListAdapter adapterForTable:table];
     // The compatibility projection intercepts empty table updates as model changes.
     // It retains the existing restart-to-apply path rather than opening a native transaction.
@@ -115,11 +118,18 @@ void CSListCornerRefreshSessionSpacing(id owner) {
     }];
 }
 
+BOOL CSListCornerSessionCanRefresh(UITableView *table) {
+    if (!NSThread.isMainThread || !table.window) return NO;
+    CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
+    return !state.inactive;
+}
+
 BOOL CSListCornerSessionTableLayoutInProgress(UITableView *table) {
     CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
-    return state.tableLayoutDepth && !state.inactive && table.window!=nil;
+    return state.tableLayoutDepth>0;
 }
 void CSListCornerPerformSessionTableLayout(UITableView *table, void (^nativeLayout)(void)) {
+    if (!NSThread.isMainThread) { nativeLayout(); return; }
     CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
     BOOL outer=!state || state.tableLayoutDepth==0;
     if (state) state.tableLayoutDepth++;
@@ -145,9 +155,9 @@ void CSListCornerRestoreSessionTable(UITableView *table, BOOL refreshGeometry) {
     if (!NSThread.isMainThread) return;
     // Setters also run during table construction and in unrelated pages. Fast exclusion.
     CSListCornerSessionRestore *state=objc_getAssociatedObject(table,&RestoreKey);
-    if (!state || state.restoring || state.inactive) return;
+    if (!state || state.restoring || !CSListCornerSessionCanRefresh(table)) return;
     id owner=CSListCornerOwnerForTable(table,CSListCornerPageSession);
-    if (!owner || !table.window) return;
+    if (!owner) return;
     if (!refreshGeometry) {
         UIColor *expected=CSListCornerSessionTableColor(table);
         BOOL mismatch=![table.backgroundColor isEqual:expected] || (table.backgroundView && ![table.backgroundView.backgroundColor isEqual:expected]);

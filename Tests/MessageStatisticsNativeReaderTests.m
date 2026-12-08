@@ -15,6 +15,8 @@ static NSString *conversationID = @"friend";
 static NSUInteger checks;
 static NSUInteger displayNameRequests;
 static BOOL mismatchedSelfContact;
+static BOOL mismatchedRoomContact, staleOnGroupAliasRead;
+static NSUInteger groupAliasRequests;
 #define Check(predicate) do { \
     if (!(predicate)) { \
         fprintf(stderr, "Assertion failed at line %d: %s\n", __LINE__, #predicate); \
@@ -57,6 +59,7 @@ static BOOL mismatchedSelfContact;
 @interface CContact : NSObject
 @property(nonatomic, copy) NSString *m_nsUsrName;
 @property(nonatomic, copy) NSString *m_nsNickName;
+@property(nonatomic, copy) NSString *m_nsRemark;
 - (NSString *)getRemark;
 - (NSString *)getContactDisplayName;
 @end
@@ -79,18 +82,24 @@ static BOOL mismatchedSelfContact;
     CContact *contact = [CContact new];
     contact.m_nsUsrName = [userID isEqual:@"mismatched"] ? @"someone-else" : userID;
     if (![userID isEqual:@"without-nickname"]) contact.m_nsNickName = [@"nickname " stringByAppendingString:userID];
+    if ([userID isEqual:@"member"] || [userID isEqual:@"mismatched"]) contact.m_nsRemark = @"  local remark  ";
+    if ([userID isEqual:@"no-remark"]) contact.m_nsRemark = @" \n ";
+    if ([userID isEqual:@"friend"]) contact.m_nsRemark = @"  private remark ";
+    if ([userID isEqual:@"test@chatroom"]) contact.m_nsRemark = @" room remark  ";
     return contact;
 }
 - (CContact *)getSelfContact {
     CContact *contact = [CContact new];
     contact.m_nsUsrName = mismatchedSelfContact ? @"another-account" : @"self";
     contact.m_nsNickName = @"self public nickname";
+    contact.m_nsRemark = @"self remark should not replace own name";
     return contact;
 }
 @end
 
 @interface NativeRoom : CContact
 - (NSString *)getChatRoomMemberDisplayName:(CContact *)member;
+- (NSString *)getChatRoomMembrGroupNickName:(CContact *)member;
 @end
 @implementation NativeRoom
 - (NSString *)getChatRoomMemberDisplayName:(CContact *)member {
@@ -98,6 +107,16 @@ static BOOL mismatchedSelfContact;
     Check([member isKindOfClass:CContact.class]);
     displayNameRequests++;
     return [member getRemark];
+}
+- (NSString *)getChatRoomMembrGroupNickName:(CContact *)member {
+    Check([member isKindOfClass:CContact.class]);
+    groupAliasRequests++;
+    if (staleOnGroupAliasRead) epoch++;
+    if ([member.m_nsUsrName isEqual:@"self"] && [self.m_nsUsrName isEqual:@"test@chatroom"]) return @"own group name";
+    if ([member.m_nsUsrName isEqual:@"member"] || [member.m_nsUsrName isEqual:@"no-remark"]) {
+        return [NSString stringWithFormat:@"group name in %@", self.m_nsUsrName];
+    }
+    return @" \n ";
 }
 @end
 
@@ -110,7 +129,12 @@ static NSDictionary *NativeHostInfo(id receiver, SEL selector) {
 BOOL CSBackupIsReady(void) { return YES; }
 BOOL CSBackupAccountIsSuspended(void) { return NO; }
 NSUInteger CSBackupAccountEpoch(void) { return epoch; }
-id CSGroupChatRoomContact(NSString *roomID) { return [roomID hasSuffix:@"@chatroom"] ? [NativeRoom new] : nil; }
+id CSGroupChatRoomContact(NSString *roomID) {
+    if (![roomID hasSuffix:@"@chatroom"]) return nil;
+    NativeRoom *room = [NativeRoom new];
+    room.m_nsUsrName = mismatchedRoomContact ? @"other@chatroom" : roomID;
+    return room;
+}
 NSSet<NSString *> *CSGroupChatMemberIDs(NSString *roomID) { return [roomID hasSuffix:@"@chatroom"] ? [NSSet setWithArray:@[@"self", @"member"]] : nil; }
 
 @implementation CSMessageNativeEnvironment
@@ -136,6 +160,7 @@ BOOL CSMessageNativeSupports(id target, NSString *selector, NSString *result, NS
 }
 id CSMessageNativeInvoke(id receiver, NSString *selector, NSArray *arguments) {
     if ([selector isEqual:@"getChatRoomMemberDisplayName:"]) return [receiver getChatRoomMemberDisplayName:arguments.firstObject];
+    if ([selector isEqual:@"getChatRoomMembrGroupNickName:"]) return [receiver getChatRoomMembrGroupNickName:arguments.firstObject];
     if ([selector isEqual:@"getContactByName:"]) return [receiver getContactByName:arguments.firstObject];
     return [receiver valueForKey:selector];
 }
@@ -228,17 +253,35 @@ int main(void) {
         Check([bodies isEqualToDictionary:@{@8: @"能发我链接吗？"}]);
         NSDictionary *roster = [group currentRosterWithError:&error];
         Check(roster.count == 2 && [roster[@"member"] isEqual:@"member"] && !displayNameRequests);
-        Check([[group displayNameForUserID:@"member"] isEqual:@"nickname member"]);
-        Check([group displayNameForUserID:@"without-nickname"] == nil);
-        Check([group displayNameForUserID:@"missing"] == nil);
-        Check([group displayNameForUserID:@"invalid"] == nil);
-        Check([group displayNameForUserID:@"mismatched"] == nil);
-        Check([[reader displayNameForUserID:@"friend"] isEqual:@"nickname friend"]);
-        Check([[group conversationDisplayName] isEqual:@"nickname test@chatroom"]);
-        Check([[group displayNameForUserID:@"self"] isEqual:@"self public nickname"]);
+        Check([group displayNameForUserID:@"without-nickname" prefersRemark:NO] == nil);
+        Check([group displayNameForUserID:@"missing" prefersRemark:NO] == nil);
+        Check([group displayNameForUserID:@"invalid" prefersRemark:NO] == nil);
+        Check([group displayNameForUserID:@"mismatched" prefersRemark:NO] == nil);
+        Check([[reader displayNameForUserID:@"friend" prefersRemark:NO] isEqual:@"nickname friend"]);
+        Check([[reader displayNameForUserID:@"friend" prefersRemark:YES] isEqual:@"private remark"]);
+        Check([[reader displayNameForUserID:@"self" prefersRemark:YES] isEqual:@"self public nickname"]);
+        Check([[reader conversationDisplayNamePreferringRemark:NO] isEqual:@"nickname friend"]);
+        Check([[reader conversationDisplayNamePreferringRemark:YES] isEqual:@"private remark"]);
+        Check([[group conversationDisplayNamePreferringRemark:NO] isEqual:@"nickname test@chatroom"]);
+        Check([[group conversationDisplayNamePreferringRemark:YES] isEqual:@"room remark"]);
+        Check([[group displayNameForUserID:@"self" prefersRemark:NO] isEqual:@"own group name"]);
         mismatchedSelfContact = YES;
-        Check([group displayNameForUserID:@"self"] == nil);
+        Check([group displayNameForUserID:@"self" prefersRemark:NO] == nil);
         Check(displayNameRequests == 0);
+        Check([[group displayNameForUserID:@"member" prefersRemark:NO] isEqual:@"group name in test@chatroom"]);
+        NSUInteger requestedAliases = groupAliasRequests;
+        Check([[group displayNameForUserID:@"member" prefersRemark:YES] isEqual:@"local remark"]);
+        Check(groupAliasRequests == requestedAliases);
+        Check([[group displayNameForUserID:@"no-remark" prefersRemark:YES] isEqual:@"group name in test@chatroom"]);
+        Check([[group displayNameForUserID:@"no-alias" prefersRemark:YES] isEqual:@"nickname no-alias"]);
+        Check([group displayNameForUserID:@"mismatched" prefersRemark:YES] == nil);
+        mismatchedSelfContact = NO;
+        Check([[group displayNameForUserID:@"self" prefersRemark:YES] isEqual:@"own group name"]);
+        mismatchedRoomContact = YES;
+        requestedAliases = groupAliasRequests;
+        Check([[group displayNameForUserID:@"member" prefersRemark:NO] isEqual:@"nickname member"]);
+        Check(groupAliasRequests == requestedAliases && displayNameRequests == 0);
+        mismatchedRoomContact = NO;
 
         NSString *previousRoom = conversationID;
         conversationID = @"next@chatroom";
@@ -260,7 +303,17 @@ int main(void) {
         Check(records.count == 1 && records.firstObject.localID == 8);
         Check([bodies isEqualToDictionary:@{@8: @"当前群的正文"}]);
         Check(nextGroup.unresolvedRecordCount == 2);
-        Check([[nextGroup conversationDisplayName] isEqual:@"nickname next@chatroom"]);
+        Check([[nextGroup conversationDisplayNamePreferringRemark:YES] isEqual:@"nickname next@chatroom"]);
+        Check([[nextGroup displayNameForUserID:@"member" prefersRemark:NO] isEqual:@"group name in next@chatroom"]);
+        Check([[nextGroup displayNameForUserID:@"self" prefersRemark:NO] isEqual:@"self public nickname"]);
+
+        CSMessageStatisticsNativeReader *staleGroup = [[CSMessageStatisticsNativeReader alloc] initWithConversationID:conversationID
+            accountID:@"self" epoch:epoch startTimestamp:100 endTimestamp:103];
+        staleOnGroupAliasRead = YES;
+        Check([staleGroup displayNameForUserID:@"member" prefersRemark:NO] == nil);
+        Check(!staleGroup.isCurrent);
+        epoch--;
+        staleOnGroupAliasRead = NO;
 
         conversationID = previousRoom;
         expectedTime = 102;

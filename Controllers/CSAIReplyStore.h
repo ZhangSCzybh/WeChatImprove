@@ -15,6 +15,12 @@ FOUNDATION_EXPORT BOOL CSAIReplyValidateConfiguration(id configuration, NSError 
 FOUNDATION_EXPORT BOOL CSAIReplyValidateState(id state, NSString *account, NSError **error);
 FOUNDATION_EXPORT NSDictionary *CSAIReplyPortableState(NSDictionary *state);
 FOUNDATION_EXPORT NSString *CSAIConnectionIdentifier(NSDictionary *configuration);
+FOUNDATION_EXPORT NSArray<NSDictionary *> *CSAIModelProfiles(NSDictionary * _Nullable configuration);
+FOUNDATION_EXPORT NSString *CSAIModelTitle(NSDictionary *model);
+FOUNDATION_EXPORT BOOL CSAIModelHasConnection(NSDictionary * _Nullable model);
+FOUNDATION_EXPORT NSDictionary * _Nullable CSAIModelForSelection(NSDictionary * _Nullable configuration, NSString * _Nullable identifier);
+FOUNDATION_EXPORT NSDictionary * _Nullable CSAISelectedModel(NSDictionary * _Nullable configuration);
+FOUNDATION_EXPORT NSDictionary *CSAIConfigurationWithModels(NSDictionary *configuration, NSArray<NSDictionary *> *models, NSString * _Nullable selectedID);
 FOUNDATION_EXPORT NSError *CSAIError(NSInteger code, NSString *message);
 typedef void (^CSAIReplyStoreCompletion)(BOOL success, NSError * _Nullable error);
 /// Disk operations share one serial queue; getters only read an immutable snapshot.

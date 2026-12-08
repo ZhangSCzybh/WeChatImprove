@@ -37,16 +37,56 @@ NSString *CSAIConnectionIdentifier(NSDictionary *configuration) {
             [value appendFormat:@"%lu:%@",(unsigned long)part.length,part];
     return Digest(value);
 }
+static NSArray<NSString *> *ConnectionKeys(void) {
+    return @[@"endpoint", @"model", @"provider", @"imageEnabled", @"searchMode", @"thinkingEnabled",
+             @"credentialRevision", @"verifiedConnection", @"verifiedAt"];
+}
+NSArray<NSDictionary *> *CSAIModelProfiles(NSDictionary *configuration) {
+    NSArray *models = configuration[@"models"];
+    if (models) return models;
+    if (![configuration[@"endpoint"] length] && ![configuration[@"model"] length] &&
+        ![configuration[@"credentialRevision"] length]) return @[];
+
+    NSMutableDictionary *legacy = [@{@"id": @"legacy",
+        @"name": [configuration[@"model"] length] ? configuration[@"model"] : @"已有模型"} mutableCopy];
+    NSDictionary *defaults = CSAIReplyDefaultConfiguration();
+    for (NSString *key in ConnectionKeys()) legacy[key] = configuration[key] ?: defaults[key];
+    legacy[@"legacySelection"] = CSAIConnectionIdentifier(legacy);
+    return @[[legacy copy]];
+}
+NSString *CSAIModelTitle(NSDictionary *model) {
+    return [model[@"name"] length] ? model[@"name"] : model[@"model"];
+}
+BOOL CSAIModelHasConnection(NSDictionary *model) {
+    return [model[@"endpoint"] length] && [model[@"model"] length] && [model[@"credentialRevision"] length];
+}
+NSDictionary *CSAIModelForSelection(NSDictionary *configuration, NSString *identifier) {
+    if (!identifier.length) return nil;
+    for (NSDictionary *model in CSAIModelProfiles(configuration))
+        if ([identifier isEqualToString:model[@"id"]] || [identifier isEqualToString:model[@"legacySelection"]])
+            return model;
+    return nil;
+}
+NSDictionary *CSAISelectedModel(NSDictionary *configuration) {
+    return CSAIModelForSelection(configuration, configuration[@"models"] ? configuration[@"selectedModel"] : @"legacy");
+}
+NSDictionary *CSAIConfigurationWithModels(NSDictionary *configuration, NSArray<NSDictionary *> *models, NSString *selectedID) {
+    NSMutableDictionary *updated = [configuration mutableCopy];
+    updated[@"models"] = models;
+    updated[@"selectedModel"] = selectedID ?: @"";
+    NSDictionary *selected = CSAISelectedModel(updated);
+    NSDictionary *defaults = CSAIReplyDefaultConfiguration();
+    for (NSString *key in ConnectionKeys()) updated[key] = selected[key] ?: defaults[key];
+    return [updated copy];
+}
 BOOL CSAIValidateEndpoint(NSString *endpoint, NSError **error) {
     if(!String(endpoint,1,8192) || ![endpoint isEqualToString:[endpoint stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]]) return Fail(error,@"请输入完整 HTTPS 请求地址");
     NSURLComponents *parts=[NSURLComponents componentsWithString:endpoint];
     if(![parts.scheme.lowercaseString isEqualToString:@"https"] || !parts.host.length || parts.user || parts.password || parts.fragment || !parts.URL || (parts.port && (parts.port.integerValue<1 || parts.port.integerValue>65535))) return Fail(error,@"请输入完整 HTTPS 请求地址，且不含账号或片段");
     return YES;
 }
-BOOL CSAIReplyValidateConfiguration(id configuration, NSError **error) {
-    if(![configuration isKindOfClass:NSDictionary.class]) return Fail(error,@"AI 配置格式无效");
-    NSDictionary *c=configuration;
-    if(!OnlyKeys(c,@[@"enabled",@"backgroundFallback",@"endpoint",@"model",@"credentialRevision",@"verifiedConnection",@"verifiedAt",@"provider",@"imageEnabled",@"searchMode",@"thinkingEnabled",@"presets",@"defaultPreset",@"conversations"]) || !IsBoolean(c[@"enabled"]) || (c[@"backgroundFallback"] && !IsStrictBoolean(c[@"backgroundFallback"])) || !String(c[@"endpoint"],0,8192) || !String(c[@"model"],0,200)) return Fail(error,@"AI 配置字段无效");
+static BOOL ValidateConnection(NSDictionary *c, NSError **error) {
+    if (!String(c[@"endpoint"],0,8192) || !String(c[@"model"],0,200)) return Fail(error,@"模型连接字段无效");
     if((c[@"provider"] && (!String(c[@"provider"],1,30) || ![@[@"openai-compatible",@"bailian"] containsObject:c[@"provider"]])) ||
        (c[@"imageEnabled"] && !IsBoolean(c[@"imageEnabled"])) || (c[@"thinkingEnabled"] && !IsBoolean(c[@"thinkingEnabled"])) ||
        (c[@"searchMode"] && (!String(c[@"searchMode"],1,10) || ![@[@"off",@"auto",@"always"] containsObject:c[@"searchMode"]]))) return Fail(error,@"模型能力配置无效");
@@ -56,6 +96,37 @@ BOOL CSAIReplyValidateConfiguration(id configuration, NSError **error) {
     if(c[@"credentialRevision"] && !String(c[@"credentialRevision"],0,200)) return Fail(error,@"凭据版本无效");
     if(c[@"verifiedConnection"] && !String(c[@"verifiedConnection"],0,200)) return Fail(error,@"验证状态无效");
     if(c[@"verifiedAt"] && ![c[@"verifiedAt"] isKindOfClass:NSDate.class]) return Fail(error,@"验证时间无效");
+    return YES;
+}
+BOOL CSAIReplyValidateConfiguration(id configuration, NSError **error) {
+    if(![configuration isKindOfClass:NSDictionary.class]) return Fail(error,@"AI 配置格式无效");
+    NSDictionary *c=configuration;
+    if(!OnlyKeys(c,@[@"enabled",@"backgroundFallback",@"endpoint",@"model",@"credentialRevision",@"verifiedConnection",@"verifiedAt",@"provider",@"imageEnabled",@"searchMode",@"thinkingEnabled",@"presets",@"defaultPreset",@"conversations",@"models",@"selectedModel"]) || !IsBoolean(c[@"enabled"]) || (c[@"backgroundFallback"] && !IsStrictBoolean(c[@"backgroundFallback"]))) return Fail(error,@"AI 配置字段无效");
+    if (!ValidateConnection(c, error)) return NO;
+    if (c[@"models"] || c[@"selectedModel"]) {
+        NSArray *models = c[@"models"];
+        if (![models isKindOfClass:NSArray.class] || models.count > 100 ||
+            !String(c[@"selectedModel"], 0, 200)) return Fail(error, @"模型列表无效");
+        NSArray *keys = [ConnectionKeys() arrayByAddingObjectsFromArray:@[@"id", @"name", @"legacySelection"]];
+        NSMutableSet *modelIDs = [NSMutableSet set];
+        for (id model in models) {
+            if (![model isKindOfClass:NSDictionary.class] || !OnlyKeys(model, keys) ||
+                !String(model[@"id"], 1, 200) || !String(model[@"name"], 1, 200) ||
+                [modelIDs containsObject:model[@"id"]] ||
+                (model[@"legacySelection"] && (![model[@"id"] isEqual:@"legacy"] || !String(model[@"legacySelection"], 64, 64))))
+                return Fail(error, @"模型配置无效");
+            if (!ValidateConnection(model, error)) return NO;
+            [modelIDs addObject:model[@"id"]];
+        }
+        if ([c[@"selectedModel"] length] && ![modelIDs containsObject:c[@"selectedModel"]])
+            return Fail(error, @"所选模型不存在");
+        NSDictionary *projected = CSAIConfigurationWithModels(c, models, c[@"selectedModel"]);
+        for (NSString *key in ConnectionKeys()) {
+            if (c[key] == projected[key] || [c[key] isEqual:projected[key]]) continue;
+            if (!c[key] && [@[@"credentialRevision", @"verifiedConnection"] containsObject:key] && ![projected[key] length]) continue;
+            return Fail(error, @"所选模型与连接配置不一致");
+        }
+    }
     NSArray *presets=c[@"presets"]; if(![presets isKindOfClass:NSArray.class] || presets.count<1 || presets.count>50) return Fail(error,@"回复预设数量无效");
     NSMutableSet *ids=[NSMutableSet set];
     for(id p in presets) { if(![p isKindOfClass:NSDictionary.class] || !OnlyKeys(p,@[@"id",@"name",@"prompt"]) || !String(p[@"id"],1,200) || !String(p[@"name"],1,60) || !String(p[@"prompt"],1,12000) || [ids containsObject:p[@"id"]]) return Fail(error,@"回复预设无效"); [ids addObject:p[@"id"]]; }
@@ -80,6 +151,16 @@ BOOL CSAIReplyValidateState(id state, NSString *account, NSError **error) {
 NSDictionary *CSAIReplyPortableState(NSDictionary *state) {
     NSMutableDictionary *c=[NSMutableDictionary dictionary]; NSDictionary *source=state[@"configuration"]?:CSAIReplyDefaultConfiguration();
     for(NSString *key in @[@"enabled",@"backgroundFallback",@"endpoint",@"model",@"provider",@"imageEnabled",@"searchMode",@"thinkingEnabled",@"presets",@"defaultPreset",@"conversations"]) if(source[key]) c[key]=source[key];
+    if (source[@"models"]) {
+        NSMutableArray *portableModels = [NSMutableArray array];
+        for (NSDictionary *model in CSAIModelProfiles(source)) {
+            NSMutableDictionary *portable = [model mutableCopy];
+            [portable removeObjectsForKeys:@[@"credentialRevision", @"verifiedConnection", @"verifiedAt", @"legacySelection"]];
+            [portableModels addObject:[portable copy]];
+        }
+        c[@"models"] = [portableModels copy];
+        c[@"selectedModel"] = source[@"selectedModel"];
+    }
     return @{@"schema":@1,@"account":state[@"account"]?:@"",@"configuration":c};
 }
 static NSDictionary *NewState(NSString *account) { return @{@"schema":@1,@"account":account,@"configuration":CSAIReplyDefaultConfiguration(),@"handled":@{},@"history":@[]}; }

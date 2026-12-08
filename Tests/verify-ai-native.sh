@@ -8,6 +8,10 @@ import sys
 from pathlib import Path
 source=Path('Controllers/CSMessageNativeActionAdapter.m').read_text().split('@interface NSObject (CSNativeAppPath)',1)[0]
 Path(sys.argv[1],'AINativeDispatchUnderTest.m').write_text(source)
+source=Path('Controllers/CSAIReplySettingsViewController.m').read_text()
+start=source.index('void CSAIPresentModelPicker(')
+end=source.index('static CSSettingItem *AIRow(',start)
+Path(sys.argv[1],'AIModelPickerUnderTest.h').write_text(source[start:end])
 PY
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations \
  -ITests/AIDetailUIKit -IControllers -I"$test_dir" -framework Foundation \
