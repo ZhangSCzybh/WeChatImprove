@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSNotificationName const CSGroupTabBadgeSourceDidRefreshNotification;
 // END Chat tab badge decision
 @interface CSGroupListAdapter : NSObject
+@property (nonatomic, readonly) BOOL sessionLayoutHeld;
 @property (nonatomic, weak, readonly) UITableView *table;
 @property (nonatomic, readonly, getter=isActive) BOOL active;
 @property (nonatomic, readonly) BOOL publishing;

@@ -1,5 +1,6 @@
 #import "CSListCornerRadiusSettingsViewController.h"
 #import <UIKit/UIKit.h>
+#import <math.h>
 #import "CSSettingTableViewCell.h"
 
 #import "CSListCornerConfiguration.h"
@@ -60,7 +61,8 @@
 @property (nonatomic, strong) UIColor *topSessionTopMarginBgColor;
 @property (nonatomic, strong) UIColor *normalSessionTopMarginBgColor;
 
-@property (nonatomic, assign) NSInteger currentColorType;
+@property (nonatomic) CSListCornerColorRole currentColorRole;
+@property (nonatomic) UIUserInterfaceStyle currentColorStyle;
 
 @end
 
@@ -89,9 +91,7 @@
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     if (!self.isViewLoaded || previousTraitCollection.userInterfaceStyle==self.traitCollection.userInterfaceStyle) return;
-    [self loadCurrentSettings];
-    [self setupData];
-    [self.tableView reloadData];
+    [self reloadAppearanceSettings];
 }
 
 - (void)loadCurrentSettings {
@@ -112,34 +112,6 @@
     self.normalSessionTopMarginBgColorPreview.previewColor = self.normalSessionTopMarginBgColor;
 }
 
-- (void)saveColor:(UIColor *)color
-          redKey:(NSString *)redKey
-        greenKey:(NSString *)greenKey
-         blueKey:(NSString *)blueKey
-        alphaKey:(NSString *)alphaKey {
-    [[CSListCornerConfiguration sharedConfiguration] saveColor:color redKey:redKey greenKey:greenKey blueKey:blueKey alphaKey:alphaKey];
-}
-
-- (void)showRestartAlert {
-    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"提示"
-                                                                           message:@"列表圆角设置已保存，需要重启微信才能生效。"
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-
-    UIAlertAction *laterAction = [UIAlertAction actionWithTitle:@"稍后重启"
-                                                         style:UIAlertActionStyleDefault
-                                                       handler:nil];
-    [alertController addAction:laterAction];
-
-    UIAlertAction *restartAction = [UIAlertAction actionWithTitle:@"立即重启"
-                                                           style:UIAlertActionStyleDestructive
-                                                         handler:^(UIAlertAction * _Nonnull action) {
-        exit(0);
-    }];
-    [alertController addAction:restartAction];
-
-    [self presentViewController:alertController animated:YES completion:nil];
-}
-
 - (void)setupData {
     __weak typeof(self) weakSelf = self;
 
@@ -150,71 +122,68 @@
                                                      valueChangedBlock:^(BOOL isOn) {
         [[CSListCornerConfiguration sharedConfiguration] saveEnabled:isOn];
         [weakSelf refreshStylePreview];
-        [weakSelf showRestartAlert];
     }];
 
-    NSString *radiusDetail = [NSString stringWithFormat:@"%.0f", self.cornerRadius];
+    NSString *radiusDetail = [NSString stringWithFormat:@"%g", self.cornerRadius];
     self.cornerRadiusItem = [CSSettingItem itemWithTitle:@"圆角半径大小"
                                                iconName:@"slider.horizontal.3"
                                               iconColor:[UIColor systemOrangeColor]
                                                 detail:radiusDetail];
 
     self.cornerRadiusItem.actionBlock = ^{
-        [weakSelf showCornerRadiusPicker];
+        [weakSelf showNumberPickerForKey:kListCornerRadiusKey title:@"圆角半径" currentValue:weakSelf.cornerRadius];
     };
 
-    NSString *leftMarginDetail = [NSString stringWithFormat:@"%.0f", self.leftMargin];
+    NSString *leftMarginDetail = [NSString stringWithFormat:@"%g", self.leftMargin];
     self.leftMarginItem = [CSSettingItem itemWithTitle:@"距离左侧边距"
                                              iconName:@"arrow.left.to.line"
                                             iconColor:[UIColor systemBlueColor]
                                               detail:leftMarginDetail];
     self.leftMarginItem.actionBlock = ^{
-        [weakSelf showLeftMarginPicker];
+        [weakSelf showNumberPickerForKey:kListLeftMarginKey title:@"左边距" currentValue:weakSelf.leftMargin];
     };
 
-    NSString *rightMarginDetail = [NSString stringWithFormat:@"%.0f", self.rightMargin];
+    NSString *rightMarginDetail = [NSString stringWithFormat:@"%g", self.rightMargin];
     self.rightMarginItem = [CSSettingItem itemWithTitle:@"距离右侧边距"
                                               iconName:@"arrow.right.to.line"
                                              iconColor:[UIColor systemBlueColor]
                                                detail:rightMarginDetail];
     self.rightMarginItem.actionBlock = ^{
-        [weakSelf showRightMarginPicker];
+        [weakSelf showNumberPickerForKey:kListRightMarginKey title:@"右边距" currentValue:weakSelf.rightMargin];
     };
 
-    NSString *topSessionTopMarginDetail = [NSString stringWithFormat:@"%.0f", self.topSessionTopMargin];
+    NSString *topSessionTopMarginDetail = [NSString stringWithFormat:@"%g", self.topSessionTopMargin];
     self.topSessionTopMarginItem = [CSSettingItem itemWithTitle:@"置顶会话距离"
                                                       iconName:@"arrow.up.to.line"
                                                      iconColor:[UIColor systemPurpleColor]
                                                        detail:topSessionTopMarginDetail];
     self.topSessionTopMarginItem.actionBlock = ^{
-        [weakSelf showTopSessionTopMarginPicker];
+        [weakSelf showNumberPickerForKey:kListTopSessionTopMarginKey title:@"置顶会话上方间距" currentValue:weakSelf.topSessionTopMargin];
     };
 
-    NSString *normalSessionTopMarginDetail = [NSString stringWithFormat:@"%.0f", self.normalSessionTopMargin];
+    NSString *normalSessionTopMarginDetail = [NSString stringWithFormat:@"%g", self.normalSessionTopMargin];
     self.normalSessionTopMarginItem = [CSSettingItem itemWithTitle:@"普通会话距离"
                                                          iconName:@"arrow.up.to.line.compact"
                                                         iconColor:[UIColor systemTealColor]
                                                           detail:normalSessionTopMarginDetail];
     self.normalSessionTopMarginItem.actionBlock = ^{
-        [weakSelf showNormalSessionTopMarginPicker];
+        [weakSelf showNumberPickerForKey:kListNormalSessionTopMarginKey title:@"普通会话上方间距" currentValue:weakSelf.normalSessionTopMargin];
     };
 
-    self.topSessionTopMarginBgColorItem = [CSSettingItem itemWithTitle:@"置顶会话颜色"
+    self.topSessionTopMarginBgColorItem = [CSSettingItem itemWithTitle:@"置顶间距背景色"
                                                              iconName:@"paintbrush.fill"
                                                             iconColor:[UIColor systemPinkColor]
                                                               detail:@""];
     self.topSessionTopMarginBgColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 2;
-        [weakSelf showColorPickerWithTitle:@"置顶会话顶部距离背景色" currentColor:weakSelf.topSessionTopMarginBgColor];
+        [weakSelf showColorPickerForRole:CSListCornerColorPinnedGap style:weakSelf.traitCollection.userInterfaceStyle];
     };
 
-    self.normalSessionTopMarginBgColorItem = [CSSettingItem itemWithTitle:@"普通会话颜色"
+    self.normalSessionTopMarginBgColorItem = [CSSettingItem itemWithTitle:@"普通间距背景色"
                                                                iconName:@"paintbrush.fill"
                                                               iconColor:[UIColor systemCyanColor]
                                                                 detail:@""];
     self.normalSessionTopMarginBgColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 3;
-        [weakSelf showColorPickerWithTitle:@"普通会话顶部距离背景色" currentColor:weakSelf.normalSessionTopMarginBgColor];
+        [weakSelf showColorPickerForRole:CSListCornerColorNormalGap style:weakSelf.traitCollection.userInterfaceStyle];
     };
 
     self.lightModeBgColorItem = [CSSettingItem itemWithTitle:@"浅色模式背景"
@@ -222,8 +191,7 @@
                                                   iconColor:[UIColor systemGrayColor]
                                                     detail:@""];
     self.lightModeBgColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 0;
-        [weakSelf showColorPickerWithTitle:@"浅色模式 - 背景色" currentColor:weakSelf.lightModeBgColor];
+        [weakSelf showColorPickerForRole:CSListCornerColorCard style:UIUserInterfaceStyleLight];
     };
 
     self.darkModeBgColorItem = [CSSettingItem itemWithTitle:@"深色模式背景"
@@ -231,8 +199,7 @@
                                                  iconColor:[UIColor systemGrayColor]
                                                    detail:@""];
     self.darkModeBgColorItem.actionBlock = ^{
-        weakSelf.currentColorType = 1;
-        [weakSelf showColorPickerWithTitle:@"深色模式 - 背景色" currentColor:weakSelf.darkModeBgColor];
+        [weakSelf showColorPickerForRole:CSListCornerColorCard style:UIUserInterfaceStyleDark];
     };
 
     CSSettingItem *resetItem = [CSSettingItem itemWithTitle:@"重置默认设置"
@@ -281,7 +248,7 @@
     CSSettingItem *item = self.sections[indexPath.section].items[indexPath.row];
     if (item==self.previewItem) {
         CSSettingsPreviewCell *cell=[tableView dequeueReusableCellWithIdentifier:CSSettingsPreviewCell.reuseIdentifier forIndexPath:indexPath];
-        [cell configureWithPreview:self.stylePreview caption:@"示例会话 · 修改后更新预览，关闭功能仍可配置"];
+        [cell configureWithPreview:self.stylePreview caption:@"示例会话 · 预览启用后的样式"];
         return cell;
     }
     CSSettingTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:[CSSettingTableViewCell reuseIdentifier] forIndexPath:indexPath];
@@ -306,8 +273,8 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     NSString *header=self.sections[section].header;
-    if ([header isEqualToString:@"功能开关"]) return @"开启后为微信、通讯录、发现和“我”页面的列表应用圆角，重启微信后生效。";
-    if ([header isEqualToString:@"会话间距与颜色"]) return @"分别调整置顶与普通会话上方的距离和背景色；距离背景色默认透明，浅色与深色分别保存。";
+    if ([header isEqualToString:@"功能开关"]) return @"返回微信、通讯录、发现或“我”的主列表可查看当前样式。";
+    if ([header isEqualToString:@"会话间距与颜色"]) return @"置顶和普通会话的间距可分别设置，浅色与深色各自保存背景色。使用旧分组模式时，若间距尚未更新，请重新打开微信。";
     if ([header isEqualToString:@"列表背景"]) return @"列表卡片随系统外观使用对应颜色，支持自定义透明度。";
     if ([header isEqualToString:@"重置设置"]) return @"恢复默认的圆角、边距和颜色设置。";
     return nil;
@@ -326,409 +293,75 @@
     }
 }
 
-#pragma mark - Corner Radius Picker
+#pragma mark - Appearance Editing
 
-- (void)showCornerRadiusPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"圆角半径"
-                                                                   message:@"请输入圆角半径（范围: 5-30）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = [NSString stringWithFormat:@"当前: %.0f", self.cornerRadius];
-        textField.text = [NSString stringWithFormat:@"%.0f", self.cornerRadius];
-    }];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDefault
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-        UITextField *textField = alert.textFields.firstObject;
-        NSString *inputText = textField.text;
-
-        CGFloat radiusValue = [inputText floatValue];
-
-        if (radiusValue < 5) {
-            radiusValue = 5;
-        } else if (radiusValue > 30) {
-            radiusValue = 30;
-        }
-
-        self.cornerRadius = radiusValue;
-
-            [[CSListCornerConfiguration sharedConfiguration] saveNumber:radiusValue forKey:kListCornerRadiusKey];
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:confirmAction];
-    [alert addAction:cancelAction];
-
-    [self presentViewController:alert animated:YES completion:nil];
+- (void)reloadAppearanceSettings {
+    [self loadCurrentSettings];
+    [self setupData];
+    [self.tableView reloadData];
 }
 
-#pragma mark - Left Margin Picker
-
-- (void)showLeftMarginPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"左边距"
-                                                                   message:@"请输入左边距（范围: 1-30）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = [NSString stringWithFormat:@"当前: %.0f", self.leftMargin];
-        textField.text = [NSString stringWithFormat:@"%.0f", self.leftMargin];
+- (void)showNumberPickerForKey:(NSString *)key title:(NSString *)title currentValue:(CGFloat)currentValue {
+    NSRange range = CSListCornerNumberRange(key);
+    NSString *message = [NSString stringWithFormat:@"可输入 %lu–%lu 点。", (unsigned long)range.location, (unsigned long)NSMaxRange(range)];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        field.text = [NSString stringWithFormat:@"%g", currentValue];
     }];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDefault
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-        UITextField *textField = alert.textFields.firstObject;
-        NSString *inputText = textField.text;
-
-        CGFloat marginValue = [inputText floatValue];
-
-        if (marginValue < 1) {
-            marginValue = 1;
-        } else if (marginValue > 30) {
-            marginValue = 30;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        NSString *text = weakAlert.textFields.firstObject.text ?: @"";
+        NSScanner *scanner = [NSScanner scannerWithString:[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+        double value;
+        if ([scanner scanDouble:&value] && scanner.isAtEnd && isfinite(value)) {
+            [CSListCornerConfiguration.sharedConfiguration saveNumber:value forKey:key];
         }
-
-        self.leftMargin = marginValue;
-
-            [[CSListCornerConfiguration sharedConfiguration] saveNumber:marginValue forKey:kListLeftMarginKey];
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:confirmAction];
-    [alert addAction:cancelAction];
-
+        [weakSelf reloadAppearanceSettings];
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-
-#pragma mark - Right Margin Picker
-
-- (void)showRightMarginPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"右边距"
-                                                                   message:@"请输入右边距（范围: 1-30）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = [NSString stringWithFormat:@"当前: %.0f", self.rightMargin];
-        textField.text = [NSString stringWithFormat:@"%.0f", self.rightMargin];
-    }];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDefault
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-        UITextField *textField = alert.textFields.firstObject;
-        NSString *inputText = textField.text;
-
-        CGFloat marginValue = [inputText floatValue];
-
-        if (marginValue < 1) {
-            marginValue = 1;
-        } else if (marginValue > 30) {
-            marginValue = 30;
-        }
-
-        self.rightMargin = marginValue;
-
-            [[CSListCornerConfiguration sharedConfiguration] saveNumber:marginValue forKey:kListRightMarginKey];
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:confirmAction];
-    [alert addAction:cancelAction];
-
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-#pragma mark - Top Session Top Margin Picker
-
-- (void)showTopSessionTopMarginPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"置顶会话顶部距离"
-                                                                   message:@"请输入置顶会话距离顶部的距离（范围: 0-50）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = [NSString stringWithFormat:@"当前: %.0f", self.topSessionTopMargin];
-        textField.text = [NSString stringWithFormat:@"%.0f", self.topSessionTopMargin];
-    }];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDefault
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-        UITextField *textField = alert.textFields.firstObject;
-        NSString *inputText = textField.text;
-
-        CGFloat marginValue = [inputText floatValue];
-
-        if (marginValue < 0) {
-            marginValue = 0;
-        } else if (marginValue > 50) {
-            marginValue = 50;
-        }
-
-        self.topSessionTopMargin = marginValue;
-
-            [[CSListCornerConfiguration sharedConfiguration] saveNumber:marginValue forKey:kListTopSessionTopMarginKey];
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:confirmAction];
-    [alert addAction:cancelAction];
-
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-#pragma mark - Normal Session Top Margin Picker
-
-- (void)showNormalSessionTopMarginPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"普通会话顶部距离"
-                                                                   message:@"请输入普通会话距离置顶会话的距离（范围: 0-50）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        textField.keyboardType = UIKeyboardTypeNumberPad;
-        textField.placeholder = [NSString stringWithFormat:@"当前: %.0f", self.normalSessionTopMargin];
-        textField.text = [NSString stringWithFormat:@"%.0f", self.normalSessionTopMargin];
-    }];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDefault
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-        UITextField *textField = alert.textFields.firstObject;
-        NSString *inputText = textField.text;
-
-        CGFloat marginValue = [inputText floatValue];
-
-        if (marginValue < 0) {
-            marginValue = 0;
-        } else if (marginValue > 50) {
-            marginValue = 50;
-        }
-
-        self.normalSessionTopMargin = marginValue;
-
-            [[CSListCornerConfiguration sharedConfiguration] saveNumber:marginValue forKey:kListNormalSessionTopMarginKey];
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:confirmAction];
-    [alert addAction:cancelAction];
-
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-#pragma mark - Reset to Default Settings
 
 - (void)resetToDefaultSettings {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"重置默认设置"
-                                                                   message:@"确定要恢复默认的圆角、边距和颜色设置吗？"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-
-    UIAlertAction *confirmAction = [UIAlertAction actionWithTitle:@"确定"
-                                                            style:UIAlertActionStyleDestructive
-                                                          handler:^(UIAlertAction * _Nonnull action) {
-
-        [[CSListCornerConfiguration sharedConfiguration] saveNumber:kDefaultCornerRadius forKey:kListCornerRadiusKey];
-        self.cornerRadius = kDefaultCornerRadius;
-
-        [[CSListCornerConfiguration sharedConfiguration] saveNumber:kDefaultLeftMargin forKey:kListLeftMarginKey];
-        self.leftMargin = kDefaultLeftMargin;
-
-        [[CSListCornerConfiguration sharedConfiguration] saveNumber:kDefaultRightMargin forKey:kListRightMarginKey];
-        self.rightMargin = kDefaultRightMargin;
-
-        [[CSListCornerConfiguration sharedConfiguration] saveNumber:kDefaultTopSessionTopMargin forKey:kListTopSessionTopMarginKey];
-        self.topSessionTopMargin = kDefaultTopSessionTopMargin;
-
-        [[CSListCornerConfiguration sharedConfiguration] saveNumber:kDefaultNormalSessionTopMargin forKey:kListNormalSessionTopMarginKey];
-        self.normalSessionTopMargin = kDefaultNormalSessionTopMargin;
-
-        UIColor *defaultLightBgColor = [UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:1.0];
-        UIColor *defaultDarkBgColor = [UIColor colorWithRed:0.11 green:0.11 blue:0.12 alpha:1.0];
-
-        [self saveColor:defaultLightBgColor
-                redKey:kListLightModeBgColorRedKey
-              greenKey:kListLightModeBgColorGreenKey
-               blueKey:kListLightModeBgColorBlueKey
-              alphaKey:kListLightModeBgColorAlphaKey];
-
-        [self saveColor:defaultDarkBgColor
-                redKey:kListDarkModeBgColorRedKey
-              greenKey:kListDarkModeBgColorGreenKey
-               blueKey:kListDarkModeBgColorBlueKey
-              alphaKey:kListDarkModeBgColorAlphaKey];
-
-
-        self.lightModeBgColor = defaultLightBgColor;
-        self.darkModeBgColor = defaultDarkBgColor;
-
-        self.lightModeBgColorPreview.previewColor = defaultLightBgColor;
-        self.darkModeBgColorPreview.previewColor = defaultDarkBgColor;
-
-
-        [self setupData];
-        [self.tableView reloadData];
-
-        [self showRestartAlert];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"取消"
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil];
-
-    [alert addAction:cancelAction];
-    [alert addAction:confirmAction];
-
+        message:@"确定要恢复默认的圆角、边距和颜色设置吗？" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        [CSListCornerConfiguration.sharedConfiguration resetAppearance];
+        [weakSelf reloadAppearanceSettings];
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-#pragma mark - Color Picker
-
-- (void)showColorPickerWithTitle:(NSString *)title currentColor:(UIColor *)currentColor {
-    UIColorPickerViewController *colorPicker = [[UIColorPickerViewController alloc] init];
-    colorPicker.delegate = self;
-    colorPicker.selectedColor = currentColor;
-    colorPicker.title = title;
-    colorPicker.supportsAlpha = YES;
-    [self presentViewController:colorPicker animated:YES completion:nil];
+- (ListColorPreviewView *)colorSwatchForRole:(CSListCornerColorRole)role style:(UIUserInterfaceStyle)style {
+    if (role == CSListCornerColorPinnedGap) return self.topSessionTopMarginBgColorPreview;
+    if (role == CSListCornerColorNormalGap) return self.normalSessionTopMarginBgColorPreview;
+    return style == UIUserInterfaceStyleDark ? self.darkModeBgColorPreview : self.lightModeBgColorPreview;
 }
 
-#pragma mark - UIColorPickerViewControllerDelegate
-
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController {
-    UIColor *selectedColor = viewController.selectedColor;
-
-    BOOL isDarkMode = [UITraitCollection currentTraitCollection].userInterfaceStyle == UIUserInterfaceStyleDark;
-
-    switch (self.currentColorType) {
-        case 0:
-            self.lightModeBgColor = selectedColor;
-            self.lightModeBgColorPreview.previewColor = selectedColor;
-            [self saveColor:selectedColor
-                    redKey:kListLightModeBgColorRedKey
-                  greenKey:kListLightModeBgColorGreenKey
-                   blueKey:kListLightModeBgColorBlueKey
-                  alphaKey:kListLightModeBgColorAlphaKey];
-            break;
-        case 1:
-            self.darkModeBgColor = selectedColor;
-            self.darkModeBgColorPreview.previewColor = selectedColor;
-            [self saveColor:selectedColor
-                    redKey:kListDarkModeBgColorRedKey
-                  greenKey:kListDarkModeBgColorGreenKey
-                   blueKey:kListDarkModeBgColorBlueKey
-                  alphaKey:kListDarkModeBgColorAlphaKey];
-            break;
-        case 2:
-            self.topSessionTopMarginBgColor = selectedColor;
-            self.topSessionTopMarginBgColorPreview.previewColor = selectedColor;
-            if (isDarkMode) {
-                [self saveColor:selectedColor
-                        redKey:kTopSessionTopMarginDarkBgColorRedKey
-                      greenKey:kTopSessionTopMarginDarkBgColorGreenKey
-                       blueKey:kTopSessionTopMarginDarkBgColorBlueKey
-                      alphaKey:kTopSessionTopMarginDarkBgColorAlphaKey];
-            } else {
-                [self saveColor:selectedColor
-                        redKey:kTopSessionTopMarginLightBgColorRedKey
-                      greenKey:kTopSessionTopMarginLightBgColorGreenKey
-                       blueKey:kTopSessionTopMarginLightBgColorBlueKey
-                      alphaKey:kTopSessionTopMarginLightBgColorAlphaKey];
-            }
-            break;
-        case 3:
-            self.normalSessionTopMarginBgColor = selectedColor;
-            self.normalSessionTopMarginBgColorPreview.previewColor = selectedColor;
-            if (isDarkMode) {
-                [self saveColor:selectedColor
-                        redKey:kNormalSessionTopMarginDarkBgColorRedKey
-                      greenKey:kNormalSessionTopMarginDarkBgColorGreenKey
-                       blueKey:kNormalSessionTopMarginDarkBgColorBlueKey
-                      alphaKey:kNormalSessionTopMarginDarkBgColorAlphaKey];
-            } else {
-                [self saveColor:selectedColor
-                        redKey:kNormalSessionTopMarginLightBgColorRedKey
-                      greenKey:kNormalSessionTopMarginLightBgColorGreenKey
-                       blueKey:kNormalSessionTopMarginLightBgColorBlueKey
-                      alphaKey:kNormalSessionTopMarginLightBgColorAlphaKey];
-            }
-            break;
-    }
-
-
-    [self refreshStylePreview];
-    [self.tableView reloadData];
-
-    [self showRestartAlert];
+- (void)showColorPickerForRole:(CSListCornerColorRole)role style:(UIUserInterfaceStyle)style {
+    self.currentColorRole = role;
+    self.currentColorStyle = style == UIUserInterfaceStyleDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    UIColorPickerViewController *picker = [UIColorPickerViewController new];
+    picker.delegate = self;
+    picker.selectedColor = [self colorSwatchForRole:role style:self.currentColorStyle].previewColor;
+    picker.supportsAlpha = YES;
+    [self.stylePreview previewColor:picker.selectedColor role:role style:self.currentColorStyle];
+    [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
-    UIColor *selectedColor = viewController.selectedColor;
-    [self.stylePreview previewColor:selectedColor component:self.currentColorType style:self.traitCollection.userInterfaceStyle];
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker {
+    [CSListCornerConfiguration.sharedConfiguration saveColor:picker.selectedColor forRole:self.currentColorRole style:self.currentColorStyle];
+    [self reloadAppearanceSettings];
+}
 
-    switch (self.currentColorType) {
-        case 0:
-            self.lightModeBgColorPreview.previewColor = selectedColor;
-            break;
-        case 1:
-            self.darkModeBgColorPreview.previewColor = selectedColor;
-            break;
-        case 2:
-            self.topSessionTopMarginBgColorPreview.previewColor = selectedColor;
-            break;
-        case 3:
-            self.normalSessionTopMarginBgColorPreview.previewColor = selectedColor;
-            break;
-    }
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker {
+    UIColor *color = picker.selectedColor;
+    [self.stylePreview previewColor:color role:self.currentColorRole style:self.currentColorStyle];
+    [self colorSwatchForRole:self.currentColorRole style:self.currentColorStyle].previewColor = color;
 }
 
 @end

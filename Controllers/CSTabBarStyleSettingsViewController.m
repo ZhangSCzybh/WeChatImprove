@@ -427,7 +427,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [self updateSelectedIconColorDetail];
     self.selectedIconColorItem.actionBlock=^{
         UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"选中图标颜色"
-            message:@"仅修改原生图标的选中颜色。已上传的图标（含普通图标回退）保持图片原色；原生默认随微信浅色和深色外观变化。" preferredStyle:UIAlertControllerStyleActionSheet];
+            message:@"仅修改原生图标的选中颜色；上传图片保留原色，原生默认随微信外观变化。" preferredStyle:UIAlertControllerStyleActionSheet];
         [alert addAction:[UIAlertAction actionWithTitle:@"自定义颜色" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             [weakSelf showSelectedIconColorPicker];
         }]];
@@ -598,7 +598,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
                                                detail:clickOptions[currentClickOption==NSNotFound ? 0 : currentClickOption]];
     self.clickEffectItem.actionBlock = ^{
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"切换点击特效"
-            message:@"选择液态玻璃与胶囊后，iOS 26 及以上且系统能力可用时使用原生底栏，按压、拖拽与选页由系统处理，透镜形状、颜色和动画遵循系统。指示器颜色用于其他样式。现有材质、下划线及兼容呈现沿用原交互：按下和拖动只预览，开启左右滑动切换后，松手只切到最终有效项目一次，取消或位置无效时不切换，再弹性归位；减弱动态效果时直接落位。切换触感独立设置。"
+            message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统支持时使用原生交互。其他样式按下预览，开启左右滑动后松手切换，取消时恢复；动画遵循系统减弱动态效果。"
             preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSUInteger i = 0; i < clickOptions.count; i++) {
             [alert addAction:[UIAlertAction actionWithTitle:clickOptions[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -864,7 +864,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (void)showMaterialPicker {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景材质"
-        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽与选页交由系统处理。其他交互样式沿用相应路径；旧系统或能力不可用时使用兼容呈现。功能键同步切换材质。切回现有材质后恢复已保存的背景颜色和功能键描边。"
+        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统支持时使用原生底栏，否则使用兼容效果。功能键同步材质；切回现有材质后恢复背景色和描边。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf=self;
     NSArray<NSString *> *titles=@[@"现有材质",@"液态玻璃"];
@@ -896,10 +896,10 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         CSTabBarQuickStyle preset=CSTabBarQuickStyleAtIndex(index);
         [presets addObject:[NSString stringWithFormat:@"%@：宽度 %.0f%%，高度 %.0f pt",names[index],preset.scale*100,preset.contentHeight]];
     }
-    NSString *message=[NSString stringWithFormat:@"设置即时生效，关闭总开关后仍可配置与预览。红点与未读数字沿用微信原生显示，功能键入口独立于快捷面板。\n\n快速风格\n%@\n只有主动选择风格时才同时应用宽度比例和默认高度。\n\n自定义尺寸\n底栏宽度按可用宽度的百分比输入，支持 60–100%%，例如输入 80 表示 80%%；留空或输入 0 恢复 90%%，窄屏保留必要的最小宽度。高度支持 44–80 pt。旧版 pt 宽度继续生效，调整比例或选择风格后切换为比例设置。分离功能键大小支持 44–80 pt。手动修改即时保存，不匹配预设时显示“自定义”；再次进入本页保留当前设置。",[presets componentsJoinedByString:@"\n"]];
-    message=[message stringByAppendingString:@"\n\n功能键配色\n背景和图标颜色可分别设置。默认背景使用微信原生底栏材质，默认图标随浅色和深色外观适配；两项均可单独恢复原生默认。配色即时保存并同步预览，支持备份与重置。"];
-    message=[message stringByAppendingString:@"\n\n功能键边框\n现有材质支持 0–6 pt，0 关闭附加描边，留空恢复默认。未自定义时沿用已有边框配色与宽度。没有自定义边框颜色时，居中功能键默认使用 0.5 pt 细边，分离功能键默认关闭描边。液态玻璃使用系统边缘，切回现有材质时恢复原粗细。"];
-    message=[message stringByAppendingString:@"\n\n液态玻璃\n在背景与边框中选择液态玻璃，再将切换点击特效设为胶囊。iOS 26 及以上且系统能力可用时，主栏使用原生底栏，静止透镜、按压、拖拽、选页及内部布局由系统呈现；透镜形状、颜色和动画遵循系统，指示器自定义颜色用于其他样式。功能键使用独立玻璃材质，附加描边在液态玻璃下停用。其他交互样式沿用相应路径，旧系统或能力不可用时使用兼容呈现。现有材质与兼容路径继续使用原按下预览、拖动跟随及松手确认规则。辅助功能跟随系统，兼容材质在降低透明度时使用更实的背景。玻璃模式保留已有背景颜色，切回现有材质后恢复。"];
+    NSString *message=[NSString stringWithFormat:@"设置即时生效，关闭后仍可配置与预览。未读提示沿用微信，功能键入口独立设置。\n\n快速风格\n%@\n选择风格会应用对应宽度和高度。\n\n尺寸\n宽度支持 60–100%%，留空或输入 0 恢复 90%%；底栏高度与分离功能键大小支持 44–80 pt。旧版宽度在重新调整前保持有效。",[presets componentsJoinedByString:@"\n"]];
+    message=[message stringByAppendingString:@"\n\n功能键配色\n背景、图标可分别设色或恢复默认。"];
+    message=[message stringByAppendingString:@"\n\n功能键边框\n现有材质支持 0–6 pt 描边，0 为关闭，留空恢复默认。"];
+    message=[message stringByAppendingString:@"\n\n液态玻璃\n配合胶囊时，iOS 26 及以上且系统支持时使用原生底栏与交互，否则使用兼容效果。玻璃边缘与动画跟随系统，自定义指示器颜色用于其他样式。切回现有材质后恢复背景色和描边；辅助功能跟随系统设置。"];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"功能说明" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1623,17 +1623,17 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     NSString *header=self.sections[section].header;
     if ([header isEqualToString:@"主设置"]) return @"设置即时生效；关闭后仍可配置与预览。";
-    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃支持三种结构。配合胶囊时，iOS 26 及以上且系统能力可用会启用原生底栏，按压、拖拽、选页及透镜形状、颜色和动画由系统呈现；旧系统或能力不可用时使用兼容效果。液态玻璃使用系统边缘，切回现有材质后恢复已保存的背景颜色和功能键描边。";
+    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃配合胶囊时，系统支持则使用原生底栏，否则使用兼容效果。切回现有材质后恢复背景色和描边。";
     if ([self.sections[section].items containsObject:self.structureItem]) {
         if (self.structure==CSTabBarStructureSeparated) return @"四个页面入口与功能键分离排列。";
         if (self.structure==CSTabBarStructureCentered) return @"功能键居中，两侧各保留两个页面入口。";
         return @"经典悬浮沿用原有四入口布局。";
     }
     if ([header isEqualToString:@"功能键"]) return self.structure==CSTabBarStructureCentered ?
-        @"功能键随底栏宽度自动适配，75–180% 对应底栏总宽的 15–36%。放大时高度与图标同步增大，并轻叠在两侧入口上方，形成突出层次。" :
-        @"功能键位于主底栏右侧。调整间距时保留主底栏宽度，整组布局向外扩展；接近屏幕边缘时自动限制扩展范围。功能键直径可独立调整。";
-    if ([header isEqualToString:@"图标自定义"]) return @"图标支持普通和选中两种状态；上传图片保留原色，选中图标颜色仅作用于原生图标。";
-    if ([header isEqualToString:@"标签与文字"]) return @"开启隐藏标签文本后，自定义文本不会显示。";
+        @"功能键大小随底栏宽度适配；放大时图标同步增大，并覆盖两侧入口边缘。" :
+        @"功能键位于底栏右侧，大小可独立调整；间距会自动限制在屏幕范围内。";
+    if ([header isEqualToString:@"图标自定义"]) return @"可分别设置普通与选中图标；上传图片保留原色。";
+    if ([header isEqualToString:@"标签与文字"]) return @"隐藏标签后不显示自定义文字。";
     return nil;
 }
 

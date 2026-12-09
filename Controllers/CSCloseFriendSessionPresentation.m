@@ -1,7 +1,7 @@
 #import "CSCloseFriendSessionPresentation.h"
 #import "CSGroupProjection.h"
 #import "CSCloseFriendBridge.h"
-#import "CSListCornerPageContext.h"
+#import "CSSessionTableSurface.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
@@ -12,9 +12,11 @@
 @property(nonatomic,strong) UILabel *summaryLabel;
 @property(nonatomic,weak) UILabel *nativeMessage;
 @property(nonatomic,strong) UIView *nativePrefix;
+@property(nonatomic,weak) UIView *quotingItem;
 @property(nonatomic,copy) NSString *writtenMessage;
 @property(nonatomic) CGRect messageBaseFrame;
 @property(nonatomic,copy) NSArray *nativeRenderState;
+@property(nonatomic,weak) UIView *fallbackCard;
 @property(nonatomic,strong) NSMapTable<UIView *,NSNumber *> *hiddenStates;
 @property(nonatomic,strong) id originalAccessibilityElements;
 @property(nonatomic,copy) NSString *originalAccessibilityLabel;
@@ -26,20 +28,33 @@ static UIView *CSFoldedViewIvar(id object, const char *name, UIView *container) 
     Ivar ivar=class_getInstanceVariable([object class],name);
     const char *type=ivar ? ivar_getTypeEncoding(ivar) : NULL;
     id value=type && type[0]=='@' ? object_getIvar(object,ivar) : nil;
-    return [value isKindOfClass:UIView.class] && value!=container && [value isDescendantOfView:container] ? value : nil;
+    if (![value isKindOfClass:UIView.class] || value==container) return nil;
+    for (UIView *view=value; view; view=view.superview) {
+        if (view==container) return value;
+        if ([view isKindOfClass:UITableViewCell.class] || [view isKindOfClass:UITableView.class]) break;
+    }
+    return nil;
 }
-static void CSFoldedRestoreHiddenViews(CSCloseFriendSessionCover *cover) {
-    for (UIView *child in cover.hiddenStates) child.hidden=[[cover.hiddenStates objectForKey:child] boolValue];
+static void CSFoldedRestoreHiddenViews(CSCloseFriendSessionCover *cover, UITableViewCell *cell) {
+    for (UIView *child in cover.hiddenStates) {
+        // Native layout can reparent a formerly concealed view into another row.
+        UIView *owner=child.superview;
+        while (owner && ![owner isKindOfClass:UITableViewCell.class] && ![owner isKindOfClass:UITableView.class]) owner=owner.superview;
+        if ((!owner || owner==cell) && child.hidden) child.hidden=[[cover.hiddenStates objectForKey:child] boolValue];
+    }
     [cover.hiddenStates removeAllObjects];
 }
 static void CSFoldedHideView(CSCloseFriendSessionCover *cover, UIView *child) {
     if (!child) return;
     if (![cover.hiddenStates objectForKey:child]) [cover.hiddenStates setObject:@(child.hidden) forKey:child];
-    child.hidden=YES;
+    if (!child.hidden) child.hidden=YES;
 }
 static void CSFoldedKeepView(CSCloseFriendSessionCover *cover,UIView *view) {
     NSNumber *original=[cover.hiddenStates objectForKey:view];
-    if (original) { view.hidden=original.boolValue;[cover.hiddenStates removeObjectForKey:view]; }
+    if (original) {
+        if (view.hidden!=original.boolValue) view.hidden=original.boolValue;
+        [cover.hiddenStates removeObjectForKey:view];
+    }
 }
 static void CSFoldedConcealItem(CSCloseFriendSessionCover *cover, UIView *container, UIView *icon,UIView *title) {
     for (UIView *child in container.subviews) {
@@ -60,13 +75,38 @@ static void CSFoldedLayoutLabel(UILabel *label, UIView *nativeLabel, UIView *con
     // Native aggregate labels can be sized to their old text or centered digest.
     // Only borrow their vertical metrics; concealed time/badges reserve no width.
     frame.origin.x=fallback.origin.x;frame.size.width=fallback.size.width;
-    label.frame=frame;
+    if (!CGRectEqualToRect(label.frame,frame)) label.frame=frame;
     UILabel *native=[nativeLabel isKindOfClass:UILabel.class] ? (UILabel *)nativeLabel : nil;
     label.font=native.font ?: [UIFont preferredFontForTextStyle:summary ? UIFontTextStyleSubheadline : UIFontTextStyleBody];
     label.textColor=native.textColor ?: (summary ? UIColor.secondaryLabelColor : UIColor.labelColor);
     label.numberOfLines=1;label.textAlignment=NSTextAlignmentLeft;
     label.lineBreakMode=summary ? NSLineBreakByTruncatingTail : NSLineBreakByClipping;
     label.adjustsFontSizeToFitWidth=NO;label.minimumScaleFactor=1;
+}
+// Keep the cover in front even when the card lives behind contentView or is removed.
+// Card changes only repair an already installed fallback. They cannot bind a row or restore a reused cell.
+static void CSFoldedLayoutFallback(UITableViewCell *cell) {
+    CSCloseFriendSessionCover *cover=objc_getAssociatedObject(cell,&CoverKey);
+    if (!cover || cover.superview!=cell) return;
+    UIView *card=CSSessionTableCardSurface(cell);
+    CGRect frame=card ? [card convertRect:card.bounds toView:cell] : CGRectZero;
+    if (CSFoldedValidFrame(frame)) frame=CGRectIntersection(frame,cell.bounds);
+    if (!CSFoldedValidFrame(frame)) card=nil;
+    if (cover.fallbackCard!=card) {
+        CSFoldedRestoreHiddenViews(cover,cell);
+        cover.fallbackCard=card;
+    }
+    // Keep the card's paint and the path to it. Unknown children of the surface
+    // can themselves contain private labels, as can siblings anywhere on that path.
+    CSFoldedConcealItem(cover,cell,card,nil);
+    if (card) CSFoldedConcealItem(cover,card,nil,nil);
+    CGRect target=card ? frame : cell.bounds;
+    if (!CGRectEqualToRect(cover.frame,target)) cover.frame=target;
+    cover.backgroundColor=card ? UIColor.clearColor : UIColor.systemBackgroundColor;
+    CGFloat middle=CGRectGetMidY(cover.bounds), width=MAX(1,cover.bounds.size.width-30);
+    CSFoldedLayoutLabel(cover.titleLabel,nil,cover,CGRectMake(18,MAX(0,middle-24),width,22),NO);
+    CSFoldedLayoutLabel(cover.summaryLabel,nil,cover,CGRectMake(18,middle+4,width,18),YES);
+    if (cell.subviews.lastObject!=cover) [cell bringSubviewToFront:cover];
 }
 static UIView *CSFoldedNativePrefix(UIView *item) {
     for (UIView *child in item.subviews) if (child.tag==10001001) return child;
@@ -121,11 +161,17 @@ static NSArray *CSFoldedNativeRenderState(UIView *item,UILabel *message,UILabel 
 static void CSFoldedReleaseNativeSummary(CSCloseFriendSessionCover *cover) {
     // Never restore a saved global digest. On ordinary reuse, preserve a fresh
     // native update; clear only our still-owned pair and geometry.
-    if (cover.nativePrefix.superview && [cover.nativeMessage.text isEqual:cover.writtenMessage]) {
+    UIView *prefix=cover.nativePrefix;
+    if (cover.quotingItem) {
+        // A synchronous reuse can arrive after native code inserts the prefix but before it returns it to us.
+        UILabel *pending=(UILabel *)CSFoldedNativePrefix(cover.quotingItem);
+        if ([pending isKindOfClass:UILabel.class] && [pending.text isEqual:cover.row.foldedEntryPrefix]) prefix=pending;
+    }
+    if ((prefix.superview || cover.quotingItem) && [cover.nativeMessage.text isEqual:cover.writtenMessage]) {
         cover.nativeMessage.text=nil;cover.nativeMessage.frame=cover.messageBaseFrame;
     }
-    [cover.nativePrefix removeFromSuperview];
-    cover.nativePrefix=nil;cover.nativeMessage=nil;cover.writtenMessage=nil;cover.nativeRenderState=nil;
+    [prefix removeFromSuperview];
+    cover.quotingItem=nil;cover.nativePrefix=nil;cover.nativeMessage=nil;cover.writtenMessage=nil;cover.nativeRenderState=nil;
 }
 static BOOL CSFoldedRenderNativeSummary(CSCloseFriendSessionCover *cover,UIView *item,UILabel *message,NSString *body,NSString *prefix) {
     SEL quote=NSSelectorFromString(@"quoteMessageLable:prefixText:"),remove=NSSelectorFromString(@"removeQuoteMessageLabel");
@@ -133,6 +179,7 @@ static BOOL CSFoldedRenderNativeSummary(CSCloseFriendSessionCover *cover,UIView 
     if (!message || !body.length || !prefix.length || !sig || sig.numberOfArguments!=4 || strcmp(sig.methodReturnType,@encode(void)) ||
         [sig getArgumentTypeAtIndex:2][0]!='@' || [sig getArgumentTypeAtIndex:3][0]!='@' ||
         !removeSig || removeSig.numberOfArguments!=2 || strcmp(removeSig.methodReturnType,@encode(void))) return NO;
+    CSGroupRow *request=cover.row;
     @try {
         UIView *previous=CSFoldedNativePrefix(item);
         if (message==cover.nativeMessage && previous==cover.nativePrefix && previous.superview==item &&
@@ -150,35 +197,47 @@ static BOOL CSFoldedRenderNativeSummary(CSCloseFriendSessionCover *cover,UIView 
         if (message==cover.nativeMessage && previous==cover.nativePrefix) base.origin.x=cover.messageBaseFrame.origin.x;
         if (!isfinite(base.origin.x) || !isfinite(base.origin.y) || base.size.height<=0) return NO;
         if (cover.nativeMessage!=message) CSFoldedReleaseNativeSummary(cover);
+        cover.quotingItem=item;
+        cover.nativeMessage=message;cover.messageBaseFrame=base;cover.writtenMessage=body;
         ((void(*)(id,SEL))objc_msgSend)(item,remove);
+        if (cover.row!=request) return NO;
+        cover.nativePrefix=nil;
         message.frame=base;message.text=body;
         ((void(*)(id,SEL,id,id))objc_msgSend)(item,quote,message,prefix);
+        if (cover.row!=request) return NO;
         UIView *created=CSFoldedNativePrefix(item);
         if (!created || ![created isKindOfClass:UILabel.class] || ![((UILabel *)created).text isEqual:prefix]) {
             message.text=nil;[created removeFromSuperview];return NO;
         }
-        cover.nativeMessage=message;cover.nativePrefix=created;cover.messageBaseFrame=base;cover.writtenMessage=[message.text copy];
+        cover.nativePrefix=created;
         cover.nativeRenderState=CSFoldedNativeRenderState(item,message,(UILabel *)created);
         CSFoldedKeepView(cover,message);message.hidden=NO;created.hidden=NO;
         return YES;
     } @catch (__unused NSException *exception) {
-        message.text=nil;CSFoldedReleaseNativeSummary(cover);return NO;
+        if (cover.row==request) { message.text=nil;CSFoldedReleaseNativeSummary(cover); }
+        return NO;
+    } @finally {
+        if (cover.row==request) cover.quotingItem=nil;
     }
 }
 void CSCloseFriendUpdateSessionCover(UITableViewCell *cell, CSGroupRow *row) {
-    CSCloseFriendSnapshot *policy=CSCloseFriendCurrentSnapshot();
+    CSCloseFriendSessionCover *view=objc_getAssociatedObject(cell,&CoverKey);
+    if (!row && !view) return;
+    CSCloseFriendSnapshot *policy=row ? CSCloseFriendCurrentSnapshot() : nil;
     BOOL privacyCover=row.privacyMasked && row.kind==CSGroupRowKindAggregate && [row.userName isEqual:@"chatroom_session_box"] && (policy.blocked ||
         (policy.enabled && !policy.revealed && [policy.options[@"hideSessions"] boolValue] && policy.protectedUserNames.count));
     BOOL cover=privacyCover || row.foldedEntryScoped;
-    CSCloseFriendSessionCover *view=objc_getAssociatedObject(cell,&CoverKey);
     if (!cover) {
         if (!view) return;
+        objc_setAssociatedObject(cell,&CoverKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CSSessionTableSetCardLayoutHandler(cell,nil);
         CSFoldedReleaseNativeSummary(view);
-        CSFoldedRestoreHiddenViews(view);
+        view.row=nil;
+        CSFoldedRestoreHiddenViews(view,cell);
         cell.isAccessibilityElement=view.originalAccessibilityElement;
         cell.accessibilityElements=view.originalAccessibilityElements;
         cell.accessibilityLabel=view.originalAccessibilityLabel;
-        [view removeFromSuperview]; objc_setAssociatedObject(cell,&CoverKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view removeFromSuperview];
         return;
     }
     if (!view) {
@@ -194,6 +253,10 @@ void CSCloseFriendUpdateSessionCover(UITableViewCell *cell, CSGroupRow *row) {
         view.isAccessibilityElement=YES;
         objc_setAssociatedObject(cell,&CoverKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (view.quotingItem) {
+        if (view.row==row) return;
+        CSFoldedReleaseNativeSummary(view);
+    }
     view.row=row;
     // A policy transition may precede the next projection. Never retain a digest
     // across accounts/revisions or read it from the global aggregate cell.
@@ -204,10 +267,10 @@ void CSCloseFriendUpdateSessionCover(UITableViewCell *cell, CSGroupRow *row) {
     view.titleLabel.text=title;view.accessibilityLabel=title;
     view.summaryLabel.text=@"折叠的聊天";
 
-    // Keep native content inside the shared card. Even an unknown native view
-    // structure must not replace the configured card with a full-width slab.
+    // Borrow only verified foreground content. Ivars under a background or a nested row are not presentation anchors.
     UIView *item=CSFoldedViewIvar(cell,"m_itemView",cell);
     if (!item) item=CSFoldedViewIvar(cell,"_itemView",cell);
+    if (item && ![item isDescendantOfView:cell.contentView]) item=nil;
     UIView *icon=CSFoldedViewIvar(item,"m_frameHeadView",item);
     UIView *name=CSFoldedViewIvar(item,"m_nameLabel",item);
     UIView *message=CSFoldedViewIvar(item,"m_messageLabel",item);
@@ -216,15 +279,20 @@ void CSCloseFriendUpdateSessionCover(UITableViewCell *cell, CSGroupRow *row) {
     BOOL nativeTitle=nativeLayout && [name isKindOfClass:UILabel.class] && [((UILabel *)name).text isEqual:title] &&
         !(nameWasHidden ? nameWasHidden.boolValue : name.hidden);
     view.titleLabel.hidden=nativeTitle;
-    UIView *card=CSListCornerExistingSessionBackground(cell);
-    UIView *container=nativeLayout ? item : (card ?: cell);
+    UIView *container=nativeLayout ? item : cell;
     if (view.superview!=container) {
-        CSFoldedRestoreHiddenViews(view);
+        CSSessionTableSetCardLayoutHandler(cell,nil);
+        CSFoldedRestoreHiddenViews(view,cell);
+        view.fallbackCard=nil;
         [view removeFromSuperview]; [container addSubview:view];
+        if (!nativeLayout) CSSessionTableSetCardLayoutHandler(cell, ^(UITableViewCell *updatedCell) {
+            CSFoldedLayoutFallback(updatedCell);
+        });
     }
-    view.frame=container.bounds;
+    if (nativeLayout && !CGRectEqualToRect(view.frame,item.bounds)) view.frame=item.bounds;
     BOOL rendered=currentSummary && nativeLayout && [message isKindOfClass:UILabel.class] &&
         CSFoldedRenderNativeSummary(view,item,(UILabel *)message,row.foldedEntrySummary,row.foldedEntryPrefix);
+    if (view.row!=row) return; // A synchronously rebound cell belongs to its newer presentation.
     CSCloseFriendSnapshot *afterRender=CSCloseFriendCurrentSnapshot();
     if (rendered && (afterRender.blocked || ![afterRender.accountID isEqual:row.foldedEntryAccountID] ||
         afterRender.revision!=row.foldedEntryPrivacyRevision || [afterRender hidesUserName:row.foldedEntrySummaryUserName surface:CSCloseFriendSurfaceSession])) {
@@ -232,31 +300,26 @@ void CSCloseFriendUpdateSessionCover(UITableViewCell *cell, CSGroupRow *row) {
     }
     if (!rendered) CSFoldedReleaseNativeSummary(view);
     view.summaryLabel.hidden=rendered;
-    CGFloat x=18;
     if (nativeLayout) {
         CGRect nameFrame=[name convertRect:name.bounds toView:container];
         CGRect iconFrame=[icon convertRect:icon.bounds toView:container];
-        x=CSFoldedValidFrame(nameFrame) ? nameFrame.origin.x : CGRectGetMaxX(iconFrame)+12;
+        CGFloat x=CSFoldedValidFrame(nameFrame) ? nameFrame.origin.x : CGRectGetMaxX(iconFrame)+12;
         view.backgroundColor=UIColor.clearColor;
         // The real native title is already correct. Preserve its text, font,
         // frame and ancestors; only the global message/time/badges are masked.
         CSFoldedConcealItem(view,item,icon,nativeTitle ? name : nil);
         CSFoldedHideView(view,CSFoldedViewIvar(item,"m_unreadCountView",item));
+        CGFloat middle=CGRectGetMidY(view.bounds),width=MAX(1,view.bounds.size.width-x-12);
+        if (!nativeTitle) CSFoldedLayoutLabel(view.titleLabel,name,container,CGRectMake(x,MAX(0,middle-24),width,22),NO);
+        CSFoldedLayoutLabel(view.summaryLabel,message,container,CGRectMake(x,middle+4,width,18),YES);
+        if (container.subviews.lastObject!=view) [container bringSubviewToFront:view];
     } else {
-        // Unknown native structure: retain conservative privacy protection, with
-        // a neutral two-line fallback. Never guess or display the global digest.
-        view.backgroundColor=card ? UIColor.clearColor : UIColor.systemBackgroundColor;
-        if (card) CSFoldedConcealItem(view,cell,card,nil);
-        else for (UIView *child in cell.subviews) if (child!=view) CSFoldedHideView(view,child);
+        CSFoldedLayoutFallback(cell);
     }
-    CGFloat middle=CGRectGetMidY(view.bounds),width=MAX(1,view.bounds.size.width-x-12);
-    if (!nativeTitle) CSFoldedLayoutLabel(view.titleLabel,nativeLayout ? name : nil,container,CGRectMake(x,MAX(0,middle-24),width,22),NO);
-    CSFoldedLayoutLabel(view.summaryLabel,nativeLayout ? message : nil,container,CGRectMake(x,middle+4,width,18),YES);
-    if (container.subviews.lastObject!=view) [container bringSubviewToFront:view];
     cell.isAccessibilityElement=NO; cell.accessibilityLabel=nil; cell.accessibilityElements=@[view];
 }
 
 void CSCloseFriendRefreshSessionCover(UITableViewCell *cell) {
     CSCloseFriendSessionCover *cover=objc_getAssociatedObject(cell,&CoverKey);
-    if (cover) CSCloseFriendUpdateSessionCover(cell,cover.row);
+    if (cover && !cover.quotingItem) CSCloseFriendUpdateSessionCover(cell,cover.row);
 }

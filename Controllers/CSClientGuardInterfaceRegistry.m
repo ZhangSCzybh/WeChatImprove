@@ -49,11 +49,17 @@ static NSArray<NSDictionary *> *LegacyInterfaces(void) {
     };
     NSDictionary *capabilities=@{@"environment":@(CSClientGuardEnvironment),@"frameworks":@(CSClientGuardFrameworks),@"provision_path":@(CSClientGuardProvisionPath),@"provision_read":@(CSClientGuardProvisionRead),@"receipt":@(CSClientGuardReceipt),@"crash_block":@(CSClientGuardCrashBlock),@"crash_monitor":@(CSClientGuardCrashMonitor),@"checks":@(CSClientGuardChecks),@"images":@(CSClientGuardImages),@"safe_mode":@(CSClientGuardSafeMode),@"friend_scope":@(CSClientGuardFriendScope),@"device_checks":@(CSClientGuardDeviceChecks),@"basic_data":@(CSClientGuardBasicData),@"cc_data":@(CSClientGuardCCData),@"detection_results":@(CSClientGuardDetectionResults),@"experiment_reports":@(CSClientGuardExperimentReports)};
     NSMutableArray *rows=[NSMutableArray array];
+    NSSet *versionedInterfaces=[NSSet setWithArray:@[@"+[JailBreakHelper JailBroken]",@"-[JailBreakHelper IsJailBreak]",
+        @"-[WCSHmdtMgr isHmdtEnable]",@"-[WCSHmdtMgr startTask:behaviorID:config:]"]];
     // Preserve the existing capability and interface ordering in diagnostics.
     NSArray *order=@[@"environment",@"frameworks",@"provision_path",@"provision_read",@"receipt",@"crash_block",@"crash_monitor",@"checks",@"images",@"safe_mode",@"friend_scope",@"device_checks",@"basic_data",@"cc_data",@"detection_results",@"experiment_reports"];
     for(NSString *identifier in order)for(NSString *identity in interfaces[identifier]) {
         NSMutableDictionary *row=[@{@"identity":identity,@"capability":capabilities[identifier],
             @"encodings":LegacySignatures(identity)} mutableCopy];
+        if([versionedInterfaces containsObject:identity]) {
+            row[@"minimumHostVersion"]=@"8.0.80";
+            row[@"hostVersion"]=@"8.0.80";row[@"hostBuild"]=@"8.0.80.34";
+        }
         [rows addObject:[row copy]];
     }
     return [rows copy];
@@ -105,10 +111,15 @@ BOOL CSClientGuardInstallRegisteredHook(NSString *identity,IMP replacement,IMP *
         if(replacement)imp_removeBlock(replacement);
         CSClientGuardRecordStatus(identity,@"接口未注册有效 ABI，未安装");return NO;
     }
+    NSString *minimumVersion=row[@"minimumHostVersion"];
     NSString *version=row[@"hostVersion"],*build=row[@"hostBuild"];
-    if((version || build) && !CSClientGuardHostMatches(version?:@"",build?:@"")) {
+    BOOL hostMatches=minimumVersion?CSClientGuardHostVersionIsAtLeast(minimumVersion):
+        (!(version || build) || CSClientGuardHostMatches(version?:@"",build?:@""));
+    if(!hostMatches) {
         if(replacement)imp_removeBlock(replacement);
-        CSClientGuardRecordStatus(identity,@"宿主版本或构建不匹配，未安装");return NO;
+        CSClientGuardRecordStatus(identity,minimumVersion?
+            [NSString stringWithFormat:@"需要微信 %@ 及以上，当前版本未接入",minimumVersion]:
+            @"宿主版本或构建不匹配，未安装");return NO;
     }
     Class cls=NSClassFromString(parts[@"class"]);BOOL classMethod=[parts[@"classMethod"] boolValue];
     if(cls && classMethod)cls=object_getClass(cls);

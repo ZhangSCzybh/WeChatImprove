@@ -3,7 +3,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Injectable storage: host tests use memory only; production uses standard defaults.
 @protocol CSListCornerDefaults <NSObject>
 - (id _Nullable)objectForKey:(NSString *)key;
-- (float)floatForKey:(NSString *)key;
 - (BOOL)boolForKey:(NSString *)key;
 - (void)setFloat:(float)value forKey:(NSString *)key;
 - (void)setBool:(BOOL)value forKey:(NSString *)key;
@@ -44,6 +43,14 @@ FOUNDATION_EXPORT const CGFloat kDefaultLeftMargin;
 FOUNDATION_EXPORT const CGFloat kDefaultRightMargin;
 FOUNDATION_EXPORT const CGFloat kDefaultTopSessionTopMargin;
 FOUNDATION_EXPORT const CGFloat kDefaultNormalSessionTopMargin;
+FOUNDATION_EXPORT NSRange CSListCornerNumberRange(NSString *key);
+
+typedef NS_ENUM(NSInteger, CSListCornerColorRole) {
+    CSListCornerColorCard,
+    CSListCornerColorPinnedGap,
+    CSListCornerColorNormalGap,
+};
+
 @interface CSListCornerSnapshot : NSObject
 @property(nonatomic, readonly) BOOL enabled;
 @property(nonatomic, readonly) CGFloat radius, leftMargin, rightMargin, pinnedGap, normalGap;
@@ -58,6 +65,7 @@ FOUNDATION_EXPORT const CGFloat kDefaultNormalSessionTopMargin;
 - (void)invalidate;
 - (void)saveNumber:(CGFloat)value forKey:(NSString *)key;
 - (void)saveEnabled:(BOOL)enabled;
-- (void)saveColor:(UIColor *)color redKey:(NSString *)red greenKey:(NSString *)green blueKey:(NSString *)blue alphaKey:(NSString *)alpha;
+- (void)saveColor:(UIColor *)color forRole:(CSListCornerColorRole)role style:(UIUserInterfaceStyle)style;
+- (void)resetAppearance;
 @end
 NS_ASSUME_NONNULL_END

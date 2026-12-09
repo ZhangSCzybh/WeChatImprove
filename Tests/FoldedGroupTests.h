@@ -31,7 +31,7 @@ static void RunFoldedGroupTests(void) {
     NSDictionary *selection=[adapter foldedSelectionFixture:tabs selected:bTab.tabId];
     Check([selection[@"enabled"] boolValue] && [selection[@"selected"] isEqual:bTab.tabId],@"folded controller follows current custom group instead of forcing All");
     Check(![selection[@"chrome"] boolValue],@"folded grouping does not install main-list group chrome");
-    NSArray *native=CSGroupBuildNativeSections(folded,folded.m_tableView,folded);
+    NSArray *native=CSGroupBuildNativeSectionsReusing(folded,folded.m_tableView,folded,nil);
     FoldedPublish(adapter,native,selection[@"tabs"],selection[@"selected"]);
     Check(adapter.projection.sections[0].count==1 && [adapter.projection.sections[0][0].userName isEqual:b.m_nsUserName],@"folded proxy publishes only current-group sessions");
     Check([[adapter nativePath:Path(0)] isEqual:Path(1)],@"folded group display zero resolves native B index");
@@ -54,7 +54,7 @@ static void RunFoldedGroupTests(void) {
     }
     NativeHost *main=[NativeHost new];main.m_tableView=[TestTable new];main.sessions=[NSMutableArray arrayWithObject:FoldedSession(@"chatroom_session_box",1)];
     main.sessions[0].m_bShowUnReadAsRedDot=YES;adapter.controller=main;adapter.table=main.m_tableView;
-    NSArray *mainRows=CSGroupBuildNativeSections(main,main.m_tableView,main);
+    NSArray *mainRows=CSGroupBuildNativeSectionsReusing(main,main.m_tableView,main,nil);
     CSGroupProjection *emptyProjection=[adapter projectionForSections:mainRows tabs:tabs selectedTabID:empty.tabId accountID:account];
     Check(emptyProjection.isValid && emptyProjection.sections[0].count==0,@"confirmed empty custom group has no folded entry");
     CSGroupProjection *bProjection=[adapter projectionForSections:mainRows tabs:tabs selectedTabID:bTab.tabId accountID:account];
@@ -95,14 +95,14 @@ static void RunFoldedGroupTests(void) {
     Check(removed.sections[0].count==0,@"unfolding the final member removes its group's aggregate");
     manager.sourceSessions=@[];
     CSGroupProjection *confirmedEmpty=[adapter projectionForSections:mainRows tabs:tabs selectedTabID:all.tabId accountID:account];
-    Check(confirmedEmpty.sections[0].count==0 && CSGroupCopyFoldedRows().count==0,@"confirmed empty source removes entry rather than showing stale global count");
+    Check(confirmedEmpty.sections[0].count==0 && FixtureFoldedRows().count==0,@"confirmed empty source removes entry rather than showing stale global count");
     for (id invalid in @[NSNull.null,@[[NSObject new]],@[a,a],@[main.sessions[0]]]) {
         manager.sourceSessions=invalid==NSNull.null ? nil : invalid;
         CSGroupProjection *unknown=[adapter projectionForSections:mainRows tabs:tabs selectedTabID:empty.tabId accountID:account];
         Check(unknown.isValid && unknown.sections[0].count==1 && !FoldedEntryCount(unknown.sections[0][0]) && ![unknown badgeForTabID:empty.tabId].redDot,@"unknown/malformed/duplicate/recursive folded source retains neutral entry without invented zero or unread");
     }
     WrongFoldedGetter *wrong=[WrongFoldedGetter new];foldedService=wrong;
-    Check(CSGroupCopyFoldedRows()==nil && wrong.calls==0,@"group count snapshot rejects scalar getter before invocation");
+    Check(FixtureFoldedRows()==nil && wrong.calls==0,@"group count snapshot rejects scalar getter before invocation");
     foldedService=manager;manager.sourceSessions=@[a,b,c];manager.replaceEpoch=YES;
     CSGroupProjection *epochChanged=[adapter projectionForSections:mainRows tabs:tabs selectedTabID:bTab.tabId accountID:account];
     Check(epochChanged.sections.count==0,@"account epoch transition during folded snapshot publishes no scoped rows");

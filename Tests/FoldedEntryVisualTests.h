@@ -9,7 +9,7 @@ static UILabel *Prefix(MainFrameItemView *item) { for(UIView *v in item.subviews
 static void NativeFoldedLayoutTests(void) {
     policy=Policy(NO);
     NewMainFrameCell *cell=[[NewMainFrameCell alloc] initWithFrame:CGRectMake(0,0,390,76)];
-    UIView *content=[[UIView alloc] initWithFrame:cell.bounds];[cell addSubview:content];
+    UIView *content=cell.contentView;content.frame=cell.bounds;
     UIView *card=[[UIView alloc] initWithFrame:CGRectMake(15,0,360,76)];[content addSubview:card];
     MainFrameItemView *item=[[MainFrameItemView alloc] initWithFrame:card.frame];cell->m_itemView=item;[content addSubview:item];
     item->m_frameHeadView=[[UIView alloc] initWithFrame:CGRectMake(12,14,48,48)];[item addSubview:item->m_frameHeadView];
@@ -128,4 +128,23 @@ static void NativeFoldedLayoutTests(void) {
     Check([Prefix(item).text isEqual:@"visible-1: "] && [body.text isEqual:@"[图片]"],@"folded-ordinary-folded reuse uses current pair");
     CSCloseFriendUpdateSessionCover(cell,nil);
     Check(!body.text.length && !Prefix(item),@"removing still-owned pair never restores stale global or group text");
+    // Native rendering may synchronously enter the grouping layout or reuse callback.
+    CSGroupRow *pending=ScopedRow(2,YES,1);
+    __block NSUInteger nestedLayouts=0;
+    FoldedQuoteHook=^{ if (nestedLayouts++==0) HookMainFrameItemLayout(item,^{}); };
+    quotes=FoldedQuoteCalls;
+    CSCloseFriendUpdateSessionCover(cell,pending);
+    FoldedQuoteHook=nil;
+    Check(FoldedQuoteCalls==quotes+1 && Visible(body) && [body.text isEqual:pending.foldedEntrySummary],@"nested layout does not start a second native quote while the first is writing");
+    body.text=@"force native relayout";
+    FoldedQuoteHook=^{ HookSessionCellReuse(cell,^{
+        body.text=@"ordinary row after reuse";
+        cell.accessibilityLabel=body.text;
+    }); };
+    CSCloseFriendRefreshSessionCover(cell);
+    FoldedQuoteHook=nil;
+    Check(!objc_getAssociatedObject(cell,&CoverKey) && !Prefix(item) && Visible(time) && Visible(body) &&
+          [body.text isEqual:@"ordinary row after reuse"] && [cell.accessibilityLabel isEqual:body.text],
+          @"reuse inside native layout wins over the old render, including its pending prefix and accessibility writes");
+
 }

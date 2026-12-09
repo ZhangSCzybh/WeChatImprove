@@ -256,6 +256,12 @@ void CSAdPurificationInstallNativeHooks(void) {
     }
     if(CSAdPurificationShouldApply(CSAdPurificationSubscriptions)) {
         CSAdPurificationInstallSubscriptionHooks();
+        // AFF's resort and often-read paths have dedicated ad gates. Use them
+        // before the Flutter bridge builds cards so its replies still complete.
+        for (NSString *manager in @[@"AffBizCppToNativeManagerImpl", @"BoxAffBizCppToNativeManagerImpl"]) {
+            CSAdBoolean0(manager, @"checkCanCreateAdBrandServiceFromResortEvent", NO, CSAdPurificationSubscriptions, NO);
+        }
+        CSAdBoolean0(@"_TtC6WeChat27BizFlutterDynamicCardHelper", @"openAdBrandServiceOftenReadCard", YES, CSAdPurificationSubscriptions, NO);
         CSAdBoolean0(@"BrandTLExptConfig",@"isExptNotShowAd",NO,CSAdPurificationSubscriptions,YES);
         CSAdBoolean0(@"BrandTLFlutterViewController",@"enableAd",NO,CSAdPurificationSubscriptions,NO);
         CSAdBoolean0(@"BrandTLCanvasCardMgr",@"isAdRequestOpen",YES,CSAdPurificationSubscriptions,NO);

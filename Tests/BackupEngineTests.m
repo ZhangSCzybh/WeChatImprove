@@ -127,6 +127,37 @@ static void CheckRetiredGuardCompatibility(CSBackupEngine *engine,NSUserDefaults
   Check([engine.store archiveJournal:&error],@"archive test-only rejected journal");
  }
 }
+// Exercise the existing list schema through the portable codec and the real restore engine.
+// Use the same isolated NSUserDefaults suites as the other backup fixtures.
+static void CheckListRoundTrip(CSBackupEngine *engine, NSUserDefaults *standard, NSString *account) {
+ NSMutableArray<NSString *> *suffixes=[@[@"enabled",@"radius",@"left_margin",@"right_margin",@"top_session_top_margin",@"normal_session_top_margin"] mutableCopy];
+ for(NSString *group in @[@"light_bg_color",@"dark_bg_color",@"top_session_top_margin_light_bg_color",@"top_session_top_margin_dark_bg_color",@"normal_session_top_margin_light_bg_color",@"normal_session_top_margin_dark_bg_color"])
+  for(NSString *component in @[@"red",@"green",@"blue",@"alpha"]) [suffixes addObject:[NSString stringWithFormat:@"%@.%@",group,component]];
+ NSString *prefix=@"com.wechat.enhance.list_corner_radius.";
+ NSMutableDictionary *expected=[NSMutableDictionary dictionary];
+ for(NSString *suffix in suffixes){
+  NSString *key=[prefix stringByAppendingString:suffix];
+  if([suffix isEqual:@"normal_session_top_margin_dark_bg_color.blue"]){[standard removeObjectForKey:key];continue;}
+  NSDictionary *explicitValues=@{@"enabled":@YES,@"radius":@13,@"left_margin":@1,@"right_margin":@30,@"top_session_top_margin":@0,@"normal_session_top_margin":@0};
+  NSNumber *value=explicitValues[suffix] ?: ([suffix hasSuffix:@".alpha"] ? @0 : @0.375);
+  // Preserve explicit transparent black in all four channels.
+  if ([suffix hasPrefix:@"light_bg_color."]) value=@0;
+  expected[key]=value;[standard setObject:value forKey:key];
+ }
+ NSError *error=nil;
+ NSDictionary *snapshot=[engine capture:@"list round trip" kind:@"manual" error:&error];
+ NSData *data=[CSBackupCodec encode:snapshot error:&error]; NSDictionary *portable=data?[CSBackupCodec decode:data error:&error]:nil;
+ Check(portable!=nil,error.description?:@"list portable archive");
+ NSUInteger count=0; for(NSDictionary *field in portable[@"fields"])if([field[@"domain"] isEqual:@"standard"] && [field[@"key"] hasPrefix:prefix])count++;
+ Check(count==30,@"all 30 list fields have a portable presence record");
+ for(NSString *suffix in suffixes){NSString *key=[prefix stringByAppendingString:suffix]; NSDictionary *field=StandardField(portable,key); id value=expected[key];
+  Check(field && [field[@"present"] boolValue]==(value!=nil) && (!value || [field[@"value"] isEqual:value]),@"field retains absence, zero or explicit value");
+  if ([suffix isEqual:@"enabled"]) [standard setBool:NO forKey:key]; else [standard setObject:@0.875 forKey:key];}
+ NSDictionary *preview=[engine preview:portable modules:[NSSet setWithObject:@"list"] accounts:[NSSet setWithObject:account] error:&error];
+ Check(preview && [engine prepare:preview error:&error] && [engine applyPending:&error],error.description?:@"apply the list module only");
+ for(NSString *suffix in suffixes){NSString *key=[prefix stringByAppendingString:suffix];id value=expected[key], got=[standard objectForKey:key];Check(value?[got isEqual:value]:!got,@"restore through the list module is lossless");}
+ Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish list restore");
+}
 int main(void){@autoreleasepool{
  NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
  NSMutableDictionary *defaults=[NSMutableDictionary dictionary],*domains=[NSMutableDictionary dictionary];
@@ -216,6 +247,7 @@ int main(void){@autoreleasepool{
  for(NSString *appearanceKey in appearanceValues)Check([standard objectForKey:appearanceKey]==nil,@"module reset removes the appearance override");
  Check([[standard objectForKey:@"host.account"] isEqual:@"host-secret"]&&[standard integerForKey:@"kReceiveTransferTotalCountKey"]==99,@"function color reset preserves host identity and payment history");
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish color reset before retired guard compatibility cases");
+ CheckListRoundTrip(engine,standard,account);
  CheckRetiredGuardCompatibility(engine,standard,key);
  for(NSString *alias in defaults)[defaults[alias] removePersistentDomainForName:domains[alias]];
  [NSFileManager.defaultManager removeItemAtURL:root error:NULL];printf("Backup engine: %lu checks passed\n",(unsigned long)checks);

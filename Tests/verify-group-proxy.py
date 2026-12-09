@@ -115,10 +115,13 @@ static char AdapterKey;
 - (double)tableView:(id)table heightForHeaderInSection:(NSInteger)section { (void)table; (void)section; return 23.0; }
 @end
 '''
-context=(ROOT/'Controllers/CSListCornerPageContext.m').read_text()
-prefix+='\n'+'\n'.join(method(context,marker) for marker in [
-    'static NSString *CSListCornerOwnerName(', 'static id CSListCornerObjectIvar(',
-    'UITableView *CSListCornerOwnedTable(', 'BOOL CSListCornerOwnsTable('])+'\n'
+surface=(ROOT/'Controllers/CSSessionTableSurface.h').read_text()
+prefix+='\n'+method(surface, 'NS_INLINE UITableView * _Nullable CSSessionTableForMainOwner(')+'\n'
+if 'CSListCornerOwnsTable(' in install:  # Optional older adapter for the negative control.
+    context=(ROOT/'Controllers/CSListCornerPageContext.m').read_text()
+    prefix+='\n'.join(method(context,marker) for marker in [
+        'static NSString *CSListCornerOwnerName(', 'static id CSListCornerObjectIvar(',
+        'UITableView *CSListCornerOwnedTable(', 'BOOL CSListCornerOwnsTable('])+'\n'
 if not delegate_install:
     prefix=prefix.replace('- (void)setDelegateTarget:(id)target usingSetter:(void (^)(id))setter;\n','')
 suffix = r'''

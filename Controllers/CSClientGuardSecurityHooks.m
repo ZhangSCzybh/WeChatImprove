@@ -7,10 +7,11 @@
 // supplied com.tencent.xin_8.0.80.ipa, CFBundleVersion 8.0.80.34. Compact ABI
 // strings below omit offsets only; the shared installer validates every type.
 // No sample replacement is treated as evidence of the host's contract.
+// The sample identity is retained for diagnostics; installation uses the floor.
 static NSDictionary *SecurityInterface(NSString *identity, CSClientGuardCapability capability,
     NSString *encoding, NSString *address, NSString *contract, BOOL diagnostic) {
     return @{@"identity":identity, @"capability":@(capability),
-        @"encodings":encoding.length?@[encoding]:@[], @"hostVersion":@"8.0.80",
+        @"encodings":encoding.length?@[encoding]:@[], @"minimumHostVersion":@"8.0.80", @"hostVersion":@"8.0.80",
         @"hostBuild":@"8.0.80.34", @"evidence":address,
         @"verification":@"8.0.80.34 ObjC 元数据及入口反汇编",
         @"contract":contract, @"kind":diagnostic?@"diagnostic-only":@"adapter"};

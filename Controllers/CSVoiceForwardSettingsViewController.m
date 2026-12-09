@@ -74,7 +74,7 @@
     CSSettingItem *descriptionItem = [CSSettingItem itemWithTitle:@"功能说明"
                                                         iconName:@"info.circle"
                                                        iconColor:[UIColor systemBlueColor]
-                                                         detail:@"长按语音消息显示转发按钮"];
+                                                         detail:@"长按聊天语音可转发"];
     
     CSSettingSection *mainSection = [CSSettingSection sectionWithHeader:@"功能设置"
                                                                  items:@[voiceForwardEnabledItem, favoriteVoiceForwardEnabledItem]];
@@ -111,8 +111,8 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
-    if (section == 1) return @"开启后，以正在播放的语音气泡长度显示进度，在气泡上左右滑动可预览位置，松手后从该位置继续播放。此开关独立于语音转发和收藏语音转发。";
-    return section == 2 ? @"开启收藏语音转发后，在收藏中打开单条语音，点击右上角菜单 → 发送给朋友 → 选择联系人。此开关独立于聊天中的语音转发。" : nil;
+    if (section == 1) return @"播放时左右滑动语音气泡调整进度，松手后继续播放。";
+    return section == 2 ? @"收藏语音：打开单条语音 → 右上角菜单 → 发送给朋友。各开关独立生效。" : nil;
 }
 
 #pragma mark - UITableViewDelegate

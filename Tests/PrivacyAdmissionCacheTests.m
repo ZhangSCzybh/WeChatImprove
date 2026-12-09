@@ -54,7 +54,7 @@ id CSGetService(Class cls) { (void)cls; return nil; }
 - (NSArray<UITableViewCell *> *)visibleCells { self.visibleCellReads++;return _visibleCells; }
 - (NSArray<UITableViewCell *> *)attachedCells { return _visibleCells; }
 @end
-static inline NSArray<UITableViewCell *> *CSListCornerAttachedCells(AdmissionTable *table) { return table.attachedCells; }
+static inline NSArray<UITableViewCell *> *CSSessionTableAttachedCells(AdmissionTable *table) { return table.attachedCells; }
 @interface CSCloseFriendListShield : NSObject
 - (void)shieldCell:(UITableViewCell *)cell;
 - (void)prepareForPublication;

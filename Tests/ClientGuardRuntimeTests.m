@@ -369,20 +369,22 @@ int main(int argc,const char **argv) { @autoreleasepool {
     CHECK([CSClientGuardDiagnosticSummary() containsString:@"配置开启 1 项，策略发布 1 项"]);
     CHECK([CSClientGuardDiagnosticSummary() containsString:@"至少一个接口已安装"]);
     CHECK(![State(@"environment")[@"configured"] boolValue] && [State(@"environment")[@"installedInterfaces"] unsignedIntegerValue]>0);
-    // Build-specific adapters and diagnostics share one exact host identity;
-    // a matching marketing version cannot admit a different build.
+    // Keep exact identity checks for evidence, while adapter admission and
+    // diagnostics use the minimum marketing version and ignore build numbers.
     CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.34");
     CHECK(CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
     CHECK(!CSClientGuardHostMatches(@"8.0.79",@"8.0.80.34") && !CSClientGuardHostMatches(@"8.0.80",@"8.0.80.35"));
+    CHECK(CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
     CHECK([CSClientGuardSessionSnapshot()[@"version"] isEqual:@"8.0.80"] && [CSClientGuardSessionSnapshot()[@"build"] isEqual:@"8.0.80.34"]);
     CHECK([CSClientGuardDiagnosticSummary() containsString:@"宿主：8.0.80 (8.0.80.34)"]);
     NSArray *verifiedDevice=State(@"device_checks")[@"interfaceStates"];
     CHECK([verifiedDevice[2][@"identity"] isEqual:@"+[JailBreakHelper JailBroken]"] && [verifiedDevice[3][@"identity"] isEqual:@"-[JailBreakHelper IsJailBreak]"]);
-    CHECK([verifiedDevice[2][@"supportedHostBuild"] isEqual:@"8.0.80.34"] && [verifiedDevice[2][@"hostMatched"] boolValue]);
+    CHECK([verifiedDevice[2][@"verifiedHostBuild"] isEqual:@"8.0.80.34"] && [verifiedDevice[2][@"hostMatched"] boolValue]);
+    CHECK([verifiedDevice[2][@"minimumHostVersion"] isEqual:@"8.0.80"] && verifiedDevice[2][@"supportedHostBuild"]==nil);
     CHECK([verifiedDevice[2][@"expectedEncodings"] containsObject:@"B@:"]);
     NSArray *verifiedDetection=State(@"detection_results")[@"interfaceStates"];
     CHECK([verifiedDetection[2][@"identity"] isEqual:@"-[WCSHmdtMgr isHmdtEnable]"] && [verifiedDetection[3][@"identity"] isEqual:@"-[WCSHmdtMgr startTask:behaviorID:config:]"]);
-    CHECK([verifiedDetection[3][@"supportedHostBuild"] isEqual:@"8.0.80.34"] && [verifiedDetection[3][@"hostMatched"] boolValue]);
+    CHECK([verifiedDetection[3][@"verifiedHostBuild"] isEqual:@"8.0.80.34"] && [verifiedDetection[3][@"hostMatched"] boolValue]);
     CHECK([verifiedDetection[3][@"expectedEncodings"] containsObject:@"v@:I@^{TaskConfig=I}"]);
     // Intentional passthrough entries stay in the catalog and contract output,
     // while only the single supported adapter contributes to installation.
@@ -431,10 +433,21 @@ int main(int argc,const char **argv) { @autoreleasepool {
     CHECK([contractSummary containsString:@"接口契约：未核实 XML 字段结构"]);
     CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.35");
     CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
-    CHECK(![State(@"device_checks")[@"interfaceStates"][2][@"hostMatched"] boolValue]);
-    CHECK([CSClientGuardDiagnosticSummary() containsString:@"当前构建不匹配，不接入该目标"]);
+    CHECK([State(@"device_checks")[@"interfaceStates"][2][@"hostMatched"] boolValue]);
+    CHECK([CSClientGuardDiagnosticSummary() containsString:@"此目标支持宿主：微信 8.0.80 及以上"]);
     CSClientGuardUseTestHostVersion(@"8.0.80",nil);
     CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
+    CHECK(CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
+    for (NSString *version in @[@"8.0.80", @"8.0.81", @"8.0.100", @"9.0.0"]) {
+        CSClientGuardUseTestHostVersion(version,@"any-build");
+        CHECK(CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
+        CHECK([State(@"device_checks")[@"interfaceStates"][2][@"hostMatched"] boolValue]);
+    }
+    for (NSString *version in @[@"8.0.79", @"8.0.79.999", @"8.0", @"8..80", @"8.0.80beta", @"8.0.80.", @""]) {
+        CSClientGuardUseTestHostVersion(version,@"8.0.80.34");
+        CHECK(!CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
+        CHECK(![State(@"device_checks")[@"interfaceStates"][2][@"hostMatched"] boolValue]);
+    }
     CSClientGuardUseTestHostVersion(nil,nil);
     [defaults removePersistentDomainForName:suite];[NSFileManager.defaultManager removeItemAtURL:root error:NULL];
     NSLog(@"ClientGuard runtime: %lu assertions, %@ ABI passed",(unsigned long)Assertions,charMode?@"char/bool-setter":@"bool/int-setter");

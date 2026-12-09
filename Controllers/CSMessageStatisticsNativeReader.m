@@ -3,6 +3,7 @@
 #import "CSBackupBootstrap.h"
 #import "CSGroupChatNativeAdapter.h"
 #import "CSMessageNativeActionAdapter.h"
+#import "../Headers/CSWeChatHostVersion.h"
 #import <objc/message.h>
 
 static NSString *const CSStatisticsHistorySelector = @"GetMsgByCreateTime:startTime:endTime:afterCreateTime:afterLocalID:limit:hasError:";
@@ -22,12 +23,6 @@ static id CSStatisticsReaderFail(NSError **error, CSStatisticsReaderError code, 
                                userInfo:@{NSLocalizedDescriptionKey: description}];
     }
     return nil;
-}
-
-static BOOL CSStatisticsHostHasKnownHistorySemantics(void) {
-    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
-    return [info[@"CFBundleShortVersionString"] isEqual:@"8.0.81"] &&
-           [info[@"CFBundleVersion"] isEqual:@"8.0.81.35"];
 }
 
 static NSString *CSStatisticsNativeString(id value) {
@@ -254,9 +249,12 @@ static NSString *CSStatisticsPatSender(id wrap, NSString *conversation, NSString
         if (textBodies) *textBodies = @{};
         return @[];
     }
-    if (!CSStatisticsHostHasKnownHistorySemantics() || !self.conversationID.length ||
+    if (!CSWeChatHostVersionIsAtLeast(NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"], @"8.0.81")) {
+        return CSStatisticsReaderFail(error, CSStatisticsReaderUnsupportedHost, @"消息统计和 AI 总结需要微信 8.0.81 或更高版本。");
+    }
+    if (!self.conversationID.length ||
         self.startTimestamp <= 0 || self.endTimestamp <= self.startTimestamp || self.endTimestamp > UINT32_MAX) {
-        return CSStatisticsReaderFail(error, CSStatisticsReaderUnsupportedHost, @"当前微信版本或时间范围无法使用已验证的本机消息读取接口。");
+        return CSStatisticsReaderFail(error, CSStatisticsReaderUnsupportedHost, @"当前会话或时间范围无法读取本机消息。");
     }
 
     @try {
@@ -266,8 +264,8 @@ static NSString *CSStatisticsPatSender(id wrap, NSString *conversation, NSString
             return CSStatisticsReaderFail(error, CSStatisticsReaderUnsupportedHost, @"当前微信缺少已验证的本机消息分页接口。");
         }
 
-        // 8.0.81.35 CMessageMgr forwards to CMessageDB's bounded ascending
-        // query ordered by (createTime, msgLocalId), with a strict tuple cursor.
+        // The native query verified in 8.0.81.35 orders rows by
+        // (createTime, msgLocalId). Validate that cursor on every page.
         // Use one-second padding at the start and filter the exact range below.
         unsigned int start = (unsigned int)self.startTimestamp - 1;
         unsigned int end = (unsigned int)self.endTimestamp;

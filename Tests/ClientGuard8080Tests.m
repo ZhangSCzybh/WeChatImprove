@@ -71,7 +71,11 @@ static void Configure(NSUserDefaults *defaults){
 }
 
 int main(int argc,const char **argv){@autoreleasepool{
-    BOOL unsupported=argc>1 && !strcmp(argv[1],"--unsupported");
+    BOOL unsupported=NO;NSString *acceptedVersion=@"8.0.80";
+    for (int index=1;index<argc;index++) {
+        if (!strcmp(argv[index],"--unsupported")) unsupported=YES;
+        else if (!strncmp(argv[index],"--host=",7)) acceptedVersion=[NSString stringWithUTF8String:argv[index]+7];
+    }
     Class jailClass=HostClass(@"JailBreakHelper"),detectionClass=HostClass(@"WCSHmdtMgr");
     CHECK(class_addMethod(object_getClass(jailClass),NSSelectorFromString(@"JailBroken"),
         unsupported?(IMP)OriginalChar:(IMP)OriginalBool,unsupported?"c@:":"B16@0:8"));
@@ -87,7 +91,7 @@ int main(int argc,const char **argv){@autoreleasepool{
     NSURL *library=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
     CHECK([NSFileManager.defaultManager createDirectoryAtURL:library withIntermediateDirectories:YES attributes:nil error:NULL]);
     CSClientGuardUseTestDefaults(defaults,@"/tmp/ClientGuard8080.app",library);
-    CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.35");
+    CSClientGuardUseTestHostVersion(@"8.0.79",@"8.0.80.34");
     CSClientGuardStart();Configure(defaults);
     CHECK(HookCount==0);CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
     CHECK(CallBool(jailClass,@"JailBroken",unsupported));CHECK(CallBool(jail,@"IsJailBreak",NO));
@@ -95,9 +99,16 @@ int main(int argc,const char **argv){@autoreleasepool{
     CHECK(TaskOriginals==1 && LastBehavior==behavior && LastConfig==&config);
     CHECK(LastTask==(unsupported?ULLONG_MAX-7:UINT_MAX-7));
     CHECK(![Interface(CSClientGuardDeviceChecks,@"+[JailBreakHelper JailBroken]")[@"hostMatched"] boolValue]);
-    CSClientGuardUseTestHostVersion(@"8.0.79",@"8.0.80.34");CSClientGuardRefresh();CHECK(HookCount==0);
-    CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.34");CSClientGuardRefresh();
-    CHECK(CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));CHECK(HookCount==(unsupported?2:4));
+    for (NSString *version in @[@"8.0.79.999", @"8.0.8", @"8.0", @"8..80", @"8.0.80beta", @"8.0.80.", @""]) {
+        CSClientGuardUseTestHostVersion(version,@"8.0.80.34");CSClientGuardRefresh();
+        CHECK(!CSClientGuardHostVersionIsAtLeast(@"8.0.80"));CHECK(HookCount==0);
+        CHECK(![Interface(CSClientGuardDeviceChecks,@"+[JailBreakHelper JailBroken]")[@"hostMatched"] boolValue]);
+    }
+    // An arbitrary build of the minimum marketing version can install both
+    // direct native adapters; the separate exact identity matcher stays exact.
+    CSClientGuardUseTestHostVersion(acceptedVersion,@"8.0.80.35");CSClientGuardRefresh();
+    CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));CHECK(HookCount==(unsupported?2:4));
+    CHECK(CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
     CHECK([Interface(CSClientGuardDeviceChecks,@"+[JailBreakHelper JailBroken]")[@"hostMatched"] boolValue]);
     CHECK(Metric(CSClientGuardDeviceChecks,@"installedInterfaces")== (unsupported?1:2));
     CHECK(Metric(CSClientGuardDetectionResults,@"installedInterfaces")== (unsupported?1:2));
@@ -143,8 +154,14 @@ int main(int argc,const char **argv){@autoreleasepool{
     uint64_t observations=Metric(CSClientGuardDeviceChecks,@"observed");
     NSString *summary=CSClientGuardDiagnosticSummary();CHECK([summary containsString:@"至少一个接口已安装"]);
     CHECK(Metric(CSClientGuardDeviceChecks,@"observed")==observations);
+    for (NSString *version in @[@"8.0.80", @"8.0.81", @"8.0.100", @"9.0.0"]) {
+        CSClientGuardUseTestHostVersion(version,nil);
+        CHECK(CSClientGuardHostVersionIsAtLeast(@"8.0.80"));
+        CHECK([Interface(CSClientGuardDeviceChecks,@"+[JailBreakHelper JailBroken]")[@"hostMatched"] boolValue]);
+        CHECK([Interface(CSClientGuardDeviceChecks,@"+[JailBreakHelper JailBroken]")[@"minimumHostVersion"] isEqual:@"8.0.80"]);
+    }
     [defaults removePersistentDomainForName:suite];
     [NSFileManager.defaultManager removeItemAtURL:library error:NULL];
-    printf("ClientGuard 8.0.80.34 (%s): %lu assertions passed\n",unsupported?"unsupported ABI":"verified ABI",(unsigned long)Assertions);
+    printf("ClientGuard native minimum 8.0.80, host %s (%s): %lu assertions passed\n",acceptedVersion.UTF8String,unsupported?"unsupported ABI":"compatible ABI",(unsigned long)Assertions);
     return 0;
 }}

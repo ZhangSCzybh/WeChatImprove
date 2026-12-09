@@ -1,6 +1,7 @@
 #import "CSClientGuard.h"
 #import "CSClientGuardInterfaceRegistry.h"
 #import "CSCloseFriendSignatures.h"
+#import "../Headers/CSWeChatHostVersion.h"
 #include <stdatomic.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
@@ -95,6 +96,9 @@ BOOL CSClientGuardHostMatches(NSString *version,NSString *build) {
     NSDictionary *identity=HostIdentity();
     return [identity[@"version"] isEqualToString:version] && [identity[@"build"] isEqualToString:build];
 }
+BOOL CSClientGuardHostVersionIsAtLeast(NSString *minimumVersion) {
+    return CSWeChatHostVersionIsAtLeast(HostIdentity()[@"version"], minimumVersion);
+}
 static NSDictionary *InterfaceIdentity(NSString *name) {
     if(name.length<5 || (![name hasPrefix:@"-["] && ![name hasPrefix:@"+["]) || ![name hasSuffix:@"]"])return nil;
     NSRange space=[name rangeOfString:@" "];if(space.location==NSNotFound || space.location<3)return nil;
@@ -145,8 +149,14 @@ static NSDictionary *ReadInterface(NSString *identity,NSString *status) {
         @"oppositeEncoding":oppositeEncoding?[NSString stringWithUTF8String:oppositeEncoding]:@"",
         @"availabilityCode":availabilityCode,@"availabilityReason":availabilityReason,
         @"installationCode":installationCode,@"installed":@(installed),@"diagnosticOnly":@(diagnosticOnly)} mutableCopy];
+    NSString *minimumVersion=registration[@"minimumHostVersion"];
     NSString *hostVersion=registration[@"hostVersion"],*hostBuild=registration[@"hostBuild"];
-    if(hostVersion || hostBuild) {
+    if(minimumVersion) {
+        record[@"minimumHostVersion"]=minimumVersion;
+        record[@"hostMatched"]=@(CSClientGuardHostVersionIsAtLeast(minimumVersion));
+        if(hostVersion)record[@"verifiedHostVersion"]=hostVersion;
+        if(hostBuild)record[@"verifiedHostBuild"]=hostBuild;
+    } else if(hostVersion || hostBuild) {
         record[@"supportedHostVersion"]=hostVersion?:@"";record[@"supportedHostBuild"]=hostBuild?:@"";
         record[@"hostMatched"]=@(CSClientGuardHostMatches(hostVersion?:@"",hostBuild?:@""));
     }
@@ -203,10 +213,10 @@ NSArray<NSDictionary *> *CSClientGuardOptions(void) {
             @{@"identifier":@"crash_monitor",@"title":@"跳过崩溃监控安装",@"detail":@"跳过 KSCrash 安装及监控设置；保留已有报告，恢复需重启。",@"capability":@(CSClientGuardCrashMonitor),@"experimental":@YES},
             @{@"identifier":@"safe_mode",@"title":@"阻止进入安全模式",@"detail":@"将安全模式判断改为否，可能影响故障恢复；关闭后需重启。",@"capability":@(CSClientGuardSafeMode),@"experimental":@YES},
             @{@"identifier":@"friend_scope",@"title":@"好友验证查询范围",@"detail":@"保留原好友请求和参数，将同步验证过程纳入已开启的查询范围。",@"capability":@(CSClientGuardFriendScope),@"experimental":@NO},
-            @{@"identifier":@"device_checks",@"title":@"替换本地环境检测结果",@"detail":@"8.0.80.34 接入本地越狱判断并保留原检查副作用；其他环境接口按兼容接入，不更改系统环境。",@"capability":@(CSClientGuardDeviceChecks),@"experimental":@YES},
+            @{@"identifier":@"device_checks",@"title":@"替换本地环境检测结果",@"detail":@"微信 8.0.80 及以上按接口签名接入本地越狱判断并保留原检查副作用；其他环境接口按兼容接入，不更改系统环境。",@"capability":@(CSClientGuardDeviceChecks),@"experimental":@YES},
             @{@"identifier":@"basic_data",@"title":@"屏蔽基础检测数据",@"detail":@"仅对 MMClientCacheManager.getBasicData 返回空值。",@"capability":@(CSClientGuardBasicData),@"experimental":@YES},
             @{@"identifier":@"cc_data",@"title":@"拦截扩展检测数据",@"detail":@"跳过 WCExtInfo.setCcData:；不修改好友请求中的扩展反垃圾字段。",@"capability":@(CSClientGuardCCData),@"experimental":@YES},
-            @{@"identifier":@"detection_results",@"title":@"屏蔽本地检测结果",@"detail":@"8.0.80.34 拦截 WCS 新任务（含直播采样）；已运行任务不撤销，旧结果接口按兼容接入。",@"capability":@(CSClientGuardDetectionResults),@"experimental":@YES},
+            @{@"identifier":@"detection_results",@"title":@"屏蔽本地检测结果",@"detail":@"微信 8.0.80 及以上按接口签名拦截 WCS 新任务（含直播采样）；已运行任务不撤销，旧结果接口按兼容接入。",@"capability":@(CSClientGuardDetectionResults),@"experimental":@YES},
             @{@"identifier":@"experiment_reports",@"title":@"关闭运行时上报配置",@"detail":@"仅替换已核实的两项字符串配置；其他配置查询保留原方法。",@"capability":@(CSClientGuardExperimentReports),@"experimental":@YES},
             @{@"identifier":@"jailbreak_paths",@"title":@"过滤检查用越狱路径",@"detail":@"仅在检测范围内过滤已知越狱路径查询；其他文件与目录保持原查询。",@"capability":@(CSClientGuardJailbreakPaths),@"experimental":@YES},
             @{@"identifier":@"url_schemes",@"title":@"过滤检查用 URL Scheme",@"detail":@"仅在检测范围内拒绝已知越狱工具 Scheme；正常跳转保持原判断。",@"capability":@(CSClientGuardURLSchemes),@"experimental":@YES},
@@ -620,9 +630,14 @@ NSString *CSClientGuardDiagnosticSummary(void) {
             if([record[@"contract"] length])[lines addObject:[NSString stringWithFormat:@"接口契约：%@",record[@"contract"]]];
             if(![record[@"methodFound"] boolValue] && [record[@"oppositeMethodAvailable"] boolValue])
                 [lines addObject:[NSString stringWithFormat:@"同名%@方法编码：%@；仅供核对，不自动接入",[record[@"classMethod"] boolValue]?@"实例":@"类",record[@"oppositeEncoding"]]];
-            if(record[@"supportedHostBuild"])
+            if(record[@"minimumHostVersion"])
+                [lines addObject:[NSString stringWithFormat:@"此目标支持宿主：微信 %@ 及以上；%@",record[@"minimumHostVersion"],
+                    [record[@"hostMatched"] boolValue]?@"当前版本符合要求":@"当前版本不符合要求，不接入该目标"]];
+            else if(record[@"supportedHostBuild"])
                 [lines addObject:[NSString stringWithFormat:@"此目标支持宿主：%@ (%@)；%@",record[@"supportedHostVersion"],record[@"supportedHostBuild"],
                     [record[@"hostMatched"] boolValue]?@"当前构建匹配":@"当前构建不匹配，不接入该目标"]];
+            if(record[@"verifiedHostBuild"])
+                [lines addObject:[NSString stringWithFormat:@"静态核验样本：%@ (%@)",record[@"verifiedHostVersion"]?:@"",record[@"verifiedHostBuild"]]];
         }
     }
     NSDictionary *states=StatusSnapshot();

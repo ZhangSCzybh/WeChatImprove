@@ -220,12 +220,16 @@ static const NSInteger UITableViewCellStyleDefault=0,UITableViewCellSelectionSty
 @property(nonatomic,strong) CSGroupProjection *projection;
 @property(nonatomic,strong) Preferences *preferences;
 @property(nonatomic,strong) NSDictionary *identityDisplayPaths;
-@property(nonatomic) BOOL snapshotRetryAttempted,dirty,publishing,nativePresentation,pendingScrollToTop,searching;
+@property(nonatomic) BOOL snapshotRetryAttempted,dirty,publishing,nativePresentation,pendingScrollToTop,searching,usesNativeSessionModel;
 @property(nonatomic,strong) NSMutableSet *prefetchedPaths;
 @property(nonatomic,strong) NSMutableArray *queuedNavigation;
 @property(nonatomic) NSUInteger snapshotRetryGeneration,changeDepth,recoveries;
 @property(nonatomic) NSUInteger modelRevision;
 - (BOOL)isActive;
+- (void)clearPendingViewport;
+- (void)restorePendingViewport;
+- (void)beginUserDragging;
+- (void)beginUserScrolling;
 - (void)refresh;
 - (void)requestRecovery;
 - (void)scheduleRefresh;
@@ -238,10 +242,14 @@ static const NSInteger UITableViewCellStyleDefault=0,UITableViewCellSelectionSty
 - (BOOL)isActive { return self.projection.isValid; }
 - (void)requestRecovery { self.recoveries++; }
 - (void)scheduleRefresh {}
+- (void)clearPendingViewport {}
+- (void)restorePendingViewport {}
+- (void)beginUserDragging {}
+- (void)beginUserScrolling {}
 - (void)performInNativePresentation:(void (^)(void))action { if (!self.queuedNavigation) self.queuedNavigation=[NSMutableArray array]; [self.queuedNavigation addObject:[action copy]]; }
 - (BOOL)forwardSwipeInvocation:(NSInvocation *)inv target:(id)target { (void)inv; (void)target; return NO; }
 - (void)refresh {
- NSArray *sections=CSGroupBuildNativeSections(self.controller,self.table,self.controller);
+ NSArray *sections=CSGroupBuildNativeSectionsReusing(self.controller,self.table,self.controller,nil);
  self.projection=[self projectionForSections:sections tabs:@[[WESessionTabItem tabWithType:WETabTypeAll]] selectedTabID:@"preset_0" accountID:account];
  NSMutableDictionary *paths=[NSMutableDictionary dictionary];
  for (NSUInteger i=0;i<self.projection.sections.firstObject.count;i++) paths[self.projection.sections[0][i].userName]=Path(i);
@@ -265,6 +273,9 @@ static NSUInteger checks,failures;
 static void Check(BOOL pass,NSString *name) { checks++; if(!pass) {failures++; fprintf(stderr,"FAIL: %s\n",name.UTF8String);} }
 static CSGroupProjection *Project(NSArray *rows,NSArray *tabs,NSString *tab,NSSet *hidden,NSUInteger revision,CSGroupProjection *previous) {
  return [[CSGroupProjection alloc] initWithSections:@[rows] tabs:tabs selectedTabID:tab filterDuplicates:NO accountID:account hiddenUserNames:hidden privacyRevision:revision previousProjection:previous];
+}
+static NSArray<CSGroupRow *> *FixtureFoldedRows(void) {
+    return CSGroupCopyFoldedRowsSelectingSummary(^CSGroupRow *(NSArray *rows) { (void)rows; return nil; });
 }
 #include "FoldedGroupTests.h"
 #include "FoldedSummaryTests.h"

@@ -8,8 +8,8 @@
 void CSAdPurificationInstallSubscriptionHooks(void);
 typedef void (^CSSubscriptionCompletion)(id, id);
 static atomic_uint_fast64_t Checks, PredicateCalls, DiscardCalls, BoxDiscardCalls, CardCalls;
-static NSUInteger HookCalls;
-static id AFFOutput, Plugins;
+static NSUInteger HookCalls, PushCalls;
+static id AFFOutput, Plugins, LastPushedMessage;
 #define CHECK(c) do { atomic_fetch_add(&Checks, 1); if (!(c)) { NSLog(@"Ad subscriptions FAIL %d: %s", __LINE__, #c); exit(1); } } while (0)
 
 @interface CSSubscriptionCard : NSObject
@@ -120,18 +120,30 @@ static void APIOriginal(int64_t order, bool initial, bool reset, CSSubscriptionC
     if (frame.holdCompletion) frame.pendingCompletion = completion;
     else if (completion) completion(frame.result, frame.error);
 }
+static void PushOriginal(__unused id object, __unused SEL selector, id message) {
+    PushCalls++;
+    LastPushedMessage = message;
+}
 @interface FlutterBrandTLApiImplementation : NSObject
 - (void)getMassSendDataLastOrderId:(int64_t)order initData:(bool)initial resetData:(bool)reset completion:(CSSubscriptionCompletion)completion;
+- (void)onAddBrandTimelineMsg:(id)message;
 @end
 @implementation FlutterBrandTLApiImplementation
 - (void)getMassSendDataLastOrderId:(int64_t)order initData:(bool)initial resetData:(bool)reset completion:(CSSubscriptionCompletion)completion { APIOriginal(order, initial, reset, completion); }
+- (void)onAddBrandTimelineMsg:(id)message { PushOriginal(self, _cmd, message); }
 @end
-@interface FlutterFinderBoxApiImplementation : NSObject
-- (void)getMassSendDataLastOrderId:(int64_t)order initData:(bool)initial resetData:(bool)reset completion:(CSSubscriptionCompletion)completion;
-@end
-@implementation FlutterFinderBoxApiImplementation
-- (void)getMassSendDataLastOrderId:(int64_t)order initData:(bool)initial resetData:(bool)reset completion:(CSSubscriptionCompletion)completion { APIOriginal(order, initial, reset, completion); }
-@end
+static void BoxAPIOriginal(__unused id object, __unused SEL selector, int64_t order,
+    bool initial, bool reset, CSSubscriptionCompletion completion) {
+    APIOriginal(order, initial, reset, completion);
+}
+static Class RegisterBoxDisplay(void) {
+    Class cls = objc_allocateClassPair(NSObject.class, "FlutterFinderBoxApiImplementation", 0);
+    SEL selector = @selector(getMassSendDataLastOrderId:initData:resetData:completion:);
+    CHECK(cls != Nil && class_addMethod(cls, selector, (IMP)BoxAPIOriginal, "v@:qBB@?"));
+    CHECK(class_addMethod(cls, @selector(onAddBrandTimelineMsg:), (IMP)PushOriginal, "v@:@"));
+    objc_registerClassPair(cls);
+    return cls;
+}
 
 @interface CSSubscriptionMigrationFrame : NSObject
 @property(nonatomic, copy) dispatch_block_t action;
@@ -159,6 +171,12 @@ static id MigrationOriginal(__unused id object, __unused SEL selector) {
 @implementation CSWrongMigrationProvider
 - (double)doDataMigrate { CHECK(false); return 1; }
 @end
+static Class RegisterBoxMigrationWithWrongSignature(void) {
+    Class cls = objc_allocateClassPair(CSWrongMigrationProvider.class, "BoxAffBizCppToNativeManagerImpl", 0);
+    CHECK(cls != Nil);
+    objc_registerClassPair(cls);
+    return cls;
+}
 
 void CSAdPurificationInstallNativeHooks(void) { CSAdPurificationInstallSubscriptionHooks(); }
 void CSAdPurificationInstallWebHooks(void) {}
@@ -241,6 +259,12 @@ static void CheckDiscard(id message, bool expected) {
     CHECK([BrandTimelineMsgMgr canTimlineMsgDiscard:message] == expected);
     CHECK(atomic_load(&DiscardCalls) == before + 1);
 }
+static void CheckPush(Class api, id message, BOOL forwarded) {
+    NSUInteger before = PushCalls;
+    ((void (*)(id, SEL, id))objc_msgSend)([api new], @selector(onAddBrandTimelineMsg:), message);
+    CHECK(PushCalls == before + (forwarded ? 1 : 0));
+    if (forwarded) CHECK(LastPushedMessage == message);
+}
 static NSArray *RenderCards(NSArray *messages, BOOL box) {
     NSMutableArray *cards = [NSMutableArray array];
     for (CMessageWrap *message in messages) {
@@ -283,15 +307,79 @@ static void Wait(dispatch_semaphore_t semaphore) {
     CHECK(dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
 }
 
-int main(void) { @autoreleasepool {
+static void TestOrdinaryOnlyHost(NSUserDefaults *defaults) {
+    CHECK(NSClassFromString(@"FlutterFinderBoxApiImplementation") == Nil);
+    CHECK(NSClassFromString(@"BoxAffBizCppToNativeManagerImpl") == Nil);
+    CSAdPurificationStart();
+    Configure(defaults, CSAdPurificationSubscriptions, YES);
+
+    Class ordinaryAPI = FlutterBrandTLApiImplementation.class;
+    Class ordinaryMigration = AffBizCppToNativeManagerImpl.class;
+    CMessageWrap *ad = Message(10002, 6, @"advertising");
+    CMessageWrap *recommendation = Message(10002, 8, @"recommendation");
+    CheckDiscard(ad, false);
+    CheckPush(ordinaryAPI, ad, NO);
+    CheckPush(ordinaryAPI, recommendation, YES);
+    __block Class boxAPI = Nil;
+    __block Class boxMigration = Nil;
+    WithinDisplay(ordinaryAPI, ^{
+        CheckDiscard(ad, true);
+        CheckDiscard(recommendation, false);
+        InMigration(ordinaryMigration, ^{ CheckDiscard(ad, false); });
+        CheckDiscard(ad, true);
+
+        boxAPI = RegisterBoxDisplay();
+        boxMigration = RegisterBoxMigrationWithWrongSignature();
+        // A family that starts loading during an existing display must also
+        // suspend the already installed discard wrapper before any refresh.
+        CheckDiscard(ad, false);
+    });
+
+    NSUInteger initialHooks = HookCalls;
+    CheckPush(boxAPI, ad, YES);
+    CSAdPurificationRefresh();
+    CHECK(HookCalls == initialHooks + 1); // Live additions are independent of migration.
+    CheckPush(boxAPI, ad, NO);
+    CheckPush(boxAPI, recommendation, YES);
+    WithinDisplay(ordinaryAPI, ^{ CheckDiscard(ad, false); });
+    WithinDisplay(boxAPI, ^{ CheckDiscard(ad, false); });
+
+    CHECK(class_addMethod(boxMigration, @selector(doDataMigrate), (IMP)MigrationOriginal, "@@:"));
+    WithinDisplay(ordinaryAPI, ^{ CheckDiscard(ad, false); });
+    NSUInteger hooksWithBoxAddition = HookCalls;
+    CSAdPurificationRefresh();
+    CHECK(HookCalls > hooksWithBoxAddition);
+    for (Class api in @[ordinaryAPI, boxAPI]) {
+        WithinDisplay(api, ^{
+            CheckDiscard(ad, true);
+            InMigration(ordinaryMigration, ^{ CheckDiscard(ad, false); });
+            InMigration(boxMigration, ^{ CheckDiscard(ad, false); });
+            CheckDiscard(ad, true);
+        });
+    }
+    CheckDiscard(ad, false);
+    NSUInteger hooks = HookCalls;
+    CSAdPurificationRefresh();
+    CHECK(HookCalls == hooks);
+}
+
+int main(int argc, const char *argv[]) { @autoreleasepool {
     NSString *suite = [@"CSAdSubscriptionTests." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
     [defaults removePersistentDomainForName:suite];
     CSAdPurificationUseTestDefaults(defaults);
+    if (argc > 1) {
+        CHECK(argc == 2 && strcmp(argv[1], "ordinary-only") == 0);
+        TestOrdinaryOnlyHost(defaults);
+        [defaults removePersistentDomainForName:suite];
+        printf("Ad purification subscriptions (ordinary-only host): %llu checks passed\n",
+            (unsigned long long)atomic_load(&Checks));
+        return 0;
+    }
     // Start with an inherited wrong migration ABI. A correctly typed subclass
     // override later models the missing interface becoming available on retry.
-    Class boxMigration = objc_allocateClassPair(CSWrongMigrationProvider.class, "BoxAffBizCppToNativeManagerImpl", 0);
-    CHECK(boxMigration != Nil); objc_registerClassPair(boxMigration);
+    Class boxAPI = RegisterBoxDisplay();
+    Class boxMigration = RegisterBoxMigrationWithWrongSignature();
     NSDictionary *untouched = UntouchedImplementations();
     IMP discardBefore = method_getImplementation(class_getClassMethod(BrandTimelineMsgMgr.class, @selector(canTimlineMsgDiscard:)));
     IMP apiBefore = method_getImplementation(class_getInstanceMethod(FlutterBrandTLApiImplementation.class, @selector(getMassSendDataLastOrderId:initData:resetData:completion:)));
@@ -310,8 +398,11 @@ int main(void) { @autoreleasepool {
     id throwing = [CSThrowingSubscriptionMessage new], unrelated = [CSUnrelatedSubscriptionMessage new];
     NSArray *source = @[ordinary, ad, recommendation, blankAd, text, nilAd];
     AFFOutput = [source mutableCopy]; Plugins = @[ordinary, ad];
-    NSArray *apis = @[FlutterBrandTLApiImplementation.class, FlutterFinderBoxApiImplementation.class];
-    for (Class api in apis) WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+    NSArray *apis = @[FlutterBrandTLApiImplementation.class, boxAPI];
+    for (Class api in apis) {
+        WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+        CheckPush(api, ad, YES);
+    }
     CHECK(atomic_load(&PredicateCalls) == 0);
 
     Configure(defaults, CSAdPurificationSubscriptions, YES);
@@ -328,6 +419,18 @@ int main(void) { @autoreleasepool {
     CHECK([UntouchedImplementations() isEqual:untouched]);
 
     for (Class api in apis) {
+        // Flutter's live-add notification bypasses the shared discard method.
+        uint64_t discardCalls = atomic_load(&DiscardCalls);
+        CheckPush(api, ad, NO);
+        CheckPush(api, blankAd, NO);
+        CheckPush(api, nilAd, NO);
+        CheckPush(api, recommendation, YES);
+        CheckPush(api, ordinary, YES);
+        CheckPush(api, wrong, YES);
+        CheckPush(api, throwing, YES);
+        CheckPush(api, unrelated, YES);
+        CheckPush(api, nil, YES);
+        CHECK(atomic_load(&DiscardCalls) == discardCalls);
         CheckDiscard(ad, false); // Migration and notification callers outside UI.
         WithinDisplay(api, ^{
             CheckDiscard(ad, true); CheckDiscard(blankAd, true); CheckDiscard(nilAd, true);
@@ -362,7 +465,7 @@ int main(void) { @autoreleasepool {
                 @catch (NSException *exception) { CHECK(exception == sentinel); }
                 CheckDiscard(ad, true);
             }
-            WithinDisplay(FlutterFinderBoxApiImplementation.class, ^{ CheckDiscard(ad, true); });
+            WithinDisplay(boxAPI, ^{ CheckDiscard(ad, true); });
             CheckDiscard(ad, true);
         });
         CheckDiscard(ad, false);
@@ -405,7 +508,7 @@ int main(void) { @autoreleasepool {
     dispatch_semaphore_t entered = dispatch_semaphore_create(0), releaseWorker = dispatch_semaphore_create(0), done = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         CHECK(!NSThread.isMainThread);
-        WithinDisplay(FlutterFinderBoxApiImplementation.class, ^{
+        WithinDisplay(boxAPI, ^{
             CheckDiscard(ad, true); dispatch_semaphore_signal(entered);
             Wait(releaseWorker); CheckDiscard(ad, true);
         });
@@ -425,12 +528,23 @@ int main(void) { @autoreleasepool {
     }
     Configure(defaults, CSAdPurificationRecommendations, YES);
     uint64_t predicatesBefore = atomic_load(&PredicateCalls);
-    for (Class api in apis) WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+    for (Class api in apis) {
+        WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+        CheckPush(api, ad, YES);
+    }
     CHECK(atomic_load(&PredicateCalls) == predicatesBefore);
     Configure(defaults, CSAdPurificationSubscriptions, YES);
-    WithinDisplay(FlutterFinderBoxApiImplementation.class, ^{ CheckDiscard(ad, true); });
+    WithinDisplay(boxAPI, ^{ CheckDiscard(ad, true); });
+    for (Class api in apis) {
+        uint64_t predicates = atomic_load(&PredicateCalls);
+        CheckPush(api, ordinary, YES);
+        CHECK(atomic_load(&PredicateCalls) == predicates + 1);
+    }
     CSAdPurificationSetSetting(CSAdPurificationEnabledKey, NO);
-    for (Class api in apis) WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+    for (Class api in apis) {
+        WithinDisplay(api, ^{ CheckDiscard(ad, false); });
+        CheckPush(api, ad, YES);
+    }
     CHECK(CSAdPurificationActiveScopes() == 0);
     CHECK(HookCalls == hooks && CSAdPurificationInstalledHookCount() == installed);
     CHECK([UntouchedImplementations() isEqual:untouched]);

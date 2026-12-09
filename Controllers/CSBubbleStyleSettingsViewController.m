@@ -62,13 +62,13 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
     NSMutableArray *appearance=[NSMutableArray arrayWithObject:enabled];
     if (self.style.enabled) {
         CSSettingItem *kind=[CSSettingItem itemWithTitle:@"选择气泡样式" iconName:@"rectangle.stack" iconColor:UIColor.systemPurpleColor detail:CSBubbleStyleKindTitle(self.style.kind)];
-        kind.actionBlock=^{ [weakSelf showChoice:@"选择气泡样式" message:@"经典圆角保持四角圆润；连续圆角在合并消息的连接处使用直角，发送方在右侧、接收方在左侧，单条保持四角圆角。" titles:@[@"经典圆角",@"连续圆角"] values:@[@0,@1] key:CSBubbleStyleKindKey selected:weakSelf.style.kind]; };
+        kind.actionBlock=^{ [weakSelf showChoice:@"选择气泡样式" message:@"经典圆角保留四角；连续圆角将合并消息的连接处设为直角，单条消息仍保留四角。" titles:@[@"经典圆角",@"连续圆角"] values:@[@0,@1] key:CSBubbleStyleKindKey selected:weakSelf.style.kind]; };
         CSSettingItem *radius=[CSSettingItem itemWithTitle:@"圆角大小设置" iconName:@"slider.horizontal.3" iconColor:UIColor.systemOrangeColor detail:[NSString stringWithFormat:@"%.0f",self.style.radius]];
         radius.actionBlock=^{ [weakSelf showCornerRadiusPicker]; };
         [appearance addObjectsFromArray:@[kind,radius]];
     }
     [sections addObject:[CSSettingSection sectionWithHeader:@"气泡外观" items:appearance]];
-    [footers addObject:self.style.enabled ? @"应用于普通文本、引用文本、语音及语音/视频通话记录。连续圆角的连接处为直角，其余圆角跟随圆角大小设置。" : @"开启后可选择样式、圆角和颜色。下方连续消息合并可独立使用。"];
+    [footers addObject:self.style.enabled ? @"适用于文本、引用、语音和通话记录；连续圆角配合消息合并使用。" : @"开启后自定义样式、圆角和颜色；消息合并可独立使用。"];
     NSMutableArray *colors=[NSMutableArray array];
     if (self.style.enabled) {
         NSArray *titles=@[@"浅色 · 发送方",@"浅色 · 接收方",@"深色 · 发送方",@"深色 · 接收方"];
@@ -77,7 +77,7 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
             item.actionBlock=^{ [weakSelf showColorPicker:i title:titles[i] text:NO]; };[colors addObject:item];
         }
         [sections addObject:[CSSettingSection sectionWithHeader:@"气泡背景色" items:colors]];
-        [footers addObject:@"点击色块设置底色和透明度。顶部浅色/深色切换仅用于预览。"];
+        [footers addObject:@"点击设置颜色与透明度；顶部外观切换仅用于预览。"];
     }
     self.colorItems=colors;
     NSMutableArray *textColors=[NSMutableArray array];
@@ -89,7 +89,7 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
             item.actionBlock=^{ [weakSelf showTextColorOptions:i title:titles[i]]; };[textColors addObject:item];
         }
         [sections addObject:[CSSettingSection sectionWithHeader:@"字体颜色" items:textColors]];
-        [footers addObject:@"分别设置发送方和接收方的文字颜色，或恢复跟随微信。适用于气泡正文、引用正文、语音时长和通话文字；链接保留原生样式。"];
+        [footers addObject:@"适用于正文、引用、语音时长和通话文字；链接保持原样。"];
     }
     self.textColorItems=textColors;
     CSSettingItem *mergeEnabled=[CSSettingItem switchItemWithTitle:@"连续消息合并" iconName:@"rectangle.3.group" iconColor:UIColor.systemPurpleColor
@@ -100,20 +100,20 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
         CSSettingItem *scope=[CSSettingItem itemWithTitle:@"合并生效范围" iconName:@"scope" iconColor:UIColor.systemTealColor detail:scopes[merge.scope-1]];
         scope.actionBlock=^{ [weakSelf showChoice:@"合并生效范围" message:nil titles:scopes values:@[@1,@2,@3] key:CSMessageMergeScopeKey selected:merge.scope]; };
         CSSettingItem *spacing=[CSSettingItem itemWithTitle:@"组内间距设置" iconName:@"arrow.up.and.down" iconColor:UIColor.systemOrangeColor detail:CSMessageSpacingModeTitle(merge.spacingMode)];
-        spacing.actionBlock=^{ [weakSelf showChoice:@"组内间距" message:@"正常保留原生间距；紧密以组内 2pt（逻辑点）为目标，头像、昵称及附加内容仍保留必要空间。连续圆角在两种间距下均可使用。" titles:@[@"正常",@"紧密"] values:@[@0,@1] key:CSMessageMergeSpacingModeKey selected:merge.spacingMode]; };
+        spacing.actionBlock=^{ [weakSelf showChoice:@"组内间距" message:@"正常沿用微信间距；紧密以 2 pt 为目标，并保留头像、昵称等必要空间。" titles:@[@"正常",@"紧密"] values:@[@0,@1] key:CSMessageMergeSpacingModeKey selected:merge.spacingMode]; };
         CSSettingItem *avatar=[CSSettingItem itemWithTitle:@"头像保留位置" iconName:@"person.crop.circle" iconColor:UIColor.systemIndigoColor detail:merge.avatarPosition==2 ? @"首条消息" : @"末条消息"];
-        avatar.actionBlock=^{ [weakSelf showChoice:@"头像保留位置" message:@"选择一组连续消息保留哪一条的头像。连续圆角的首条和末条按消息顺序确定。" titles:@[@"首条消息",@"末条消息"] values:@[@2,@1] key:CSMessageMergeAvatarKey selected:merge.avatarPosition]; };
+        avatar.actionBlock=^{ [weakSelf showChoice:@"头像保留位置" message:@"选择连续消息保留首条或末条头像。" titles:@[@"首条消息",@"末条消息"] values:@[@2,@1] key:CSMessageMergeAvatarKey selected:merge.avatarPosition]; };
         [mergeItems addObjectsFromArray:@[scope,spacing,avatar]];
     }
     [sections addObject:[CSSettingSection sectionWithHeader:@"连续消息" items:mergeItems]];
-    [footers addObject:merge.enabled ? @"同一个人的连续消息保留一处头像。选择连续圆角后，连接处的圆角随组内位置变化；通话记录保持独立气泡。" : @"关闭时每条消息独立显示。开启后可设置范围、间距和头像位置，并启用连续圆角的连接效果。"];
+    [footers addObject:merge.enabled ? @"同一人的连续消息共用头像；通话记录保持独立气泡。" : @"开启后可设置合并范围、间距和头像位置。"];
     if (self.style.enabled) {
         CSSettingItem *reset=[CSSettingItem actionItemWithTitle:@"恢复气泡颜色" iconName:@"arrow.counterclockwise" iconColor:UIColor.systemRedColor];
         reset.actionBlock=^{ [weakSelf resetToDefaultColors]; };
         CSSettingItem *resetText=[CSSettingItem actionItemWithTitle:@"恢复字体颜色" iconName:@"textformat" iconColor:UIColor.systemRedColor];
         resetText.actionBlock=^{ [weakSelf resetTextColors]; };
         [sections addObject:[CSSettingSection sectionWithHeader:@"恢复默认" items:@[reset,resetText]]];
-        [footers addObject:@"背景色与字体颜色分别恢复，保留样式、圆角和合并设置。"];
+        [footers addObject:@"仅恢复对应颜色，保留其他设置。"];
     }
     self.sections=sections;self.footers=footers;
 }
@@ -154,7 +154,7 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showCornerRadiusPicker {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"圆角大小设置" message:@"范围 1–30，默认 16。较短的气泡会自动限制圆角，保证内容完整。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"圆角大小设置" message:@"范围 1–30，默认 16；短气泡会自动适配。" preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.keyboardType=UIKeyboardTypeDecimalPad;field.text=[NSString stringWithFormat:@"%.0f",self.style.radius]; }];
     __weak typeof(self) weakSelf=self;
     __weak UIAlertController *weakAlert=alert;
@@ -203,7 +203,7 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
     self.preview.draftColor=nil;[self publishChanges];
 }
 - (void)resetToDefaultColors {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复默认背景色" message:@"恢复四组气泡背景色，保留字体颜色、所选样式、圆角和合并设置。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复默认背景色" message:@"恢复所有气泡背景色，保留字体颜色和其他设置。" preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf=self;
     [alert addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         for (NSInteger i=0;i<4;i++) for (NSString *component in @[@"red",@"green",@"blue",@"alpha"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:CSColorKey(i,component)];
@@ -213,7 +213,7 @@ static UIColor *CSUIColor(CSBubbleRGBA c) { return [UIColor colorWithRed:c.red g
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)resetTextColors {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"字体恢复跟随微信" message:@"清除四组自定义字体颜色，恢复微信原生文字颜色。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"字体恢复跟随微信" message:@"恢复所有气泡字体为微信原生颜色。" preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf=self;
     [alert addAction:[UIAlertAction actionWithTitle:@"恢复" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         for (NSUInteger i=0;i<4;i++) for (NSString *component in @[@"red",@"green",@"blue"])

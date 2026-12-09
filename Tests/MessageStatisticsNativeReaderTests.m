@@ -17,6 +17,9 @@ static NSUInteger displayNameRequests;
 static BOOL mismatchedSelfContact;
 static BOOL mismatchedRoomContact, staleOnGroupAliasRead;
 static NSUInteger groupAliasRequests;
+static NSDictionary *hostMetadata;
+static Class historyManagerClass;
+static NSUInteger historyServiceRequests;
 #define Check(predicate) do { \
     if (!(predicate)) { \
         fprintf(stderr, "Assertion failed at line %d: %s\n", __LINE__, #predicate); \
@@ -53,6 +56,16 @@ static NSUInteger groupAliasRequests;
     Check(limit == 128 && !*hasError);
     if (staleOnNextRead) epoch++;
     return nextPage;
+}
+@end
+
+@interface IncompatibleNativeMessageManager : NSObject
+- (id)GetMsgByCreateTime:(id)conversation startTime:(unsigned int)start endTime:(unsigned int)end afterCreateTime:(unsigned int)time afterLocalID:(unsigned int)localID limit:(unsigned int)limit hasError:(unsigned int *)hasError;
+@end
+@implementation IncompatibleNativeMessageManager
+- (id)GetMsgByCreateTime:(id)conversation startTime:(unsigned int)start endTime:(unsigned int)end afterCreateTime:(unsigned int)time afterLocalID:(unsigned int)localID limit:(unsigned int)limit hasError:(unsigned int *)hasError {
+    Check(NO);
+    return nil;
 }
 @end
 
@@ -124,7 +137,7 @@ static NSUInteger groupAliasRequests;
 static NSString *const historySelector = @"GetMsgByCreateTime:startTime:endTime:afterCreateTime:afterLocalID:limit:hasError:";
 static NSDictionary *NativeHostInfo(id receiver, SEL selector) {
     (void)receiver; (void)selector;
-    return @{@"CFBundleShortVersionString": @"8.0.81", @"CFBundleVersion": @"8.0.81.35"};
+    return hostMetadata;
 }
 BOOL CSBackupIsReady(void) { return YES; }
 BOOL CSBackupAccountIsSuspended(void) { return NO; }
@@ -140,7 +153,10 @@ NSSet<NSString *> *CSGroupChatMemberIDs(NSString *roomID) { return [roomID hasSu
 @implementation CSMessageNativeEnvironment
 - (NSString *)currentAccountID { return @"self"; }
 - (id)serviceNamed:(NSString *)name {
-    if ([name isEqual:@"CMessageMgr"]) return [NativeMessageManager new];
+    if ([name isEqual:@"CMessageMgr"]) {
+        historyServiceRequests++;
+        return [historyManagerClass new];
+    }
     if ([name isEqual:@"CContactMgr"]) return [NativeContactManager new];
     return nil;
 }
@@ -178,10 +194,48 @@ static CMessageWrap *Wrap(unsigned int time, unsigned int localID, unsigned int 
     return wrap;
 }
 
+static void CheckHostCompatibility(void) {
+    nextPage = @[Wrap(100, 1, 1, @"friend", @"self")];
+    for (NSString *version in @[@"8.0.81", @"8.0.82", @"8.0.100", @"9.0.0"]) {
+        hostMetadata = @{@"CFBundleShortVersionString": version, @"CFBundleVersion": @"1234"};
+        CSMessageStatisticsNativeReader *reader = [[CSMessageStatisticsNativeReader alloc] initWithConversationID:conversationID
+            accountID:@"self" epoch:epoch startTimestamp:100 endTimestamp:103];
+        NSError *error = nil;
+        NSArray<CSMessageStatisticsRecord *> *records = [reader readNextPageWithError:&error];
+        Check(error == nil && records.count == 1 && records.firstObject.localID == 1 && !reader.finished);
+    }
+
+    NSUInteger requests = historyServiceRequests;
+    for (id version in @[@"8.0.80", @"8.0.81-beta", @"8.0", @81, NSNull.null]) {
+        hostMetadata = version == NSNull.null ? @{} : @{@"CFBundleShortVersionString": version};
+        CSMessageStatisticsNativeReader *reader = [[CSMessageStatisticsNativeReader alloc] initWithConversationID:conversationID
+            accountID:@"self" epoch:epoch startTimestamp:100 endTimestamp:103];
+        NSError *error = nil;
+        Check([reader readNextPageWithError:&error] == nil && error != nil && !reader.finished);
+    }
+    Check(historyServiceRequests == requests);
+
+    hostMetadata = @{@"CFBundleShortVersionString": @"8.0.82"};
+    CSMessageStatisticsNativeReader *reader = [[CSMessageStatisticsNativeReader alloc] initWithConversationID:conversationID
+        accountID:@"self" epoch:epoch startTimestamp:100 endTimestamp:103];
+    for (Class managerClass in @[NSObject.class, IncompatibleNativeMessageManager.class]) {
+        historyManagerClass = managerClass;
+        NSError *error = nil;
+        NSDictionary *bodies = @{@1: @"old value"};
+        Check([reader readNextPageWithTextBodies:&bodies error:&error] == nil && error != nil && !reader.finished);
+        Check(bodies == nil);
+    }
+    historyManagerClass = NativeMessageManager.class;
+    Check([reader readNextPageWithError:NULL].count == 1 && !reader.finished);
+}
+
 int main(void) {
     @autoreleasepool {
         Method hostInfo = class_getInstanceMethod(object_getClass(NSBundle.mainBundle), @selector(infoDictionary));
         method_setImplementation(hostInfo, (IMP)NativeHostInfo);
+        historyManagerClass = NativeMessageManager.class;
+        CheckHostCompatibility();
+        hostMetadata = @{@"CFBundleShortVersionString": @"8.0.81", @"CFBundleVersion": @"8.0.81.35"};
 
         CSMessageStatisticsNativeReader *reader = [[CSMessageStatisticsNativeReader alloc] initWithConversationID:conversationID accountID:@"self" epoch:epoch startTimestamp:100 endTimestamp:103];
         NSError *error = nil;

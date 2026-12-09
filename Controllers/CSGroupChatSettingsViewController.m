@@ -189,11 +189,11 @@ static void CSGCConfigureTable(UITableView *table) {
     }
     self.actionCells=actions;
     if ([self.configurationKey isEqual:@"welcomeTemplate"])
-        self.variableHelp=@"点“插入变量”添加成员信息：@昵称会提醒新成员，@备注和@微信ID显示对应资料，缺失时留空。支持换行和表情。";
+        self.variableHelp=@"点“插入变量”添加成员信息，缺失时留空。@昵称会提醒新成员；支持换行和表情。";
     else if ([self.configurationKey isEqual:@"departureRoomTemplate"])
-        self.variableHelp=@"此文案发送到成员离开的群。@昵称、@备注、@微信ID仅显示文字，缺失时留空；@离群类型显示离群原因。";
+        self.variableHelp=@"发送到成员离开的群，成员变量仅显示文字，缺失时留空；@离群类型显示原因。";
     else
-        self.variableHelp=@"通知仅自己可见，点昵称查看成员资料。@备注、@微信ID显示对应资料，缺失时留空；@离群类型显示离群原因。";
+        self.variableHelp=@"通知仅自己可见，点昵称查看资料。成员资料缺失时留空；@离群类型显示原因。";
     self.variableHelp=[self.variableHelp stringByAppendingString:@"\n@群昵称：群名；@群人数：成员数；@时间：当前时间。"];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stateChanged:) name:CSGroupChatConfigurationDidChange object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stateChanged:) name:@"CSBackupAccountChanged" object:nil];
@@ -568,13 +568,13 @@ static void CSGCConfigureTable(UITableView *table) {
     (void)tableView;
     if (!CSGroupChatManager.sharedManager.ready) return section==0?(CSGroupChatManager.sharedManager.statusText?:@"当前账号尚未就绪，请稍后重试。"):nil;
     if (section==0) {
-        NSString *help=@"选择群聊，设置文案和延迟，新成员入群后自动欢迎。已有成员不补发，文案中使用 @昵称可提醒新成员。";
+        NSString *help=@"在所选群聊欢迎新成员，已有成员不补发。@昵称可提醒新成员。";
         NSString *status=CSGroupChatManager.sharedManager.statusText;
         return status.length?[help stringByAppendingFormat:@"\n%@",status]:help;
     }
-    if (section==1) return @"选择监控群聊，成员离群时显示仅自己可见的通知。开启“通知发送本群”可另发群消息。后台处理需开启“后台运行”，受系统限制。";
-    if (section==2) return @"自动将新加入的群保存到通讯录，已有群不补存。";
-    if (section==3) return @"选择群聊，核对清单后确认退出。默认保留聊天记录。";
+    if (section==1) return @"成员离群时通知自己，可另发群消息。后台处理需开启“后台运行”，效果受系统限制。";
+    if (section==2) return @"仅保存新加入的群，已有群不补存。";
+    if (section==3) return @"核对所选群聊后退出，默认保留聊天记录。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -627,7 +627,7 @@ static void CSGCConfigureTable(UITableView *table) {
 - (void)editDelay {
     if (!CSGCRequireAuthorization(self) || self.saving || !CSSettingsCanPresentFrom(self)) return;
     NSDictionary *context=CSGCContext(); __weak typeof(self) weakSelf=self;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"发送延迟" message:@"输入 0–300 的整数秒数，0 表示立即发送。" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"发送延迟" message:@"输入 0–300 秒的整数，0 为立即发送。" preferredStyle:UIAlertControllerStyleAlert];
     __weak UIAlertController *weakAlert=alert;
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field){ field.keyboardType=UIKeyboardTypeNumberPad; field.text=[CSGroupChatManager.sharedManager.configuration[@"welcomeDelay"] description]; field.placeholder=@"3"; }];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];

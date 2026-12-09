@@ -1,6 +1,14 @@
 #import "CSAdPurification.h"
 #import "CSCloseFriendSignatures.h"
 #import <objc/message.h>
+#include <stdatomic.h>
+
+static NSString *const OrdinaryMigrationClass = @"AffBizCppToNativeManagerImpl";
+static NSString *const OrdinaryDisplayClass = @"FlutterBrandTLApiImplementation";
+static NSString *const BoxMigrationClass = @"BoxAffBizCppToNativeManagerImpl";
+static NSString *const BoxDisplayClass = @"FlutterFinderBoxApiImplementation";
+static atomic_bool OrdinaryMigrationGuardInstalled;
+static atomic_bool BoxMigrationGuardInstalled;
 
 // Both Flutter APIs synchronously build their cards within getMassSendData.
 // Keep this context per thread: the shared discard predicate also serves AFF
@@ -9,6 +17,16 @@ static _Thread_local NSUInteger SubscriptionDisplayDepth;
 
 static BOOL SubscriptionEnabled(void) {
     return CSAdPurificationShouldApply(CSAdPurificationSubscriptions);
+}
+
+static BOOL SubscriptionMigrationsCovered(void) {
+    // Both displays use the same discard method. A family can be absent, but
+    // once either class appears, its migration must be guarded before filtering.
+    BOOL ordinaryCovered = atomic_load_explicit(&OrdinaryMigrationGuardInstalled, memory_order_acquire) ||
+        (!NSClassFromString(OrdinaryMigrationClass) && !NSClassFromString(OrdinaryDisplayClass));
+    BOOL boxCovered = atomic_load_explicit(&BoxMigrationGuardInstalled, memory_order_acquire) ||
+        (!NSClassFromString(BoxMigrationClass) && !NSClassFromString(BoxDisplayClass));
+    return ordinaryCovered && boxCovered;
 }
 
 static BOOL SubscriptionMessageIsAd(id message) {
@@ -50,9 +68,9 @@ static BOOL InstallDiscardHook(void) {
     __block IMP original = NULL;
     IMP replacement = imp_implementationWithBlock(^bool(id object, id message) {
         bool discarded = ((bool (*)(id, SEL, id))original)(object, selector, message);
-        if (discarded || !SubscriptionDisplayDepth || !SubscriptionEnabled()) return discarded;
+        if (discarded || !SubscriptionDisplayDepth || !SubscriptionEnabled() || !SubscriptionMigrationsCovered()) return discarded;
         BOOL advertising = SubscriptionMessageIsAd(message);
-        return advertising && SubscriptionDisplayDepth && SubscriptionEnabled();
+        return advertising && SubscriptionDisplayDepth && SubscriptionEnabled() && SubscriptionMigrationsCovered();
     });
     // Both the normal and Box display loops use this class method BEFORE
     // converting/adding a card. Box does not tolerate a nil converted card.
@@ -85,13 +103,33 @@ static void InstallDisplayScope(NSString *className) {
         "v@:qBB@?", replacement, &original);
 }
 
+static void InstallDisplayAdditionHook(NSString *className) {
+    SEL selector = NSSelectorFromString(@"onAddBrandTimelineMsg:");
+    __block IMP original = NULL;
+    IMP replacement = imp_implementationWithBlock(^(id object, id message) {
+        if (SubscriptionEnabled() && SubscriptionMessageIsAd(message) && SubscriptionEnabled()) return;
+        ((void (*)(id, SEL, id))original)(object, selector, message);
+    });
+    // Live additions go straight to Flutter without the list's discard check.
+    CSAdPurificationInstallHook(className, NSStringFromSelector(selector), NO,
+        "v@:@", replacement, &original);
+}
+
 void CSAdPurificationInstallSubscriptionHooks(void) {
     if (!SubscriptionEnabled()) return;
-    BOOL ordinaryMigration = InstallMigrationGuard(@"AffBizCppToNativeManagerImpl");
-    BOOL boxMigration = InstallMigrationGuard(@"BoxAffBizCppToNativeManagerImpl");
-    // A missing guard leaves presentation filtering uninstalled. Retrying later
-    // uses the common installer without adding duplicate predecessor wrappers.
-    if (!ordinaryMigration || !boxMigration || !InstallDiscardHook()) return;
-    InstallDisplayScope(@"FlutterBrandTLApiImplementation");
-    InstallDisplayScope(@"FlutterFinderBoxApiImplementation");
+    InstallDisplayAdditionHook(OrdinaryDisplayClass);
+    InstallDisplayAdditionHook(BoxDisplayClass);
+    if (!atomic_load_explicit(&OrdinaryMigrationGuardInstalled, memory_order_acquire) &&
+        InstallMigrationGuard(OrdinaryMigrationClass)) {
+        atomic_store_explicit(&OrdinaryMigrationGuardInstalled, true, memory_order_release);
+    }
+    if (!atomic_load_explicit(&BoxMigrationGuardInstalled, memory_order_acquire) &&
+        InstallMigrationGuard(BoxMigrationClass)) {
+        atomic_store_explicit(&BoxMigrationGuardInstalled, true, memory_order_release);
+    }
+    if (!SubscriptionMigrationsCovered() ||
+        (!NSClassFromString(OrdinaryDisplayClass) && !NSClassFromString(BoxDisplayClass)) ||
+        !InstallDiscardHook()) return;
+    InstallDisplayScope(OrdinaryDisplayClass);
+    InstallDisplayScope(BoxDisplayClass);
 }

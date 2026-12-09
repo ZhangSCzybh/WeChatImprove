@@ -102,9 +102,9 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
-    if (section == 0) return @"总开关与各范围默认关闭。开启总开关后，所选范围才会生效；关闭总开关会保留各范围的选择。";
-    if (section == 1) return @"请打开需要净化的广告范围。更改后重新打开相关页面生效；关闭后影响后续加载，当前页面已加载的内容可能需要重新进入。";
-    return @"按需净化订阅号页面的推荐内容，与订阅号广告分别配置。此项也需要开启总开关。";
+    if (section == 0) return @"开启总开关后生效，关闭时保留各项选择。";
+    if (section == 1) return @"按需选择净化范围，更改后重新进入相关页面。";
+    return @"需开启总开关，与订阅号广告独立设置。";
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

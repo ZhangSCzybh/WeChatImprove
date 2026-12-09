@@ -90,7 +90,7 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 @property(nonatomic,strong) id groupPreferences;
 @property(nonatomic,strong) TestTable *tableView;
 @property(nonatomic,strong) WEColorPreviewView *indicatorColorPreview,*selectedTextColorPreview,*regionBackgroundColorPreview;
-@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem,*regionItem;
+@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem,*regionItem,*regionCornerItem;
 @property(nonatomic) CSGroupColorType currentColorType;
 @property(nonatomic,weak) CSGroupColorPicker *activeColorPicker;
 @property(nonatomic) NSUInteger setups,notifications;
@@ -102,6 +102,7 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 - (NSString *)colorPreferenceKeyForType:(CSGroupColorType)type;
 - (void)showColorPicker;
 - (void)showRegionBackgroundColorOptions;
+- (void)showRegionCornerPercentPicker;
 - (void)restoreRegionBackgroundColorForKey:(NSString *)key;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker;
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker;
@@ -114,11 +115,13 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 - (void)setupData {
     self.setups++;
     __weak typeof(self) weakSelf=self;
+    NSUserDefaults *defaults=colorDefaults;
 #include "GroupColorSettingsRows.h"
     self.indicatorItem=indicatorColorItem; self.selectedItem=selectedTextColorItem;
-    self.regionItem=regionBackgroundColorItem;
+    self.regionItem=regionBackgroundColorItem;self.regionCornerItem=regionCornerItem;
 }
 - (void)showRegionBackgroundColorOptions {}
+- (void)showRegionCornerPercentPicker {}
 - (void)reloadChatGroupSettings { self.notifications++; }
 @end
 
@@ -194,6 +197,13 @@ int main(void) { @autoreleasepool {
     [vc showColorPicker];
     picker=vc.presentedController;
     Check([picker.preferenceKey isEqual:CSGroupRegionBackgroundColorKey] && [picker.selectedColor.token isEqual:@"gray-0.929-1.0"],@"the light picker starts at the original group header tone");
+    Check([vc.regionCornerItem.detail isEqual:@"跟随列表圆角"],@"default group region inherits list radius");
+    for (NSNumber *percent in @[@0,@50,@100]) {
+        [colorDefaults setObject:percent forKey:CSGroupRegionCornerPercentKey];
+        [vc setupData];
+        Check([vc.regionCornerItem.detail isEqual:[percent.stringValue stringByAppendingString:@"%"]] && ![vc currentRegionBackgroundColor],
+              @"explicit radius percentage and default region color remain independent");
+    }
     [colorDefaults removePersistentDomainForName:suite];
     printf("Group color settings: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;

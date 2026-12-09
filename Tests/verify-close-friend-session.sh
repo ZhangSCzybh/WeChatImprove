@@ -17,20 +17,14 @@ def extract(marker):
 markers=['- (CSGroupProjection *)projectionForSections:', '- (BOOL)accountMatches', '- (NSIndexPath *)currentPathForRow:', '- (NSIndexPath *)nativePath:', '- (NSArray *)nativePaths:', '- (NSIndexPath *)displayPath:', '- (BOOL)navigatePrivateSessionsForward:', '- (UITableViewCell *)cellForDisplayPath:(NSIndexPath *)path target:(id)target {', '- (void)forwardInvocation:(NSInvocation *)inv target:(id)target {']
 (Path(sys.argv[2])/'SessionBodies.h').write_text('\n'.join(extract(m) for m in markers))
 (Path(sys.argv[2])/'PrivacyActive.h').write_text(extract('static BOOL CSGroupPrivacyActive('))
+# The native-model and projected refreshes have independent selection/chrome rules.
+source=extract('- (void)refresh {')
 enabled=source[source.index('        BOOL enabled='):source.index('        BOOL privacy=')].strip()
 selection=extract('        if (self.nativePresentation || !enabled || (self.searching && !keepsSearchGroup))')
 chrome=source[source.index('        self.chromeVisible=enabled'):].split(';',1)[0].strip().replace('self.chromeVisible=','BOOL chrome=')+';'
 (Path(sys.argv[2])/'FoldedSelectionBody.h').write_text('- (NSDictionary *)foldedSelectionFixture:(NSArray *)tabs selected:(NSString *)selected { BOOL keepsSearchGroup=NO; '+enabled+'\n'+selection+'\n'+chrome+'\n return @{@"tabs":tabs,@"selected":selected,@"enabled":@(enabled),@"chrome":@(chrome)}; }')
 source=(Path(sys.argv[1])/'Hooks/SessionGroupHooks.xm').read_text()
 (Path(sys.argv[2])/'SessionNavigationHooks.h').write_text('\n'.join(extract('- (void)'+name+' {').replace('%orig','[self originalNativeTraversal]') for name in ['onNextUnreadChat','onNextChat','onLastChat']))
-marker='%hook MainFrameItemView\n'
-if marker in source:
- source=source[source.index(marker):].split('%end',1)[0]
- item_layout=extract('- (void)layoutSubviews {').split('{',1)[1].rsplit('}',1)[0]
-else:item_layout='%orig;'
-(Path(sys.argv[2])/'FoldedItemLayoutHook.h').write_text('static void HookMainFrameItemLayout(id self,void (^original)(void)) { (void)self; '+item_layout.replace('%orig;', 'original();')+' }')
-presentation=(Path(sys.argv[1])/'Controllers/CSCloseFriendSessionPresentation.m').read_text()
-(Path(sys.argv[2])/'SessionPresentationBody.h').write_text('\n'.join(line for line in presentation.splitlines() if not line.startswith('#import')))
 # Instrument only the complete production constructor in this temporary test copy.
 # Summary replacement must not rebuild grouping/maps/counts a second time.
 projection=(Path(sys.argv[1])/'Controllers/CSGroupProjection.m').read_text()
@@ -47,11 +41,7 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-undeclar
 test_status=0
 "$test_dir/session-tests" || test_status=1
 if [[ "${1:-}" != "--navigation-ios" ]]; then
-xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -framework Foundation -framework CoreText -framework CoreGraphics \
- -I"$test_dir" -I"$project_dir/Controllers" "$project_dir/Controllers/CSGroupProjection.m" \
- "$project_dir/Controllers/WESessionTabItem.m" "$project_dir/Controllers/CSCloseFriendPolicy.m" \
- "$project_dir/Tests/CloseFriendSessionPresentationTests.m" -o "$test_dir/presentation-tests"
-"$test_dir/presentation-tests" || test_status=1
+  bash "$project_dir/Tests/verify-close-friend-session-presentation.sh" || test_status=1
 fi
 if [[ "${1:-}" == "--ios" || "${1:-}" == "--navigation-ios" ]]; then
   theos_dir=${THEOS:-/Users/zhangshichao/theos}

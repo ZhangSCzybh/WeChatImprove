@@ -1,0 +1,157 @@
+{
+  "version": "3.1.1",
+  "git_head": "04a175592db724b91cb6508b136d3144afc3fc08",
+  "working_tree_changes_included": true,
+  "generated_at": "2026-12-09T10:25:39.265776+00:00",
+  "source_manifest_count": 594,
+  "iphoneos_sdk": "27.2",
+  "toolchain": [
+    "Xcode 27.2",
+    "Build version 27B52"
+  ],
+  "device_runtime": "pending",
+  "schemes": {
+    "rootless": {
+      "package": "com.wechat.improve_3.1.1_iphoneos-arm64.deb",
+      "metadata": {
+        "Package": "com.wechat.improve",
+        "Version": "3.1.1",
+        "Architecture": "iphoneos-arm64",
+        "Depends": "mobilesubstrate (>= 0.9.5000)"
+      },
+      "architectures": [
+        "arm64",
+        "arm64e"
+      ],
+      "uuid": {
+        "arm64": "060B285F-2ADC-3D08-99CF-10E1E3E2B3AF",
+        "arm64e": "39FF2808-AB07-3D41-932D-BE2E02DEAAD7"
+      },
+      "min_ios": "15.0",
+      "package_dylib_path": "var/jb/Library/MobileSubstrate/DynamicLibraries/WeChatImprove.dylib",
+      "dylib_sha256": "22873ff43144ccd68d63b38508b47234a9e1a54272644486d515aac95be3d19b",
+      "sha256": "2e3010aab8cd7fc927455f8d5ec1d7d93149106eee2b6430cdd5267e6c717c97",
+      "matches_compiled_binary": true,
+      "original_injection_filter": true,
+      "warning_lines": [
+        "Controllers/CSSettingsTableViewController.m:19:10: warning: 'automaticallyAdjustsScrollViewInsets' is deprecated: first deprecated in iOS 11.0 - Use UIScrollView's contentInsetAdjustmentBehavior instead [-Wdeprecated-declarations]",
+        "Controllers/CSSettingsTableViewController.m:19:10: warning: 'automaticallyAdjustsScrollViewInsets' is deprecated: first deprecated in iOS 11.0 - Use UIScrollView's contentInsetAdjustmentBehavior instead [-Wdeprecated-declarations]",
+        "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
+        "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
+        "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
+        "ld: warning: -multiply_defined is obsolete",
+        "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
+        "ld: warning: -multiply_defined is obsolete"
+      ]
+    },
+    "rootful": {
+      "package": "com.wechat.improve_3.1.1_iphoneos-arm.deb",
+      "metadata": {
+        "Package": "com.wechat.improve",
+        "Version": "3.1.1",
+        "Architecture": "iphoneos-arm",
+        "Depends": "mobilesubstrate (>= 0.9.5000)"
+      },
+      "architectures": [
+        "arm64",
+        "arm64e"
+      ],
+      "uuid": {
+        "arm64": "9393CFA4-D6DA-3719-BD0B-AA592888A957",
+        "arm64e": "6801F53B-E277-3B7B-A8EB-20E840296603"
+      },
+      "min_ios": "15.0",
+      "package_dylib_path": "Library/MobileSubstrate/DynamicLibraries/WeChatImprove.dylib",
+      "dylib_sha256": "555e9ecefc5a5d23256ea4398fc0bc6febefa1f597c8ba8583c1f629b9e8010a",
+      "sha256": "5f31f75afc86bd6ce928d327863dca8c7a13966fce697b838995817d9f4f7b72",
+      "matches_compiled_binary": true,
+      "original_injection_filter": true,
+      "warning_lines": [
+        "Controllers/CSSettingsTableViewController.m:19:10: warning: 'automaticallyAdjustsScrollViewInsets' is deprecated: first deprecated in iOS 11.0 - Use UIScrollView's contentInsetAdjustmentBehavior instead [-Wdeprecated-declarations]",
+        "Controllers/CSSettingsTableViewController.m:19:10: warning: 'automaticallyAdjustsScrollViewInsets' is deprecated: first deprecated in iOS 11.0 - Use UIScrollView's contentInsetAdjustmentBehavior instead [-Wdeprecated-declarations]",
+        "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
+        "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
+        "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
+        "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
+        "ld: warning: -multiply_defined is obsolete",
+        "ld: warning: -multiply_defined is obsolete"
+      ]
+    }
+  },
+  "regressions": {
+    "ad-native": {
+      "exit": 0,
+      "command": "bash Tests/verify-ad-purification-native.sh",
+      "checks": 133,
+      "validation_run": "current release task",
+      "summary": "133 checks passed; native ad scopes, ABI checks and original-call restoration"
+    },
+    "ad-subscriptions": {
+      "exit": 0,
+      "command": "bash Tests/verify-ad-purification-subscriptions.sh",
+      "checks": 620,
+      "validation_run": "current release task",
+      "summary": "508 checks plus 112 ordinary-only host checks passed; whole cards, live additions, migration context and delayed interfaces"
+    },
+    "statistics-native-reader": {
+      "exit": 0,
+      "command": "bash Tests/verify-message-statistics-native-reader.sh",
+      "checks": 131,
+      "validation_run": "current release task",
+      "summary": "131 checks passed; minimum 8.0.81, future numeric versions, native query and invalid-host handling"
+    },
+    "client-guard": {
+      "exit": 0,
+      "command": "bash Tests/verify-client-guard.sh",
+      "checks": 6352,
+      "validation_run": "preceding task; no guard source changes since successful validation",
+      "summary": "6352 assertions passed; 8.0.80+ eligibility, build independence, invalid versions, complete ABI checks and diagnostics"
+    },
+    "list-corners": {
+      "exit": 0,
+      "command": "bash Tests/verify-list-corners.sh",
+      "summary": "List corner configuration and shared policy: 711 checks, 0 failures (production code, macOS host)",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    },
+    "cells": {
+      "exit": 0,
+      "command": "bash Tests/verify-list-corner-native-cells.sh",
+      "summary": "Native list corner cells: 267 checks, 0 failures (production core, macOS host, memory defaults)",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    },
+    "page-hooks": {
+      "exit": 0,
+      "command": "bash Tests/verify-list-corner-hook-install.sh",
+      "summary": "List page callbacks (native): 281 checks, 0 failures (real Logos + ObjC dispatch, production core, modeled UIKit/WeChat)\nList page callbacks (unsupported): 2 checks, 0 failures (real Logos + ObjC dispatch, production core, modeled UIKit/WeChat)",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    },
+    "folded-session": {
+      "exit": 0,
+      "command": "bash Tests/verify-close-friend-session-presentation.sh --ios",
+      "summary": "Close-friend session presentation: 81 checks, 0 failures\nSession surface iOS: 4 production units compiled for arm64 and arm64e",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    },
+    "group-spacing": {
+      "exit": 0,
+      "command": "python3 Tests/verify-group-proxy-spacing.py",
+      "summary": "Group nested delegate publication: 228 checks, 0 failures; no manual weak-target clearing\nGroup proxy spacing: 3190 checks, 0 failures; production proxy/install/setter/forwardInvocation/policy and real ObjC messages, host table doubles",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    },
+    "backup-roundtrip": {
+      "exit": 0,
+      "command": "bash Tests/verify-backup-engine.sh",
+      "summary": "Backup engine: 1404 checks passed",
+      "validation_run": "previous 3.1.1 build; related production sources unchanged"
+    }
+  },
+  "feature_host_requirements": {
+    "list_corners": "native card capabilities; no numeric gate",
+    "ad_purification": "per-scope capabilities and ABI; no numeric gate",
+    "statistics_and_ai_summary_native_reader": ">= 8.0.81",
+    "versioned_client_guard_interfaces": ">= 8.0.80"
+  },
+  "static_verification_samples": [
+    "8.0.80.34",
+    "8.0.81.35"
+  ]
+}

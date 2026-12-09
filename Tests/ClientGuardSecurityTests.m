@@ -94,7 +94,10 @@ static void Configure(NSUserDefaults *defaults) {
     CSClientGuardRefresh();
 }
 
-int main(void) {@autoreleasepool {
+int main(int argc,const char **argv) {@autoreleasepool {
+    NSString *acceptedVersion=@"8.0.81";
+    for (int index=1;index<argc;index++)
+        if (!strncmp(argv[index],"--host=",7)) acceptedVersion=[NSString stringWithUTF8String:argv[index]+7];
     Class jailClass=HostClass(@"JailBreakHelper",Nil);id jail=[jailClass new];
     Add(jailClass,@"HasInstallJailbreakPlugin:",(IMP)OriginalJail,"B@:@",NO);
     Class modules=HostClass(@"SecModuleManager",Nil);
@@ -128,10 +131,17 @@ int main(void) {@autoreleasepool {
     NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
     NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:suite] isDirectory:YES];
     CSClientGuardUseTestDefaults(defaults,[root URLByAppendingPathComponent:@"Host.app"].path,root);
-    CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.35");CSClientGuardStart();Configure(defaults);
+    CSClientGuardUseTestHostVersion(@"8.0.79",@"8.0.80.34");CSClientGuardStart();Configure(defaults);
     CHECK(HookCount==0);
     CHECK(![Interface(CSClientGuardSecurityCollection,@"+[SecModuleManager getSecInfo:]")[@"hostMatched"] boolValue]);
-    CSClientGuardUseTestHostVersion(@"8.0.80",@"8.0.80.34");CSClientGuardRefresh();
+    for (NSString *version in @[@"8.0.79.999", @"8.0", @"8..81", @"8.0.81beta", @"8.0.81.", @""]) {
+        CSClientGuardUseTestHostVersion(version,@"8.0.80.34");CSClientGuardRefresh();
+        CHECK(HookCount==0);
+        CHECK(![Interface(CSClientGuardSecurityCollection,@"+[SecModuleManager getSecInfo:]")[@"hostMatched"] boolValue]);
+    }
+    CSClientGuardUseTestHostVersion(acceptedVersion,@"8.0.81.99");CSClientGuardRefresh();
+    CHECK(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34"));
+    CHECK([Interface(CSClientGuardSecurityCollection,@"+[SecModuleManager getSecInfo:]")[@"hostMatched"] boolValue]);
     CHECK(HookCount==19);NSUInteger installed=HookCount;CSClientGuardRefresh();CHECK(HookCount==installed);
     CHECK([Interface(CSClientGuardImages,@"+[SecModuleManager getSuspiciousProcessModulesByDyld]")[@"installationCode"] isEqual:@"signature-unsupported"]);
     CHECK(((int(*)(id,SEL))objc_msgSend)(modules,NSSelectorFromString(@"getSuspiciousProcessModulesByDyld"))==73);
@@ -210,6 +220,14 @@ int main(void) {@autoreleasepool {
         @(CSClientGuardClientReports),@(CSClientGuardCrashReports),@(CSClientGuardExtendedMonitoring)]) {
         uint64_t cap=capability.unsignedLongLongValue;CHECK(Metric(cap,@"observed")==Metric(cap,@"applied")+Metric(cap,@"fallback"));
     }
+    for (NSString *version in @[@"8.0.80", @"8.0.81", @"8.0.100", @"9.0.0"]) {
+        CSClientGuardUseTestHostVersion(version,nil);
+        NSDictionary *record=Interface(CSClientGuardSecurityCollection,@"+[SecModuleManager getSecInfo:]");
+        CHECK([record[@"hostMatched"] boolValue]);
+        CHECK([record[@"minimumHostVersion"] isEqual:@"8.0.80"]);
+        CHECK([record[@"verifiedHostVersion"] isEqual:@"8.0.80"] && [record[@"verifiedHostBuild"] isEqual:@"8.0.80.34"]);
+        CHECK(record[@"supportedHostBuild"]==nil);
+    }
     [defaults removePersistentDomainForName:suite];[NSFileManager.defaultManager removeItemAtURL:root error:NULL];
-    printf("ClientGuard security: %lu assertions passed\n",(unsigned long)Assertions);return 0;
+    printf("ClientGuard security host %s: %lu assertions passed\n",acceptedVersion.UTF8String,(unsigned long)Assertions);return 0;
 }}

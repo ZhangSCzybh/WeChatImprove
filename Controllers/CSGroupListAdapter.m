@@ -10,7 +10,7 @@
 #import "CSGroupNativeBridge.h"
 #import "CSGroupNativeModel.h"
 #import "CSGroupNativeSessionCoordinator.h"
-#import "CSListCornerPageContext.h"
+#import "CSSessionTableSurface.h"
 #import "WESessionTabContainerView.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -732,7 +732,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     BOOL hidesSessions=knownHideOption && policy.enabled && !policy.revealed && [hideOption boolValue];
     if (!unknown && !hidesSessions) return;
     if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-    for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) {
+    for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) {
         // Use the delivered identity, never current native indexes during mutation.
         NSDictionary *delivery=objc_getAssociatedObject(cell,&CellRowKey);
         CSGroupRow *row=delivery[@"row"];
@@ -775,7 +775,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     // different delegate must retain its native meaning.
     if (CSGroupObjectHasClass(delegate,CSGroupTableProxy.class) &&
         ((CSGroupTableProxy *)delegate).adapter==self && !((CSGroupTableProxy *)delegate).target &&
-        CSListCornerOwnsTable(self.controller,table,CSListCornerPageSession)) {
+        CSSessionTableForMainOwner(self.controller)==table) {
         delegate=self.proxies[@1].target ?: self.controller;
     }
     // The setter prepares and commits the delegate proxy once. Preparing here
@@ -993,7 +993,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
             // The table may still have pending cells. Querying UIKit here can start
             // a native layout inside the very path that is withholding it.
-            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+            for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             if (!self.publishing && !coordinator.boundary) [self requestRefresh];
             return;
         }
@@ -1045,7 +1045,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         [self cancelPageTransition];
         self.sessionLayoutHeld=YES;
         if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+        for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
         BOOL needsRefresh=!self.privacyRefreshPending;
         self.privacyRefreshPending=YES;
         if (!policy.blocked && [policy.accountID isEqual:account]) {
@@ -1075,7 +1075,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         [self cancelPageTransition];
         self.sessionLayoutHeld=YES;
         if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+        for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
         self.privacyRefreshPending=YES;
         if (!current.blocked && [current.accountID isEqual:CSGroupCurrentAccountID()]) {
             self.dirty=YES;
@@ -1105,7 +1105,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     CSCloseFriendSnapshot *policy=CSCloseFriendCurrentSnapshot();
     NSString *account=CSGroupCurrentAccountID();
     NSUInteger epoch=CSCloseFriendAccountEpoch();
-    NSArray *cells=CSListCornerAttachedCells(self.table);
+    NSArray *cells=CSSessionTableAttachedCells(self.table);
     BOOL known=policy && !policy.blocked && account.length && [policy.accountID isEqual:account] &&
         [policy.options[@"hideSessions"] isKindOfClass:NSNumber.class];
     BOOL privacy=!known || (policy.enabled && !policy.revealed && [policy.options[@"hideSessions"] boolValue]);
@@ -1158,7 +1158,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         UITableView *table=self.table;
         Class menuClass=NSClassFromString(@"MMBaseMultiMenuTableViewCell");
         SEL hide=NSSelectorFromString(@"setMenuOptionsViewHidden:animated:completionHandler:");
-        for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
+        for (UITableViewCell *cell in CSSessionTableAttachedCells(table)) {
             if (menuClass && [cell isKindOfClass:menuClass] && [cell respondsToSelector:hide] &&
                 CGRectIntersectsRect(table.bounds,[cell convertRect:cell.bounds toView:table]))
                 ((void(*)(id,SEL,BOOL,BOOL,id))objc_msgSend)(cell,hide,YES,NO,nil);
@@ -1176,7 +1176,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     Class menuClass=NSClassFromString(@"MMBaseMultiMenuTableViewCell");
     if (!menuClass) return 0;
     NSUInteger state=0;
-    for (UITableViewCell *cell in CSListCornerAttachedCells(table)) {
+    for (UITableViewCell *cell in CSSessionTableAttachedCells(table)) {
         if (![cell isKindOfClass:menuClass] ||
             !CGRectIntersectsRect(table.bounds,[cell convertRect:cell.bounds toView:table])) continue;
         NSDictionary *delivery=objc_getAssociatedObject(cell,&CellRowKey);
@@ -1265,7 +1265,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     [self invalidateNativeSnapshot];
     @synchronized (self) { self.pendingChanges|=CSGroupChangeUnknown; }
     if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-    for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+    for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
     [self installProxies];
     return YES;
 }
@@ -1419,7 +1419,7 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
             self.projection=nil; self.projecting=YES; self.snapshotRetryAttempted=YES;
             self.sessionLayoutHeld=YES; self.privacyRefreshPending=YES;
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+            for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             // Host row counts may settle after its source rebuild. Retry this
             // UI boundary finitely; our own rebuild notification cannot renew it.
             self.dirty=NO;
@@ -1463,13 +1463,13 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
             ![publicationPolicy.accountID isEqual:account] || ![account isEqual:CSGroupCurrentAccountID()]) {
             self.privacyRefreshPending=YES;self.dirty=YES;
             if (!self.privacyShield) self.privacyShield=[CSCloseFriendListShield new];
-            for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
+            for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) [self.privacyShield shieldCell:cell];
             return;
         }
         if (previouslyProjecting && !self.sessionLayoutHeld) [self.privacyShield prepareForPublication];
         [self publishNativeProjection:metadata previous:previous changes:effectiveChanges changedUserNames:effectiveNames
             previouslyProjecting:previouslyProjecting];
-        for (UITableViewCell *cell in CSListCornerAttachedCells(self.table)) {
+        for (UITableViewCell *cell in CSSessionTableAttachedCells(self.table)) {
             NSIndexPath *path=[self.table indexPathForCell:cell];
             if (path) [self bindNativeCell:cell atPath:path];
         }

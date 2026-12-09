@@ -495,28 +495,28 @@ static NSString *CSInputDimensionText(double value) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
-        return self.liquidGlassEnabled ? @"液态玻璃使用材质自带的边缘。关闭后恢复已保存的边框设置。" : nil;
+        return self.liquidGlassEnabled ? @"液态玻璃使用自带边缘；关闭后恢复边框设置。" : nil;
     }
     
     // 获取当前部分的头部标题
     NSString *sectionHeader = self.sections[section].header;
     
     if ([sectionHeader isEqualToString:@"输入框滑动"]) {
-        return @"在当前聊天输入框内单指左滑或右滑执行操作。清空、复制、剪切针对全部输入内容；粘贴插入光标处或替换选区；发送等同点击微信发送按钮。输入法选词期间不触发，左右滑默认禁用。";
+        return @"在输入框内左右滑执行操作，默认禁用。清空、复制、剪切作用于全部内容；粘贴作用于光标或选区。输入法选词时不触发。";
     } else if ([sectionHeader isEqualToString:@"输入框尺寸"]) {
-        return @"宽度按两侧按钮之间的可用空间计算。基础高度适用于单行输入和按住说话，文字换行时输入框仍会自动增高。";
+        return @"宽度按两侧按钮间的空间计算；基础高度用于单行输入和语音，换行时自动增高。";
     } else if ([sectionHeader isEqualToString:@"输入栏图标大小"]) {
-        return @"分别设置四个图标的大小，支持 16–36 pt。点击区域沿用微信的按钮范围。";
+        return @"图标大小支持 16–36 pt，点击范围保持不变。";
     } else if ([sectionHeader isEqualToString:@"圆角设置"]) {
-        return @"调整输入框圆角的大小，数值越大圆角越明显";
+        return @"数值越大，圆角越明显。";
     } else if ([sectionHeader isEqualToString:@"边框设置"]) {
-        return @"自定义输入框边框的宽度和颜色";
+        return @"设置边框宽度与颜色。";
     } else if ([sectionHeader isEqualToString:@"内容设置"]) {
-        return @"输入框占位文本需开启「启用输入框占位」。语音占位文本留空时跟随微信。";
+        return @"输入框占位需开启上方开关；语音占位留空时跟随微信。";
     } else if ([sectionHeader isEqualToString:@"样式设置"]) {
-        return @"样式设置和高级样式会同时用于已启用的输入框占位文本与自定义语音占位文本。";
+        return @"样式同时用于输入框和语音占位文本。";
     } else if ([sectionHeader isEqualToString:@"高级样式"]) {
-        return @"进一步自定义文本的外观";
+        return @"设置字号、颜色与透明度。";
     }
     
     return nil;
@@ -538,10 +538,10 @@ static NSString *CSInputDimensionText(double value) {
         [self showInputTextAlertForVoice:YES];
     } else if (item == self.inputWidthItem) {
         [self showDimensionInputAlertForItem:item key:CSInputTextWidthPercentKey
-                                     message:@"输入 50–100。100 表示使用两侧按钮之间的全部可用宽度。"];
+                                     message:@"范围 50–100%，100% 使用全部可用宽度。"];
     } else if (item == self.inputHeightItem) {
         [self showDimensionInputAlertForItem:item key:CSInputTextBaseHeightKey
-                                     message:@"输入 30–64 pt。此高度用于单行输入和按住说话。"];
+                                     message:@"范围 30–64 pt，用于单行输入和语音。"];
     } else if ([sectionHeader isEqualToString:@"输入栏图标大小"]) {
         [self showDimensionInputAlertForItem:item key:CSInputTextIconSizePreferences()[indexPath.row]
                                      message:@"输入 16–36 pt。"];
@@ -647,7 +647,7 @@ static NSString *CSInputDimensionText(double value) {
     id stored = [defaults objectForKey:key];
     NSString *currentText = voice ? CSInputTextVoicePlaceholder(stored) : ([stored isKindOfClass:NSString.class] ? stored : kDefaultInputText);
     NSString *title = voice ? @"语音占位文本" : @"设置占位文本";
-    NSString *message = voice ? @"请输入语音按钮在空闲时显示的文字。留空恢复微信默认文字。" : @"请输入要在输入框中显示的文本";
+    NSString *message = voice ? @"设置语音按钮文字，留空跟随微信。" : @"请输入要在输入框中显示的文本";
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
 
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
@@ -771,7 +771,7 @@ static NSString *CSInputDimensionText(double value) {
 
 - (void)showBackgroundColorOptions {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"输入栏背景色"
-                                                                   message:@"调整输入栏和底部安全区域的底色，覆盖输入框及两侧按钮下方。"
+                                                                   message:@"设置输入栏与底部安全区域的背景色。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"选择颜色" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {

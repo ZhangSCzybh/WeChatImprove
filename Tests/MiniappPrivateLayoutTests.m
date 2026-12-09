@@ -33,7 +33,16 @@
 - (void)setVisibleCells:(NSArray *)cells { objc_setAssociatedObject(self,@selector(attachedCells),cells,OBJC_ASSOCIATION_COPY_NONATOMIC); }
 - (NSArray *)attachedCells { return objc_getAssociatedObject(self,@selector(attachedCells)); }
 @end
-static inline NSArray<UITableViewCell *> *CSListCornerAttachedCells(TestTable *table) { return table.attachedCells; }
+static inline NSArray<UITableViewCell *> *CSSessionTableAttachedCells(TestTable *table) { return table.attachedCells; }
+// This replay exercises projected rows. Entering the native model is a fixture error.
+@interface CSGroupNativeSessionCoordinator : NSObject
+@property(nonatomic,readonly) BOOL boundary;
+@property(nonatomic,readonly) NSUInteger revision;
++ (instancetype)sharedCoordinator;
+@end
+@implementation CSGroupNativeSessionCoordinator
++ (instancetype)sharedCoordinator { [NSException raise:@"UnexpectedNativeModel" format:@"Expected projected rows"];return nil; }
+@end
 @interface CSGroupListAdapter (MiniappLayout)
 @property(nonatomic,strong) CSCloseFriendListShield *privacyShield;
 @property(nonatomic) BOOL privacyRefreshPending,sessionLayoutHeld;
@@ -43,6 +52,12 @@ static inline NSArray<UITableViewCell *> *CSListCornerAttachedCells(TestTable *t
 - (void)requestRefresh;
 - (void)performSessionListLayout:(void (^)(void))layout;
 - (void)finishPublicationFixture;
+- (BOOL)adoptCompatibilityModelIfNeeded;
+- (void)cancelInvalidPageTransition;
+- (void)finishPageTransitionIfReady;
+- (void)cancelPageTransition;
+@property(nonatomic) BOOL nativeBoundaryHeld;
+@property(nonatomic,readonly) NSUInteger nativeModelRevision,privacyNotificationDepth;
 - (void)shieldVisiblePrivateRows;
 @end
 static CSGroupListAdapter *layoutAdapter;
@@ -58,6 +73,14 @@ static CSGroupListAdapter *layoutAdapter;
 - (void)setSnapshotEpoch:(NSUInteger)value { objc_setAssociatedObject(self,@selector(snapshotEpoch),@(value),OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 - (NSUInteger)layoutRequests { return [objc_getAssociatedObject(self,@selector(layoutRequests)) unsignedIntegerValue]; }
 - (void)requestRefresh { objc_setAssociatedObject(self,@selector(layoutRequests),@(self.layoutRequests+1),OBJC_ASSOCIATION_RETAIN_NONATOMIC); self.dirty=YES; }
+- (BOOL)adoptCompatibilityModelIfNeeded { return NO; }
+- (void)cancelInvalidPageTransition {}
+- (void)finishPageTransitionIfReady {}
+- (void)cancelPageTransition {}
+- (BOOL)nativeBoundaryHeld { return NO; }
+- (void)setNativeBoundaryHeld:(BOOL)value { (void)value;[NSException raise:@"UnexpectedNativeModel" format:@"Expected projected rows"]; }
+- (NSUInteger)nativeModelRevision { return 0; }
+- (NSUInteger)privacyNotificationDepth { return 0; }
 #include "MiniappLayoutBody.h"
 #include "MiniappPublicationRelease.h"
 - (void)shieldVisiblePrivateRows { for(UITableViewCell *cell in self.table.visibleCells)[self.privacyShield shieldCell:cell]; }
@@ -208,6 +231,9 @@ int main(void) { @autoreleasepool {
     Check(table.layouts==before && a.sessionLayoutHeld && a.layoutRequests==1,@"stale projection privacy revision holds aggregate digest and geometry until rebuilt");
     // Turning both grouping and protection off must release a prior held native list.
     a.projection=nil;policy=[[CSCloseFriendSnapshot alloc]initWithAccountID:account profile:@{@"enabled":@NO,@"friends":@[],@"groups":@[],@"options":@{}} revealed:NO revision:101 blocked:NO];
+    [a performSessionListLayout:^{}];
+    Check(a.sessionLayoutHeld && table.layouts==before,@"disabling protection waits for the pending policy publication before releasing old cells");
+    [a finishPublicationFixture];
     [a performSessionListLayout:^{}];
     Check(!a.sessionLayoutHeld && [table.visibleCells filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(UITableViewCell *cell,NSDictionary *bindings){(void)bindings;return cell.hidden;}]].count==0,@"native presentation after disabling protection releases held cells");
     // Native original may synchronously publish an entirely newer safe projection.

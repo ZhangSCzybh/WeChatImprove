@@ -30,10 +30,18 @@ for fixture in ClientGuardJiDeNativeTests ClientGuardJiDeQueryTests; do
 done
 xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" \
   "$project_dir/Tests/ClientGuard8080Tests.m" -o "$test_dir/ClientGuard8080Tests"
-"$test_dir/ClientGuard8080Tests"
-"$test_dir/ClientGuard8080Tests" --unsupported
+for version in 8.0.80 8.0.81 8.0.100 9.0.0; do
+  "$test_dir/ClientGuard8080Tests" "--host=$version"
+  "$test_dir/ClientGuard8080Tests" --unsupported "--host=$version"
+done
 for fixture in ClientGuardFileTests ClientGuardSecurityTests ClientGuardIdentityTests; do
   xcrun --sdk macosx clang "${flags[@]}" "${sources[@]}" "$project_dir/Tests/$fixture.m" -o "$test_dir/$fixture"
-  "$test_dir/$fixture"
+  if [[ "$fixture" == ClientGuardSecurityTests ]]; then
+    for version in 8.0.80 8.0.81 8.0.100 9.0.0; do
+      "$test_dir/$fixture" "--host=$version"
+    done
+  else
+    "$test_dir/$fixture"
+  fi
   if [[ "$fixture" == ClientGuardFileTests ]]; then "$test_dir/$fixture" --bool; fi
 done

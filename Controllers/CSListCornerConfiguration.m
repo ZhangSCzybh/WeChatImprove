@@ -36,27 +36,95 @@ const CGFloat kDefaultRightMargin = 15.0;
 const CGFloat kDefaultTopSessionTopMargin = 10.0;
 const CGFloat kDefaultNormalSessionTopMargin = 10.0;
 
+NSRange CSListCornerNumberRange(NSString *key) {
+    if ([key isEqualToString:kListCornerRadiusKey]) return NSMakeRange(5, 25);
+    if ([key isEqualToString:kListLeftMarginKey] || [key isEqualToString:kListRightMarginKey]) return NSMakeRange(1, 29);
+    return NSMakeRange(0, 50);
+}
+
+static CGFloat CSListCornerClampNumber(CGFloat value, NSString *key) {
+    NSRange range = CSListCornerNumberRange(key);
+    return MIN(NSMaxRange(range), MAX((CGFloat)range.location, value));
+}
+
+static CGFloat CSListCornerReadNumber(id<CSListCornerDefaults> defaults, NSString *key, CGFloat fallback) {
+    NSNumber *stored = [defaults objectForKey:key];
+    if (![stored isKindOfClass:NSNumber.class]) return fallback;
+    CGFloat value = stored.floatValue;
+    return isfinite(value) ? CSListCornerClampNumber(value, key) : fallback;
+}
+
+static NSUInteger CSListCornerColorIndex(CSListCornerColorRole role, UIUserInterfaceStyle style) {
+    return 2 * role + (style == UIUserInterfaceStyleDark);
+}
+
+static NSArray<NSArray<NSString *> *> *CSListCornerColorKeys(void) {
+    static NSArray<NSArray<NSString *> *> *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[
+            @[kListLightModeBgColorRedKey, kListLightModeBgColorGreenKey, kListLightModeBgColorBlueKey, kListLightModeBgColorAlphaKey],
+            @[kListDarkModeBgColorRedKey, kListDarkModeBgColorGreenKey, kListDarkModeBgColorBlueKey, kListDarkModeBgColorAlphaKey],
+            @[kTopSessionTopMarginLightBgColorRedKey, kTopSessionTopMarginLightBgColorGreenKey, kTopSessionTopMarginLightBgColorBlueKey, kTopSessionTopMarginLightBgColorAlphaKey],
+            @[kTopSessionTopMarginDarkBgColorRedKey, kTopSessionTopMarginDarkBgColorGreenKey, kTopSessionTopMarginDarkBgColorBlueKey, kTopSessionTopMarginDarkBgColorAlphaKey],
+            @[kNormalSessionTopMarginLightBgColorRedKey, kNormalSessionTopMarginLightBgColorGreenKey, kNormalSessionTopMarginLightBgColorBlueKey, kNormalSessionTopMarginLightBgColorAlphaKey],
+            @[kNormalSessionTopMarginDarkBgColorRedKey, kNormalSessionTopMarginDarkBgColorGreenKey, kNormalSessionTopMarginDarkBgColorBlueKey, kNormalSessionTopMarginDarkBgColorAlphaKey],
+        ];
+    });
+    return keys;
+}
+
+static UIColor *CSListCornerDefaultColor(NSUInteger index) {
+    if (index == 0) return [UIColor colorWithRed:1 green:1 blue:1 alpha:1];
+    if (index == 1) return [UIColor colorWithRed:0.11f green:0.11f blue:0.12f alpha:1];
+    return [UIColor colorWithRed:0 green:0 blue:0 alpha:0];
+}
+
 @interface CSListCornerSnapshot ()
 @property(nonatomic) BOOL enabled;
 @property(nonatomic) CGFloat radius, leftMargin, rightMargin, pinnedGap, normalGap;
 @property(nonatomic, copy) NSArray<UIColor *> *colors;
 @end
 @implementation CSListCornerSnapshot
-- (UIColor *)backgroundForStyle:(UIUserInterfaceStyle)style { return self.colors[style == UIUserInterfaceStyleDark ? 1 : 0]; }
-- (UIColor *)pinnedColorForStyle:(UIUserInterfaceStyle)style { return self.colors[style == UIUserInterfaceStyleDark ? 3 : 2]; }
-- (UIColor *)normalColorForStyle:(UIUserInterfaceStyle)style { return self.colors[style == UIUserInterfaceStyleDark ? 5 : 4]; }
-@end
-static UIColor *CSListCornerLoadColor(id<CSListCornerDefaults> defaults, NSString *redKey, NSString *greenKey, NSString *blueKey, NSString *alphaKey, UIColor *fallback) {
-    CGFloat red=[defaults floatForKey:redKey], green=[defaults floatForKey:greenKey];
-    CGFloat blue=[defaults floatForKey:blueKey], alpha=[defaults floatForKey:alphaKey];
-    // Preserve 1.7-17's all-zero sentinel, including opaque background fallback.
-    if ((!red && !green && !blue && !alpha) || !isfinite(red) || !isfinite(green) || !isfinite(blue) || !isfinite(alpha)) return fallback;
-    return [UIColor colorWithRed:red green:green blue:blue alpha:alpha];
+- (BOOL)matchesAppearance:(CSListCornerSnapshot *)other {
+    return other && self.enabled==other.enabled && self.radius==other.radius &&
+           self.leftMargin==other.leftMargin && self.rightMargin==other.rightMargin &&
+           self.pinnedGap==other.pinnedGap && self.normalGap==other.normalGap &&
+           [self.colors isEqualToArray:other.colors];
 }
-@interface CSListCornerConfiguration ()
-@property(nonatomic, strong) id<CSListCornerDefaults> defaults;
-@property(nonatomic, strong) CSListCornerSnapshot *cached;
-@property(nonatomic) NSUInteger revision;
+- (UIColor *)backgroundForStyle:(UIUserInterfaceStyle)style { return self.colors[CSListCornerColorIndex(CSListCornerColorCard, style)]; }
+- (UIColor *)pinnedColorForStyle:(UIUserInterfaceStyle)style { return self.colors[CSListCornerColorIndex(CSListCornerColorPinnedGap, style)]; }
+- (UIColor *)normalColorForStyle:(UIUserInterfaceStyle)style { return self.colors[CSListCornerColorIndex(CSListCornerColorNormalGap, style)]; }
+@end
+
+static UIColor *CSListCornerLoadColor(id<CSListCornerDefaults> defaults, NSUInteger index, NSArray<NSString *> *keys) {
+    CGFloat components[4];
+    for (NSUInteger component = 0; component < 4; component++) {
+        NSNumber *stored = [defaults objectForKey:keys[component]];
+        if (![stored isKindOfClass:NSNumber.class]) return CSListCornerDefaultColor(index);
+        components[component] = stored.floatValue;
+        if (!isfinite(components[component])) return CSListCornerDefaultColor(index);
+    }
+    CGFloat alpha = components[3];
+    if (alpha < 0 || alpha > 1) return CSListCornerDefaultColor(index);
+    return [UIColor colorWithRed:components[0] green:components[1] blue:components[2] alpha:alpha];
+}
+
+static BOOL CSListCornerWriteColor(id<CSListCornerDefaults> defaults, UIColor *color, NSUInteger index) {
+    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
+    if (![color getRed:&red green:&green blue:&blue alpha:&alpha]) return NO;
+    NSArray<NSString *> *keys = CSListCornerColorKeys()[index];
+    [defaults setFloat:red forKey:keys[0]];
+    [defaults setFloat:green forKey:keys[1]];
+    [defaults setFloat:blue forKey:keys[2]];
+    [defaults setFloat:alpha forKey:keys[3]];
+    return YES;
+}
+@interface CSListCornerConfiguration () {
+    id<CSListCornerDefaults> _defaults;
+    CSListCornerSnapshot *_cached;
+    NSUInteger _revision, _cachedRevision;
+}
 @end
 @implementation CSListCornerConfiguration
 + (instancetype)sharedConfiguration {
@@ -72,42 +140,59 @@ static UIColor *CSListCornerLoadColor(id<CSListCornerDefaults> defaults, NSStrin
 }
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 - (void)defaultsChanged:(NSNotification *)notification { [self invalidate]; }
-- (void)invalidate { @synchronized(self) { self.revision++; self.cached=nil; } }
-- (void)saveNumber:(CGFloat)value forKey:(NSString *)key { [self.defaults setFloat:value forKey:key]; [self.defaults synchronize]; [self invalidate]; }
-- (void)saveEnabled:(BOOL)value { [self.defaults setBool:value forKey:kListCornerRadiusEnabledKey]; [self.defaults synchronize]; [self invalidate]; }
-- (void)saveColor:(UIColor *)color redKey:(NSString *)redKey greenKey:(NSString *)greenKey blueKey:(NSString *)blueKey alphaKey:(NSString *)alphaKey {
-    CGFloat red=0,green=0,blue=0,alpha=0; [color getRed:&red green:&green blue:&blue alpha:&alpha];
-    [self.defaults setFloat:red forKey:redKey]; [self.defaults setFloat:green forKey:greenKey];
-    [self.defaults setFloat:blue forKey:blueKey]; [self.defaults setFloat:alpha forKey:alphaKey]; [self.defaults synchronize]; [self invalidate];
+- (void)invalidate { @synchronized(self) { _revision++; } }
+- (void)saveNumber:(CGFloat)value forKey:(NSString *)key {
+    if (!isfinite(value)) return;
+    [_defaults setFloat:CSListCornerClampNumber(value, key) forKey:key];
+    [_defaults synchronize];
+    [self invalidate];
+}
+- (void)saveEnabled:(BOOL)value { [_defaults setBool:value forKey:kListCornerRadiusEnabledKey]; [_defaults synchronize]; [self invalidate]; }
+- (void)saveColor:(UIColor *)color forRole:(CSListCornerColorRole)role style:(UIUserInterfaceStyle)style {
+    if (!CSListCornerWriteColor(_defaults, color, CSListCornerColorIndex(role, style))) return;
+    [_defaults synchronize];
+    [self invalidate];
+}
+- (void)resetAppearance {
+    [_defaults setFloat:kDefaultCornerRadius forKey:kListCornerRadiusKey];
+    [_defaults setFloat:kDefaultLeftMargin forKey:kListLeftMarginKey];
+    [_defaults setFloat:kDefaultRightMargin forKey:kListRightMarginKey];
+    [_defaults setFloat:kDefaultTopSessionTopMargin forKey:kListTopSessionTopMarginKey];
+    [_defaults setFloat:kDefaultNormalSessionTopMargin forKey:kListNormalSessionTopMarginKey];
+    for (NSUInteger index = 0; index < CSListCornerColorKeys().count; index++) {
+        CSListCornerWriteColor(_defaults, CSListCornerDefaultColor(index), index);
+    }
+    [_defaults synchronize];
+    [self invalidate];
 }
 - (CSListCornerSnapshot *)snapshot {
     NSUInteger revision;
-    @synchronized(self) { if (self.cached) return self.cached; revision=self.revision; }
-    // A Defaults notification must be able to invalidate while this read runs.
-    {
-        id<CSListCornerDefaults> defaults=self.defaults;
-        CSListCornerSnapshot *s=[CSListCornerSnapshot new];
-        s.enabled=[defaults boolForKey:kListCornerRadiusEnabledKey];
-        CGFloat radius=[defaults floatForKey:kListCornerRadiusKey];
-        s.radius=isfinite(radius) && radius>0 ? radius : kDefaultCornerRadius;
-        CGFloat leftMargin=[defaults floatForKey:kListLeftMarginKey];
-        s.leftMargin=isfinite(leftMargin) && leftMargin>0 ? leftMargin : kDefaultLeftMargin;
-        CGFloat rightMargin=[defaults floatForKey:kListRightMarginKey];
-        s.rightMargin=isfinite(rightMargin) && rightMargin>0 ? rightMargin : kDefaultRightMargin;
-        CGFloat pinnedGap=[defaults floatForKey:kListTopSessionTopMarginKey];
-        s.pinnedGap=isfinite(pinnedGap) && [defaults objectForKey:kListTopSessionTopMarginKey]!=nil ? pinnedGap : kDefaultTopSessionTopMargin;
-        CGFloat normalGap=[defaults floatForKey:kListNormalSessionTopMarginKey];
-        s.normalGap=isfinite(normalGap) && [defaults objectForKey:kListNormalSessionTopMarginKey]!=nil ? normalGap : kDefaultNormalSessionTopMargin;
-        s.colors=@[
-            CSListCornerLoadColor(defaults, kListLightModeBgColorRedKey, kListLightModeBgColorGreenKey, kListLightModeBgColorBlueKey, kListLightModeBgColorAlphaKey, [UIColor whiteColor]),
-            CSListCornerLoadColor(defaults, kListDarkModeBgColorRedKey, kListDarkModeBgColorGreenKey, kListDarkModeBgColorBlueKey, kListDarkModeBgColorAlphaKey, [UIColor colorWithRed:0.11 green:0.11 blue:0.12 alpha:1]),
-            CSListCornerLoadColor(defaults, kTopSessionTopMarginLightBgColorRedKey, kTopSessionTopMarginLightBgColorGreenKey, kTopSessionTopMarginLightBgColorBlueKey, kTopSessionTopMarginLightBgColorAlphaKey, [UIColor clearColor]),
-            CSListCornerLoadColor(defaults, kTopSessionTopMarginDarkBgColorRedKey, kTopSessionTopMarginDarkBgColorGreenKey, kTopSessionTopMarginDarkBgColorBlueKey, kTopSessionTopMarginDarkBgColorAlphaKey, [UIColor clearColor]),
-            CSListCornerLoadColor(defaults, kNormalSessionTopMarginLightBgColorRedKey, kNormalSessionTopMarginLightBgColorGreenKey, kNormalSessionTopMarginLightBgColorBlueKey, kNormalSessionTopMarginLightBgColorAlphaKey, [UIColor clearColor]),
-            CSListCornerLoadColor(defaults, kNormalSessionTopMarginDarkBgColorRedKey, kNormalSessionTopMarginDarkBgColorGreenKey, kNormalSessionTopMarginDarkBgColorBlueKey, kNormalSessionTopMarginDarkBgColorAlphaKey, [UIColor clearColor]),
-        ];
-        @synchronized(self) { if (revision==self.revision) self.cached=s; }
-        return s;
+    @synchronized(self) {
+        revision=_revision;
+        if (_cached && _cachedRevision==revision) return _cached;
+    }
+    // Never hold the publication lock across a defaults read.
+    id<CSListCornerDefaults> defaults=_defaults;
+    CSListCornerSnapshot *s=[CSListCornerSnapshot new];
+    s.enabled=[defaults boolForKey:kListCornerRadiusEnabledKey];
+    s.radius=CSListCornerReadNumber(defaults, kListCornerRadiusKey, kDefaultCornerRadius);
+    s.leftMargin=CSListCornerReadNumber(defaults, kListLeftMarginKey, kDefaultLeftMargin);
+    s.rightMargin=CSListCornerReadNumber(defaults, kListRightMarginKey, kDefaultRightMargin);
+    s.pinnedGap=CSListCornerReadNumber(defaults, kListTopSessionTopMarginKey, kDefaultTopSessionTopMargin);
+    s.normalGap=CSListCornerReadNumber(defaults, kListNormalSessionTopMarginKey, kDefaultNormalSessionTopMargin);
+    NSArray<NSArray<NSString *> *> *colorKeys = CSListCornerColorKeys();
+    NSMutableArray<UIColor *> *colors = [NSMutableArray arrayWithCapacity:colorKeys.count];
+    [colorKeys enumerateObjectsUsingBlock:^(NSArray<NSString *> *keys, NSUInteger index, BOOL *stop) {
+        (void)stop;
+        [colors addObject:CSListCornerLoadColor(defaults, index, keys)];
+    }];
+    s.colors = colors;
+    @synchronized(self) {
+        // A later defaults write invalidated this pass. Leave it dirty for the next caller.
+        if (revision!=_revision) return _cached ?: s;
+        if (![_cached matchesAppearance:s]) _cached=s;
+        _cachedRevision=revision;
+        return _cached;
     }
 }
 @end

@@ -11,15 +11,23 @@ static inline BOOL UIEdgeInsetsEqualToEdgeInsets(UIEdgeInsets a,UIEdgeInsets b) 
 typedef NS_ENUM(NSInteger, UIUserInterfaceStyle) { UIUserInterfaceStyleUnspecified,UIUserInterfaceStyleLight,UIUserInterfaceStyleDark };
 typedef NS_OPTIONS(NSUInteger, UIRectCorner) { UIRectCornerTopLeft=1,UIRectCornerTopRight=2,UIRectCornerBottomLeft=4,UIRectCornerBottomRight=8,UIRectCornerAllCorners=15 };
 typedef NS_ENUM(NSInteger, UITableViewCellSeparatorStyle) { UITableViewCellSeparatorStyleNone };
+typedef NS_ENUM(NSInteger, UITableViewRowAnimation) { UITableViewRowAnimationNone };
 typedef NSUInteger UIViewAutoresizing;
+static const NSUInteger UIControlEventTouchUpInside = 1UL << 6;
 static const UIViewAutoresizing UIViewAutoresizingFlexibleWidth=1,UIViewAutoresizingFlexibleHeight=2;
 static NSString *const UIFontTextStyleBody=@"body",*const UIFontTextStyleSubheadline=@"subheadline";
 @interface UIFont : NSObject
 @property(nonatomic) CGFloat pointSize;
 + (instancetype)preferredFontForTextStyle:(NSString *)style;
+- (UIFont *)fontWithSize:(CGFloat)size;
 @end
 @class UIGestureRecognizer,UITouch;
 @class UIWindow;
+typedef NS_ENUM(NSInteger, UIApplicationState) { UIApplicationStateActive, UIApplicationStateInactive, UIApplicationStateBackground };
+@interface UIApplication : NSObject
+@property(class, nonatomic, readonly) UIApplication *sharedApplication;
+@property(nonatomic) UIApplicationState applicationState;
+@end
 static NSString *const UIApplicationWillResignActiveNotification=@"UIApplicationWillResignActiveNotification";
 static NSString *const UIApplicationDidEnterBackgroundNotification=@"UIApplicationDidEnterBackgroundNotification";
 static NSString *const UIApplicationWillEnterForegroundNotification=@"UIApplicationWillEnterForegroundNotification";
@@ -51,7 +59,7 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 @property(nonatomic) BOOL isAccessibilityElement;
 @property(nonatomic) UIViewAutoresizing autoresizingMask;
 @property(nonatomic,copy) NSString *accessibilityLabel;
-@property(nonatomic,strong) id accessibilityElements;
+@property(nonatomic,strong) NSArray *accessibilityElements;
 @property(nonatomic,strong) CALayer *layer;
 @property(nonatomic,strong) UIColor *backgroundColor;
 @property(nonatomic,strong) UITraitCollection *traitCollection;
@@ -80,6 +88,11 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 @public UIView *m_subContentView;
 }
 @property(nonatomic,strong) UIView *contentView;
+// Accessor declarations let older fixture subclasses synthesize their own properties.
+- (UIView *)backgroundView;
+- (void)setBackgroundView:(UIView *)view;
+- (UIView *)selectedBackgroundView;
+- (void)setSelectedBackgroundView:(UIView *)view;
 @property(nonatomic) UIEdgeInsets separatorInset,layoutMargins;
 @property(nonatomic) BOOL preservesSuperviewLayoutMargins;
 @property(nonatomic,strong) NSIndexPath *path;
@@ -107,6 +120,13 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 - (void)reloadData;
 - (void)beginUpdates;
 - (void)endUpdates;
+- (void)performBatchUpdates:(void (^)(void))updates completion:(void (^)(BOOL))completion;
+- (void)insertRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation;
+- (void)deleteRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation;
+- (void)moveRowAtIndexPath:(NSIndexPath *)source toIndexPath:(NSIndexPath *)destination;
+- (void)insertSections:(NSIndexSet *)sections withRowAnimation:(UITableViewRowAnimation)animation;
+- (void)deleteSections:(NSIndexSet *)sections withRowAnimation:(UITableViewRowAnimation)animation;
+- (void)moveSection:(NSInteger)section toSection:(NSInteger)destination;
 - (void)drawFooterLine:(BOOL)draw;
 - (CGFloat)originalHeight;
 @end
@@ -122,7 +142,7 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 @property(nonatomic,strong) UIView *contentView,*backgroundView;
 @end
 typedef NS_ENUM(NSInteger, NSTextAlignment) { NSTextAlignmentLeft, NSTextAlignmentCenter };
-typedef NS_ENUM(NSInteger, NSLineBreakMode) { NSLineBreakByClipping=2, NSLineBreakByTruncatingTail=4 };
+typedef NS_ENUM(NSInteger, NSLineBreakMode) { NSLineBreakByCharWrapping=1, NSLineBreakByClipping=2, NSLineBreakByTruncatingTail=4 };
 @interface UILabel : UIView
 @property(nonatomic) NSInteger numberOfLines;
 @property(nonatomic) NSTextAlignment textAlignment;

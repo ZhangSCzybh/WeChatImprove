@@ -70,6 +70,8 @@ NSArray<NSDictionary *> *CSClientGuardCapabilityStates(void);
 NSDictionary *CSClientGuardSessionSnapshot(void);
 /// Exact current host identity check for adapters verified against one build.
 BOOL CSClientGuardHostMatches(NSString *version, NSString *build);
+/// Numeric marketing-version floor, independent of the host build number.
+BOOL CSClientGuardHostVersionIsAtLeast(NSString *minimumVersion);
 NSString *CSClientGuardPreferenceKey(NSString *identifier);
 BOOL CSClientGuardSetting(NSString *key);
 void CSClientGuardSetSetting(NSString *key, BOOL value);

@@ -132,14 +132,14 @@ static void JiDe8080VerifiedHooks(void) {
     BOOL device=CSClientGuardShouldApply(CSClientGuardDeviceChecks,NO);
     BOOL detection=CSClientGuardShouldApply(CSClientGuardDetectionResults,NO);
     if(!device && !detection)return;
-    if(!CSClientGuardHostMatches(@"8.0.80",@"8.0.80.34")){
+    if(!CSClientGuardHostVersionIsAtLeast(@"8.0.80")){
         if(device){
-            CSClientGuardRecordStatus(@"+[JailBreakHelper JailBroken]",@"仅核实于微信 8.0.80.34，当前构建未接入");
-            CSClientGuardRecordStatus(@"-[JailBreakHelper IsJailBreak]",@"仅核实于微信 8.0.80.34，当前构建未接入");
+            CSClientGuardRecordStatus(@"+[JailBreakHelper JailBroken]",@"需要微信 8.0.80 及以上，当前版本未接入");
+            CSClientGuardRecordStatus(@"-[JailBreakHelper IsJailBreak]",@"需要微信 8.0.80 及以上，当前版本未接入");
         }
         if(detection){
-            CSClientGuardRecordStatus(@"-[WCSHmdtMgr isHmdtEnable]",@"仅核实于微信 8.0.80.34，当前构建未接入");
-            CSClientGuardRecordStatus(@"-[WCSHmdtMgr startTask:behaviorID:config:]",@"仅核实于微信 8.0.80.34，当前构建未接入");
+            CSClientGuardRecordStatus(@"-[WCSHmdtMgr isHmdtEnable]",@"需要微信 8.0.80 及以上，当前版本未接入");
+            CSClientGuardRecordStatus(@"-[WCSHmdtMgr startTask:behaviorID:config:]",@"需要微信 8.0.80 及以上，当前版本未接入");
         }
         return;
     }

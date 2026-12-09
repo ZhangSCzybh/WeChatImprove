@@ -369,6 +369,58 @@ static void CSTaskConfigureTable(UITableView *table) {
 }
 @end
 
+@interface CSScheduledTaskHistoryViewController : CSSettingsTableViewController
+@property(nonatomic,copy) NSArray<CSSettingItem *> *items;
+@property(nonatomic,copy) NSString *displayedAccount;
+@property(nonatomic) NSUInteger displayedEpoch;
+@end
+@implementation CSScheduledTaskHistoryViewController
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title=@"最近执行"; CSTaskConfigureTable(self.tableView);
+    for (NSString *name in @[CSScheduledTasksDidChange,@"CSBackupAccountChanged"])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:name object:nil];
+    [self reload];
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
+- (void)reload {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{ [self reload]; }); return; }
+    CSScheduledTaskStore *store=CSScheduledTaskManager.sharedManager.store;
+    NSString *account=self.displayedAccount; NSUInteger epoch=self.displayedEpoch;
+    BOOL current=store.ready && CSBackupIsReady() && !CSBackupAccountIsSuspended() &&
+        [store.account isEqual:account] && epoch==CSBackupAccountEpoch();
+    if (!current)
+        [self.presentedViewController dismissViewControllerAnimated:NO completion:nil];
+    NSArray *history=current?store.history:@[];
+    NSMutableArray *items=[NSMutableArray array]; __weak typeof(self) weakSelf=self;
+    for (NSDictionary *entry in [history subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)10,history.count))]) {
+        NSString *date=CSDateText(entry[@"date"],nil);
+        [items addObject:CSTaskRow(entry[@"title"],@"clock.arrow.circlepath",UIColor.systemGrayColor,date,^{
+            CSScheduledTaskStore *current=CSScheduledTaskManager.sharedManager.store;
+            if (!current.ready || !CSBackupIsReady() || CSBackupAccountIsSuspended() ||
+                ![current.account isEqual:account] || CSBackupAccountEpoch()!=epoch) { [weakSelf reload]; return; }
+            CSTaskAlert(weakSelf,[NSString stringWithFormat:@"%@\n%@\n%@",entry[@"title"],date,entry[@"detail"]]);
+        })];
+    }
+    if (!items.count) [items addObject:CSTaskRow(@"暂无执行记录",@"clock.arrow.circlepath",UIColor.systemGrayColor,nil,nil)];
+    self.items=items; [self.tableView reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.items.count; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @"执行记录"; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return @"显示最近 10 条记录。点击查看结果，已提交发送不代表对方已收到。";
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
+    CSScheduledTaskSettingsCell *cell=[tableView dequeueReusableCellWithIdentifier:CSScheduledTaskSettingsCell.reuseIdentifier forIndexPath:path];
+    [cell configureWithItem:self.items[path.row]]; return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [tableView deselectRowAtIndexPath:path animated:YES]; CSSettingItem *item=self.items[path.row];
+    if (item.actionBlock) item.actionBlock();
+}
+@end
+
 @interface CSScheduledTaskSettingsViewController ()
 @property(nonatomic,copy) NSArray<CSSettingSection *> *sections;
 @property(nonatomic,copy) NSArray<NSDictionary *> *displayedTasks;
@@ -395,21 +447,20 @@ static void CSTaskConfigureTable(UITableView *table) {
     CSSettingItem *enabled=[CSSettingItem switchItemWithTitle:@"开启定时任务" iconName:@"calendar.badge.clock" iconColor:UIColor.systemOrangeColor switchValue:store.enabled valueChangedBlock:^(BOOL value){
         [manager setEnabled:value account:account completion:^(BOOL success,NSError *error){if(!success && weakSelf.navigationController.topViewController==weakSelf)CSTaskAlert(weakSelf,error.localizedDescription?:@"保存失败");[weakSelf reload];}];
     }];
-    NSMutableArray *tasks=[NSMutableArray array], *history=[NSMutableArray array];
+    NSMutableArray *tasks=[NSMutableArray array];
     for (NSDictionary *task in self.displayedTasks) {
         NSString *title=[NSString stringWithFormat:@"%@%@",[task[@"enabled"] boolValue]?@"":@"[停用] ",task[@"title"]];
         NSString *detail=[NSString stringWithFormat:@"%@ · %@",[manager displayNameForTarget:task[@"target"]],CSScheduledTaskRuleDescription(task)];
         [tasks addObject:CSTaskRow(title,@"text.bubble",[task[@"enabled"] boolValue]?UIColor.systemBlueColor:UIColor.systemGrayColor,detail,^{ [weakSelf edit:task account:account]; })];
     }
     if (!tasks.count) [tasks addObject:CSTaskRow(@"新建任务",@"plus.circle.fill",UIColor.systemGreenColor,nil,^{ [weakSelf add]; })];
-    for (NSDictionary *entry in [store.history subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)10,store.history.count))]) {
-        NSString *detail=CSDateText(entry[@"date"],nil);
-        [history addObject:CSTaskRow(entry[@"title"],@"clock.arrow.circlepath",UIColor.systemGrayColor,detail,^{
-            CSTaskAlert(weakSelf,[NSString stringWithFormat:@"%@\n%@\n%@",entry[@"title"],detail,entry[@"detail"]]);
-        })];
-    }
-    if (!history.count) [history addObject:CSTaskRow(@"暂无执行记录",@"clock.arrow.circlepath",UIColor.systemGrayColor,nil,nil)];
-    self.sections=@[[CSSettingSection sectionWithHeader:@"功能设置" items:@[enabled]], [CSSettingSection sectionWithHeader:@"任务" items:tasks], [CSSettingSection sectionWithHeader:@"最近执行" items:history]];
+    CSSettingItem *history=CSTaskRow(@"最近执行",@"clock.arrow.circlepath",UIColor.systemGrayColor,nil,^{
+        [manager refresh];
+        CSScheduledTaskHistoryViewController *page=[[CSScheduledTaskHistoryViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        page.displayedAccount=manager.store.account?:@""; page.displayedEpoch=CSBackupAccountEpoch();
+        [weakSelf.navigationController pushViewController:page animated:YES];
+    });
+    self.sections=@[[CSSettingSection sectionWithHeader:@"功能设置" items:@[enabled]], [CSSettingSection sectionWithHeader:@"任务" items:tasks], [CSSettingSection sectionWithHeader:@"执行记录" items:@[history]]];
     [self.tableView reloadData];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return self.sections.count; }
@@ -418,7 +469,7 @@ static void CSTaskConfigureTable(UITableView *table) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section==0) return [CSScheduledTaskManager.sharedManager.statusText stringByAppendingString:@"\n微信被系统挂起、退出或手机关机时，无法保证准点发送。"];
     if (section==1) return @"点击添加或编辑任务，左滑可启用、停止或删除。总开关与任务开关均需开启；恢复备份后请检查并重新开启总开关。";
-    return @"点击查看结果，已提交发送不代表对方已收到。";
+    return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     CSScheduledTaskSettingsCell *cell=[tableView dequeueReusableCellWithIdentifier:CSScheduledTaskSettingsCell.reuseIdentifier forIndexPath:path];

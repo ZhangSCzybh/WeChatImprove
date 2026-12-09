@@ -1,101 +1,14 @@
 #import <Foundation/Foundation.h>
-#import <CoreGraphics/CoreGraphics.h>
-#import <CoreText/CoreText.h>
+#import <UIKit/UIKit.h>
+#import "CSSessionTableSurface.h"
+#import "CSCloseFriendBridge.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "CSGroupProjection.h"
 #import "WESessionTabItem.h"
 #import "CSCloseFriendPolicy.h"
 static CSCloseFriendSnapshot *policy;
-static CSCloseFriendSnapshot *CSCloseFriendCurrentSnapshot(void) { return policy; }
-typedef NSUInteger UIViewAutoresizing;
-static const UIViewAutoresizing UIViewAutoresizingFlexibleWidth=1,UIViewAutoresizingFlexibleHeight=2;
-static NSString *UIFontTextStyleBody=@"body";
-static NSString *UIFontTextStyleSubheadline=@"subheadline";
-@interface UIColor : NSObject
-@property(nonatomic) BOOL transparent;
-+ (instancetype)labelColor;
-+ (instancetype)secondaryLabelColor;
-+ (instancetype)systemBackgroundColor;
-+ (instancetype)clearColor;
-@end
-@implementation UIColor
-+ (instancetype)labelColor { return [self new]; }
-+ (instancetype)secondaryLabelColor { return [self new]; }
-+ (instancetype)systemBackgroundColor { return [self new]; }
-+ (instancetype)clearColor { UIColor *color=[self new];color.transparent=YES;return color; }
-@end
-@interface UIFont : NSObject
-@property(nonatomic) CGFloat pointSize;
-+ (instancetype)preferredFontForTextStyle:(NSString *)style;
-@end
-@implementation UIFont
-+ (instancetype)preferredFontForTextStyle:(NSString *)style { UIFont *font=[self new];font.pointSize=[style isEqual:UIFontTextStyleSubheadline] ? 15 : 17;return font; }
-@end
-@interface UITraitCollection : NSObject
-@property(nonatomic) NSInteger userInterfaceStyle;
-@end
-@implementation UITraitCollection @end
-@interface UIView : NSObject
-@property(nonatomic) CGRect bounds,frame;
-@property(nonatomic) NSInteger tag;
-@property(nonatomic) BOOL hidden,userInteractionEnabled,isAccessibilityElement;
-@property(nonatomic) UIViewAutoresizing autoresizingMask;
-@property(nonatomic,strong) UIColor *backgroundColor;
-@property(nonatomic,strong) UITraitCollection *traitCollection;
-@property(nonatomic,copy) NSString *accessibilityLabel;
-@property(nonatomic,strong) id accessibilityElements;
-@property(nonatomic,weak) UIView *superview;
-@property(nonatomic,strong) NSMutableArray<UIView *> *children;
-@property(nonatomic,readonly) NSArray<UIView *> *subviews;
-- (instancetype)initWithFrame:(CGRect)frame;
-- (void)addSubview:(UIView *)view;
-- (void)bringSubviewToFront:(UIView *)view;
-- (void)removeFromSuperview;
-- (BOOL)isDescendantOfView:(UIView *)view;
-- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
-@end
-@implementation UIView
-- (instancetype)initWithFrame:(CGRect)frame { if ((self=[super init])) {self.frame=frame;self.children=[NSMutableArray array];self.userInteractionEnabled=YES;} return self; }
-- (void)setFrame:(CGRect)frame { _frame=frame;_bounds=(CGRect){CGPointZero,frame.size}; }
-- (NSArray *)subviews { return [self.children copy]; }
-- (void)addSubview:(UIView *)view { [view removeFromSuperview];[self.children addObject:view];view.superview=self; }
-- (void)bringSubviewToFront:(UIView *)view { [self.children removeObject:view];[self.children addObject:view]; }
-- (void)removeFromSuperview { [self.superview.children removeObject:self];self.superview=nil; }
-- (BOOL)isDescendantOfView:(UIView *)view { for(UIView *v=self;v;v=v.superview)if(v==view)return YES;return NO; }
-- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view {
-    for(UIView *v=self;v;v=v.superview){rect.origin.x+=v.frame.origin.x-v.bounds.origin.x;rect.origin.y+=v.frame.origin.y-v.bounds.origin.y;}
-    for(UIView *v=view;v;v=v.superview){rect.origin.x-=v.frame.origin.x-v.bounds.origin.x;rect.origin.y-=v.frame.origin.y-v.bounds.origin.y;}
-    return rect;
-}
-@end
-typedef NS_ENUM(NSInteger, NSTextAlignment) { NSTextAlignmentLeft, NSTextAlignmentCenter };
-typedef NS_ENUM(NSInteger, NSLineBreakMode) { NSLineBreakByClipping=2, NSLineBreakByTruncatingTail=4 };
-@interface UILabel : UIView
-@property(nonatomic) NSInteger numberOfLines;
-@property(nonatomic) NSTextAlignment textAlignment;
-@property(nonatomic) NSLineBreakMode lineBreakMode;
-@property(nonatomic) BOOL adjustsFontSizeToFitWidth;
-@property(nonatomic) CGFloat minimumScaleFactor;
-- (CGSize)sizeThatFits:(CGSize)size;
-@property(nonatomic,copy) NSString *text;
-@property(nonatomic,strong) UIFont *font;
-@property(nonatomic,strong) UIColor *textColor;
-@property(nonatomic,strong) UIColor *highlightedTextColor;
-@end
-@implementation UILabel
-- (instancetype)initWithFrame:(CGRect)frame { if((self=[super initWithFrame:frame])) {self.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.numberOfLines=1;self.lineBreakMode=NSLineBreakByTruncatingTail;}return self; }
-- (CGSize)sizeThatFits:(CGSize)size {
-    (void)size;
-    CTFontRef font=CTFontCreateWithName(CFSTR("Helvetica"),self.font.pointSize,NULL);
-    NSAttributedString *text=[[NSAttributedString alloc] initWithString:self.text ?: @"" attributes:@{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font}];
-    CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
-    CGFloat width=CTLineGetTypographicBounds(line,NULL,NULL,NULL);CFRelease(line);CFRelease(font);
-    return CGSizeMake(width,self.font.pointSize*1.2);
-}
-@end
-@interface UITableViewCell : UIView @end
-@implementation UITableViewCell @end
+CSCloseFriendSnapshot *CSCloseFriendCurrentSnapshot(void) { return policy; }
 // Match the checked native ivars; no private selectors or WeChat connection.
 @interface MainFrameItemView : UIView {
 @public UILabel *m_nameLabel,*m_messageLabel,*m_timeLabel;
@@ -107,10 +20,8 @@ typedef NS_ENUM(NSInteger, NSLineBreakMode) { NSLineBreakByClipping=2, NSLineBre
 @interface NewMainFrameCell : UITableViewCell { @public MainFrameItemView *m_itemView; }
 @end
 @implementation NewMainFrameCell @end
-// This standalone privacy fixture has no list styling. Integration with the
-// actual card implementation is covered by verify-list-corners.sh.
-static UIView *CSListCornerExistingSessionBackground(UITableViewCell *cell) { (void)cell;return nil; }
-#include "SessionPresentationBody.h"
+#import "../Controllers/CSCloseFriendSessionPresentation.m"
+static void ReleaseInitialNativeCellShield(UITableViewCell *cell) { (void)cell; }
 #include "FoldedItemLayoutHook.h"
 static NSUInteger checks,failures;
 static void Check(BOOL pass,NSString *name) {checks++;if(!pass){failures++;fprintf(stderr,"FAIL: %s\n",name.UTF8String);}}
@@ -129,10 +40,11 @@ static CSGroupRow *ScopedRow(NSUInteger count,BOOL known,NSUInteger revision) {
     return [main rowAtDisplayPath:[NSIndexPath indexPathWithIndexes:path length:2]];
 }
 #include "FoldedEntryVisualTests.h"
+#include "FoldedSessionSurfaceTests.h"
 int main(void) {@autoreleasepool {
  policy=Policy(NO);UITableViewCell *cell=[[UITableViewCell alloc] initWithFrame:CGRectMake(0,0,320,60)];
- UIView *content=[[UIView alloc] initWithFrame:cell.bounds],*dot=[[UIView alloc] initWithFrame:cell.bounds];dot.hidden=YES;
- [cell addSubview:content];[cell addSubview:dot];cell.isAccessibilityElement=YES;cell.accessibilityLabel=@"private preview";NSArray *originalElements=@[content];cell.accessibilityElements=originalElements;
+ UIView *content=cell.contentView,*dot=[[UIView alloc] initWithFrame:cell.bounds];content.frame=cell.bounds;dot.hidden=YES;
+ [cell addSubview:dot];cell.isAccessibilityElement=YES;cell.accessibilityLabel=@"private preview";NSArray *originalElements=@[content];cell.accessibilityElements=originalElements;
  NSUInteger indexes[]={0,0};CSGroupRow *row=[[CSGroupRow alloc] initWithNativePath:[NSIndexPath indexPathWithIndexes:indexes length:2] userName:@"chatroom_session_box" kind:CSGroupRowKindAggregate category:CSGroupRowCategoryGroup top:NO unreadCount:12 redDot:YES];
  CSGroupRow *sourceRow=row;
  CSGroupProjection *projection=[[CSGroupProjection alloc] initWithSections:@[@[row]] tabs:@[[WESessionTabItem tabWithType:WETabTypeAll]] selectedTabID:@"preset_0" filterDuplicates:NO accountID:@"fixture" hiddenUserNames:[NSSet setWithObject:@"hidden"] privacyRevision:1 previousProjection:nil];
@@ -179,6 +91,7 @@ int main(void) {@autoreleasepool {
  CSCloseFriendUpdateSessionCover(cell,ordinary);
  Check(!content.hidden && dot.hidden && !late.hidden && cell.subviews.count==3 && cell.isAccessibilityElement && cell.accessibilityElements==originalElements,@"ordinary cell reuse restores owned visual/accessibility state exactly");
  NativeFoldedLayoutTests();
+ FoldedSessionSurfaceTests();
  fprintf(stdout,"Close-friend session presentation: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
  return failures?1:0;
 }}

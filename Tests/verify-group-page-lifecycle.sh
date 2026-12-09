@@ -50,8 +50,8 @@ for marker in [
     else:
         raise AssertionError('Unclosed production method: ' + marker)
 (output / 'GroupPageLifecycleUnderTest.h').write_text('\n'.join(methods) + '\n')
-cell_source=(root/'Controllers/CSListCornerPageContext.m').read_text()
-start=cell_source.index('NSArray<UITableViewCell *> *CSListCornerAttachedCells(')
+cell_source=(root/'Controllers/CSSessionTableSurface.m').read_text()
+start=cell_source.index('NSArray<UITableViewCell *> *CSSessionTableAttachedCells(')
 end=cell_source.index('\n}',start)+2
 (output/'GroupAttachedCellsUnderTest.h').write_text(cell_source[start:end]+'\n')
 shield=(root/'Controllers/CSCloseFriendListShield.m').read_text()

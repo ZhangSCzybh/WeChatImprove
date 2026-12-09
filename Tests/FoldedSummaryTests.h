@@ -101,7 +101,7 @@ static void RunFoldedSummaryTests(void) {
     WrongCellDataGetter *wrong=[WrongCellDataGetter new];cellDataService=wrong;publish();Check(wrong.calls==0,@"wrong native method return type is rejected before invocation");cellDataService=cache;
     tab.sessionUserNames=@[private.m_nsUserName];cache.onRead=^{epoch++;};publish();Check(adapter.projection.sections.count==0,@"epoch changes during cache lookup reject publication");cache.onRead=nil;
     publish();Check([EntryPrefix(adapter.projection) isEqual:@"张三: "] && cache.mutations==0 && manager.sourceSessions.count==5,@"fresh account snapshot recovers without modifying native collection or counters");
-    NSArray *rows=CSGroupCopyFoldedRows();
+    NSArray *rows=FixtureFoldedRows();
     for(NSNumber *kind in @[@0,@1,@2,@3]) {
         CSGroupProjection *child=[[CSGroupProjection alloc] initWithSections:@[rows] tabs:tabs selectedTabID:kind.intValue==1 ? all.tabId : tab.tabId filterDuplicates:kind.intValue==2 accountID:account hiddenUserNames:kind.intValue==3 ? [NSSet setWithObject:@"other"] : [NSSet set] privacyRevision:kind.intValue==0 ? 203 : 204 previousProjection:nil];
         CSGroupProjection *parent=[[CSGroupProjection alloc] initWithSections:native tabs:tabs selectedTabID:tab.tabId filterDuplicates:NO accountID:account hiddenUserNames:[NSSet set] unmaskedAggregateUserNames:[NSSet set] privacyRevision:204 scopeFoldedEntry:YES foldedProjection:child previousProjection:nil];

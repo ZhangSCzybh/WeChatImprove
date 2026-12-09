@@ -62,6 +62,24 @@ static bool LastIdentity;
 + (bool)isAdRequestOpen {return true;}
 - (void)handleBizAdNotifyNewXml:(id)xml {HandlerCalls++;LastFirst=xml;}
 @end
+@interface AffBizCppToNativeManagerImpl : NSObject
+- (bool)checkCanCreateAdBrandServiceFromResortEvent;
+@end
+@implementation AffBizCppToNativeManagerImpl
+- (bool)checkCanCreateAdBrandServiceFromResortEvent {return true;}
+@end
+@interface BoxAffBizCppToNativeManagerImpl : NSObject
+- (signed char)checkCanCreateAdBrandServiceFromResortEvent;
+@end
+@implementation BoxAffBizCppToNativeManagerImpl
+- (signed char)checkCanCreateAdBrandServiceFromResortEvent {return 1;}
+@end
+@interface _TtC6WeChat27BizFlutterDynamicCardHelper : NSObject
++ (bool)openAdBrandServiceOftenReadCard;
+@end
+@implementation _TtC6WeChat27BizFlutterDynamicCardHelper
++ (bool)openAdBrandServiceOftenReadCard {return true;}
+@end
 @interface CSAdMagicSclBrandAdFlutterPlugin : NSObject @end
 @implementation CSAdMagicSclBrandAdFlutterPlugin @end
 static id Plugins;
@@ -173,9 +191,17 @@ int main(void) { @autoreleasepool {
     CHECK(!CSAdPurificationFinderItemIsAd([CSAdThrowingFinder new]));
     CHECK(!CSAdPurificationFinderItemIsAd([CSAdIncompatibleFinder new]));
     BrandTLExptConfig *config=[BrandTLExptConfig new];
+    AffBizCppToNativeManagerImpl *aff = [AffBizCppToNativeManagerImpl new];
+    BoxAffBizCppToNativeManagerImpl *box = [BoxAffBizCppToNativeManagerImpl new];
+    CHECK([aff checkCanCreateAdBrandServiceFromResortEvent]);
+    CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 1);
+    CHECK([_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);
     Configure(defaults,@[@"subscriptions"]);
     CHECK([config isExptNotShowAd]);CHECK(![config isExptNotShowRecCard]);CHECK([config showDynamicCard]);
     CHECK(![BrandTLCanvasCardMgr isAdRequestOpen]);
+    CHECK(![aff checkCanCreateAdBrandServiceFromResortEvent]);
+    CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 0);
+    CHECK(![_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);
     BrandTLFlutterViewController *controller=[BrandTLFlutterViewController new];
     CHECK([controller enableAd]==1.25); // Wrong return ABI stays unhooked.
     NSObject *keep=[NSObject new],*ad=[CSAdMagicSclBrandAdFlutterPlugin new];
@@ -188,6 +214,9 @@ int main(void) { @autoreleasepool {
     NSUInteger installed=CSAdPurificationInstalledHookCount();CSAdPurificationRefresh();CHECK(installed==CSAdPurificationInstalledHookCount());
     Configure(defaults,@[@"recommendations"]);CHECK(![config isExptNotShowAd]);CHECK([config isExptNotShowRecCard]);CHECK(![config showDynamicCard]);
     CHECK([BrandTLCanvasCardMgr isAdRequestOpen]);
+    CHECK([aff checkCanCreateAdBrandServiceFromResortEvent]);
+    CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 1);
+    CHECK([_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);
     Configure(defaults,@[@"finder"]);item.adFlag=20;
     FactoryCalls=0;CHECK([WCFinderDataItem finderDataItemFromObject:item]==nil);CHECK(FactoryCalls==1 && LastFirst==item);
     item.adFlag=4;CHECK([WCFinderDataItem finderDataItemFromObject:item]==item);

@@ -1,8 +1,17 @@
 #import <UIKit/UIKit.h>
+@implementation UIApplication
++ (instancetype)sharedApplication {
+    static UIApplication *application;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ application = [UIApplication new]; });
+    return application;
+}
+@end
 @implementation UITraitCollection @end
 @implementation UIWindow @end
 @implementation UIFont
 + (instancetype)preferredFontForTextStyle:(NSString *)style { UIFont *font=[self new];font.pointSize=[style isEqual:UIFontTextStyleSubheadline] ? 15 : 17;return font; }
+- (UIFont *)fontWithSize:(CGFloat)size { UIFont *font=[[self.class alloc] init];font.pointSize=size;return font; }
 @end
 @implementation UIColor
 + (instancetype)clearColor { return [self colorWithRed:0 green:0 blue:0 alpha:0]; }
@@ -32,7 +41,29 @@
 - (void)setNeedsDisplay { self.displayInvalidations++; }
 - (void)layoutSubviews {}
 @end
+@interface UITableViewCell ()
+@property(nonatomic,strong) UIView *backgroundView,*selectedBackgroundView;
+@end
 @implementation UITableViewCell
+- (void)setBackgroundView:(UIView *)view {
+    if (_backgroundView == view) return;
+    if (_backgroundView != _selectedBackgroundView && _backgroundView.superview == self) [_backgroundView removeFromSuperview];
+    _backgroundView = view;
+    if (view) {
+        view.frame = self.bounds;
+        [self insertSubview:view atIndex:0];
+    }
+}
+- (void)setSelectedBackgroundView:(UIView *)view {
+    if (_selectedBackgroundView == view) return;
+    if (_selectedBackgroundView != _backgroundView && _selectedBackgroundView.superview == self) [_selectedBackgroundView removeFromSuperview];
+    _selectedBackgroundView = view;
+    if (view) {
+        view.frame = self.bounds;
+        NSInteger index = (_backgroundView != view && _backgroundView.superview == self) ? 1 : 0;
+        [self insertSubview:view atIndex:index];
+    }
+}
 - (instancetype)init { if ((self=[super init])) { _contentView=[UIView new];[self addSubview:_contentView]; }return self; }
 @end
 @implementation UITableView
@@ -45,6 +76,18 @@
 - (void)reloadData { [self query];self.reloads++; }
 - (void)beginUpdates { self.begins++;if (self.onBeginUpdates) self.onBeginUpdates(); }
 - (void)endUpdates { self.ends++; }
+- (void)performBatchUpdates:(void (^)(void))updates completion:(void (^)(BOOL))completion {
+    self.hasUncommittedUpdates=YES;
+    if (updates) updates();
+    self.hasUncommittedUpdates=NO;
+    if (completion) completion(YES);
+}
+- (void)insertRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation {}
+- (void)deleteRowsAtIndexPaths:(NSArray<NSIndexPath *> *)paths withRowAnimation:(UITableViewRowAnimation)animation {}
+- (void)moveRowAtIndexPath:(NSIndexPath *)source toIndexPath:(NSIndexPath *)destination {}
+- (void)insertSections:(NSIndexSet *)sections withRowAnimation:(UITableViewRowAnimation)animation {}
+- (void)deleteSections:(NSIndexSet *)sections withRowAnimation:(UITableViewRowAnimation)animation {}
+- (void)moveSection:(NSInteger)section toSection:(NSInteger)destination {}
 - (CGFloat)originalHeight { self.originalCalls++;return 7; }
 @end
 @implementation NSIndexPath (ListCornerUIKit)
@@ -60,11 +103,13 @@
 @implementation UILabel
 - (instancetype)initWithFrame:(CGRect)frame { if((self=[super initWithFrame:frame])) {self.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.numberOfLines=1;self.lineBreakMode=NSLineBreakByTruncatingTail;}return self; }
 - (CGSize)sizeThatFits:(CGSize)size {
-    (void)size;
     CTFontRef font=CTFontCreateWithName(CFSTR("Helvetica"),self.font.pointSize,NULL);
     NSAttributedString *text=[[NSAttributedString alloc] initWithString:self.text ?: @"" attributes:@{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font}];
     CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
     CGFloat width=CTLineGetTypographicBounds(line,NULL,NULL,NULL);CFRelease(line);CFRelease(font);
+    if (self.numberOfLines==0 && self.lineBreakMode==NSLineBreakByCharWrapping && size.width>0 && width>size.width) {
+        return CGSizeMake(size.width,ceil(width/size.width)*self.font.pointSize*1.2);
+    }
     return CGSizeMake(width,self.font.pointSize*1.2);
 }
 @end

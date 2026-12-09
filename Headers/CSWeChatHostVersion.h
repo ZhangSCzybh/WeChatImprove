@@ -2,7 +2,7 @@
 
 #import <Foundation/Foundation.h>
 
-static inline BOOL CSWeChatHostVersionIsSupported(id _Nullable value) {
+static inline BOOL CSWeChatHostVersionIsAtLeast(id _Nullable value, NSString *_Nonnull minimumVersion) {
     if (![value isKindOfClass:NSString.class]) return NO;
 
     NSString *version = value;
@@ -14,7 +14,11 @@ static inline BOOL CSWeChatHostVersionIsSupported(id _Nullable value) {
         if (!component.length || [component rangeOfCharacterFromSet:nonDigits].location != NSNotFound) return NO;
     }
 
-    return [version compare:@"8.0.78" options:NSNumericSearch] != NSOrderedAscending;
+    return [version compare:minimumVersion options:NSNumericSearch] != NSOrderedAscending;
+}
+
+static inline BOOL CSWeChatHostVersionIsSupported(id _Nullable value) {
+    return CSWeChatHostVersionIsAtLeast(value, @"8.0.78");
 }
 
 static inline BOOL CSWeChatHostSupportsModernChat(void) {

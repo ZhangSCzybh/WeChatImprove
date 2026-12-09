@@ -6,6 +6,8 @@ extern "C" {
 #endif
 /// Complete method identities and their ABI contract. A shared interface may own
 /// more than one capability; encodings and installation metadata are kept once.
+/// minimumHostVersion sets a version floor; accompanying hostVersion/hostBuild
+/// identify the evidence sample rather than restricting installation to a build.
 NSArray<NSDictionary *> *CSClientGuardAllInterfaces(void);
 NSArray<NSDictionary *> *CSClientGuardInterfacesForCapability(CSClientGuardCapability capability);
 NSDictionary * _Nullable CSClientGuardInterfaceForIdentity(NSString *identity);

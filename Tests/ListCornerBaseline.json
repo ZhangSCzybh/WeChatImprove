@@ -1,5 +1,4 @@
 {
-  "baseline": "1.7-17 / 2aa7bcb8",
   "keys": {
     "kListCornerRadiusEnabledKey": "com.wechat.enhance.list_corner_radius.enabled",
     "kListCornerRadiusKey": "com.wechat.enhance.list_corner_radius.radius",
@@ -114,19 +113,5 @@
     "Contacts": 0,
     "Discover": 0.01,
     "More": 0.01
-  },
-  "layout": {
-    "width": 390,
-    "height": 60,
-    "left": 15,
-    "right": 23,
-    "cardWidth": 352,
-    "mainItemX": 15,
-    "bannerX": 15,
-    "directIconX": 31,
-    "directTitleX": 67,
-    "moreHeaderAvatarX": 16,
-    "moreHeaderTitleX": 92,
-    "moreHeaderWidth": 352
   }
 }

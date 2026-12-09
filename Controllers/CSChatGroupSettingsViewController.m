@@ -544,18 +544,18 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     CSSettingSection *model=self.sections[section];
     if (model==self.mainSection) {
-        return @"开启后，聊天列表顶部将显示会话分组，可快速切换查看不同类型的会话，在列表安全更新后生效";
+        return @"在聊天列表顶部显示分组，当前滚动或编辑结束后更新。";
     } else if (model==self.groupSection) {
-        if (!self.groupPreferences.accountID.length) return @"当前账号尚未确认，账号分组暂不可编辑；确认登录账号后将自动载入。";
-        return @"点击右上角\"排序\"可拖拽调整分组顺序，左滑可编辑或隐藏或删除";
+        if (!self.groupPreferences.accountID.length) return @"确认登录账号后可编辑分组。";
+        return @"点击右上角“排序”调整顺序；左滑可编辑、隐藏或删除。";
     } else if (model==self.appearanceSection) {
-        return @"字号支持 12–28 pt，并随系统文字大小缩放。开启「隐藏搜索图标」会收起两个位置的搜索入口。关闭后，使用「分组搜索按钮」在分组右侧和微信原生位置之间切换。颜色按浅色／深色分别保存。指示器可选下划线、胶囊包裹或关闭，关闭后保留静态下划线。";
+        return @"字号随系统缩放，颜色分浅色、深色保存。搜索入口可设为分组右侧、微信原位或隐藏。关闭指示器动画后保留静态下划线。";
     } else if (model==self.badgeSection) {
-        return @"分组角标与“全部”角标分别控制；预览数字仅为示例，不代表实际未读数。";
+        return @"分组与“全部”角标独立控制；预览数字仅为示例。";
     } else if (model==self.interactionSection) {
-        return @"会话区域左侧 85% 起手横滑切组，右侧 15% 起手左滑展开原生菜单；分组标签过多时优先滚动标签。页面转场动画默认关闭，开启后横滑跟手、取消回弹；动画遵循系统减弱动态效果。";
+        return @"左侧 85% 区域起手横滑切组，右侧 15% 左滑打开菜单；标签过多时优先滚动标签。转场动画默认关闭，并遵循系统减弱动态效果。";
     } else if (model==self.filterSection) {
-        return @"开启过滤后，自定义分组内的好友、群聊不再重复出现在私聊和群聊分组，在列表安全更新后生效。";
+        return @"自定义分组成员不再重复显示于私聊、群聊分组；滚动或编辑结束后更新。";
     } else {
         return nil;
     }
@@ -567,7 +567,7 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CSGroupIndicatorStyle current = CSGroupCurrentIndicatorStyle(defaults);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"分组指示器切换动画"
-        message:@"下划线：保留原有移动与伸展效果。\n胶囊包裹：按下立即以 Neo 的0.12秒 EaseOut预览，仅背景微扩至1.08×1.04，标题和角标不缩放；松手单次选择，取消或滑出标签时恢复。选中及横滑过渡沿用0.28秒。\n指示器颜色直接控制下划线或胶囊背景，选中文本颜色控制标题；深浅色分别设置。\n关闭：保留下划线，切换时直接落位。"
+        message:@"下划线：滑动伸展。\n胶囊包裹：按下预览，松手选中，取消时恢复。\n关闭：保留静态下划线。\n指示器与文本颜色分浅色、深色设置。"
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSNumber *value in @[@(CSGroupIndicatorStyleUnderline), @(CSGroupIndicatorStyleCapsule), @(CSGroupIndicatorStyleNone)]) {
@@ -615,7 +615,7 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
 
 - (void)showTabFontSizePicker {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"分组标签字号"
-        message:[NSString stringWithFormat:@"输入 %ld–%ld 之间的整数字号，默认 %ld pt。标签也会随系统文字大小适当缩放。",
+        message:[NSString stringWithFormat:@"范围 %ld–%ld pt，默认 %ld pt，随系统文字大小缩放。",
             (long)CSGroupMinTabFontSize, (long)CSGroupMaxTabFontSize, (long)CSGroupDefaultTabFontSize]
         preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
@@ -1324,7 +1324,7 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
 
 - (void)showInfoAlert {
     UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"聊天分组功能说明"
-                                                                            message:@"聊天分组功能在聊天列表顶部显示会话分组标签，方便您快速切换查看不同类型的会话。搜索入口可显示在原生位置、分组栏右侧，或完全隐藏。\n\n【主要功能】\n• 预设分组：全部、群聊、私聊、服务\n• 自定义分组：在设置页点击“添加自定义分组”创建\n• 分组排序：拖拽调整分组顺序\n• 分组隐藏：可隐藏不需要的分组\n\n【高级设置】\n• 分组标签字号：默认 18 pt，可自定义 12–28 pt\n• 分组搜索按钮：开启时显示在分组右侧，关闭时使用微信原生位置\n• 隐藏搜索图标：开启时收起两处搜索入口。关闭后恢复所选位置\n• 指示器背景色：自定义选中指示器颜色\n• 选中文本颜色：自定义选中文本颜色\n• 切换触感：切换分组时的触感反馈\n• 过滤重复会话：避免会话重复显示\n• 分组切换手势：会话区域左侧 85% 起手横滑切组，右侧 15% 起手左滑展开菜单，按起点区分；菜单展开时暂停切组。分组栏也可横滑，标签过多时优先滚动标签\n• 页面转场动画：默认关闭，开启后横滑时两页跟随手指移动，取消回弹，松手确认进入新页，遵循系统减弱动态效果\n• 隐藏角标：隐藏分组角标\n• 滑动灵敏度：调整列表滑动速度\n• 分组指示器切换动画：下划线、胶囊包裹或关闭；胶囊按下采用 Neo 的0.12秒 EaseOut背景预览，标题和角标不缩放，松手单次选择，取消或滑出标签时恢复，选中及横滑过渡沿用0.28秒；胶囊沿用指示器颜色与选中文本颜色，深浅色分别配置；关闭保留静态下划线，遵循系统减弱动态效果\n\n设置将在当前滚动或编辑结束后更新。"
+                                                                            message:@"在聊天列表顶部按分组查看会话，支持预设与自定义分组、排序、隐藏和成员管理。\n\n外观：调整字号、搜索入口、配色、角标与指示器。\n手势：左侧 85% 区域起手横滑切组，右侧 15% 左滑打开菜单；标签过多时优先滚动标签。\n过滤：自定义分组成员不再重复显示于私聊、群聊分组。\n\n设置在当前滚动或编辑结束后更新；动画遵循系统减弱动态效果。"
                                                                      preferredStyle:UIAlertControllerStyleAlert];
     
     UIAlertAction *okAction = [UIAlertAction actionWithTitle:@"了解了"

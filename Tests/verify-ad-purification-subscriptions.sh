@@ -11,3 +11,4 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -DCS_AD_PURIFICATION_TESTING=1 \
   "$project_dir/Tests/AdPurificationSubscriptionsTests.m" \
   -o "$test_dir/tests"
 "$test_dir/tests"
+"$test_dir/tests" ordinary-only
