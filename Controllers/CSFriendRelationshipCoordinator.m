@@ -9,6 +9,11 @@
 #import <UIKit/UIKit.h>
 
 NSString *const CSFriendRelationshipDidChangeNotification = @"CSFriendRelationshipDidChange";
+
+BOOL CSFriendRelationshipCategoryAllowsBatchDeletion(CSFriendRelationshipStatus category) {
+    return category == CSFriendRelationshipStatusRemovedOrBlocked || category == CSFriendRelationshipStatusAccountAbnormal;
+}
+
 static const NSTimeInterval CSFriendTimeout = 5;
 static const NSTimeInterval CSFriendInterval = 1;
 
@@ -18,6 +23,28 @@ static BOOL CSFriendName(id value) {
 static NSError *CSFriendError(NSString *detail) {
     return [NSError errorWithDomain:@"CSFriendRelationship" code:1 userInfo:@{NSLocalizedDescriptionKey:detail}];
 }
+
+@interface CSFriendRelationshipProgressSnapshot ()
+@property(nonatomic, copy, readwrite) NSString *accountID;
+@property(nonatomic, readwrite) NSUInteger accountEpoch;
+@property(nonatomic, readwrite) NSUInteger generation;
+@property(nonatomic, readwrite) BOOL running;
+@property(nonatomic, readwrite) NSUInteger completedCount;
+@property(nonatomic, readwrite) NSUInteger totalCount;
+@property(nonatomic, copy, readwrite) NSArray<NSNumber *> *categoryCounts;
+@property(nonatomic, copy, readwrite) NSString *pauseReason;
+@end
+
+@implementation CSFriendRelationshipProgressSnapshot
+- (instancetype)init {
+    if ((self = [super init])) {
+        _accountID = @"";
+        _categoryCounts = @[@0, @0, @0, @0];
+        _pauseReason = @"";
+    }
+    return self;
+}
+@end
 
 @interface CSFriendRelationshipCoordinator ()
 @property(nonatomic, readwrite) BOOL running;
@@ -32,6 +59,8 @@ static NSError *CSFriendError(NSString *detail) {
 @property(nonatomic) NSTimeInterval deadline, nextSendTime;
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL waitingForExecution, wasBackground;
+@property(nonatomic) BOOL deletingContacts;
+@property(nonatomic, strong) CSFriendRelationshipProgressSnapshot *cachedProgress;
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults;
 - (void)refreshAccount;
 - (void)tick;
@@ -73,6 +102,7 @@ static NSError *CSFriendError(NSString *detail) {
     return self.accountID.length ? [@"com.wechat.enhance.friend_check.state." stringByAppendingString:self.accountID] : nil;
 }
 - (void)notify {
+    self.cachedProgress = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:CSFriendRelationshipDidChangeNotification object:self];
 }
 - (void)save {
@@ -88,6 +118,7 @@ static NSError *CSFriendError(NSString *detail) {
     NSUInteger epoch = CSBackupAccountEpoch();
     if ([self.accountID isEqual:account] && self.epoch == epoch) return;
     if (self.running) [self halt:@"账号已变化，当前检测已暂停。"];
+    self.cachedProgress = nil;
     self.accountID = account;
     self.epoch = epoch;
     self.targets = @[];
@@ -120,8 +151,40 @@ static NSError *CSFriendError(NSString *detail) {
     return NSThread.isMainThread && self.accountID.length && CSBackupIsReady() && !CSBackupAccountIsSuspended() &&
         self.epoch == CSBackupAccountEpoch() && [[self.environment currentAccountID] isEqual:self.accountID];
 }
-- (id)contactForName:(NSString *)name {
-    id manager = [self.environment serviceNamed:@"CContactMgr"];
+- (CSFriendRelationshipProgressSnapshot *)progressSnapshot {
+    NSAssert(NSThread.isMainThread, @"好友检测进度须在主线程读取。");
+    [self refreshAccount];
+    BOOL valid = [self accountValid];
+    if (valid && self.cachedProgress) return self.cachedProgress;
+    CSFriendRelationshipProgressSnapshot *snapshot = [CSFriendRelationshipProgressSnapshot new];
+    snapshot.accountID = self.accountID;
+    snapshot.accountEpoch = self.epoch;
+    snapshot.generation = self.generation;
+    snapshot.running = valid && self.running;
+    snapshot.pauseReason = self.pauseReason;
+    if (!valid) return snapshot;
+    NSUInteger completed = 0, total = 0;
+    NSUInteger counts[4] = {0, 0, 0, 0};
+    for (NSString *name in self.targets) {
+        if (![self isEligibleContactName:name]) continue;
+        total++;
+        NSDictionary *result = self.results[name];
+        if (!result) continue;
+        completed++;
+        NSUInteger category = MIN([result[@"status"] unsignedIntegerValue], (NSUInteger)3);
+        counts[category]++;
+    }
+    snapshot.completedCount = completed;
+    snapshot.totalCount = total;
+    snapshot.categoryCounts = @[@(counts[0]), @(counts[1]), @(counts[2]), @(counts[3])];
+    self.cachedProgress = snapshot;
+    return snapshot;
+}
+- (void)invalidateProgressSnapshot {
+    NSAssert(NSThread.isMainThread, @"好友检测进度须在主线程更新。");
+    self.cachedProgress = nil;
+}
+- (id)contactForName:(NSString *)name manager:(id)manager {
     @try {
         for (NSString *selector in @[@"getContactByNameFromCache:", @"getContactByNameFromDB:", @"getContactByName:"]) {
             if (!CSMessageNativeSupports(manager, selector, @"@", @[@"@"])) continue;
@@ -131,19 +194,22 @@ static NSError *CSFriendError(NSString *detail) {
     } @catch (__unused NSException *exception) {}
     return nil;
 }
-- (BOOL)isEligibleContactName:(NSString *)name {
+- (id)eligibleContactForName:(NSString *)name manager:(id)manager {
     if (![self accountValid] || !CSFriendName(name) || [name isEqual:self.accountID] ||
-        [name containsString:@"@"] || [name hasPrefix:@"gh_"]) return NO;
+        [name containsString:@"@"] || [name hasPrefix:@"gh_"]) return nil;
     CSCloseFriendSnapshot *privacy = CSCloseFriendCurrentSnapshot();
     if (privacy.blocked || ![privacy.accountID isEqual:self.accountID] ||
-        CSCloseFriendShouldHideUserName(name, CSCloseFriendSurfaceContact)) return NO;
-    id contact = [self contactForName:name];
-    if (!contact || CSGroupCategoryForContact(contact) != CSGroupRowCategoryPrivate) return NO;
+        CSCloseFriendShouldHideUserName(name, CSCloseFriendSurfaceContact)) return nil;
+    id contact = [self contactForName:name manager:manager ?: [self.environment serviceNamed:@"CContactMgr"]];
+    if (!contact || CSGroupCategoryForContact(contact) != CSGroupRowCategoryPrivate) return nil;
     for (NSString *flag in @[@"m_isPlugin", @"isPluginPresentedContact", @"isHolderContact",
                               @"isBrandSessionHolder", @"isOpenImContact", @"isOpenImKefuContact"]) {
-        if (CSMessageNativeUnsigned(contact, flag)) return NO;
+        if (CSMessageNativeUnsigned(contact, flag)) return nil;
     }
-    return YES;
+    return contact;
+}
+- (BOOL)isEligibleContactName:(NSString *)name {
+    return [self eligibleContactForName:name manager:nil] != nil;
 }
 - (NSArray<NSString *> *)eligibleContactNames {
     [self refreshAccount];
@@ -168,13 +234,92 @@ static NSError *CSFriendError(NSString *detail) {
     return [names.array sortedArrayUsingSelector:@selector(compare:)];
 }
 - (NSString *)displayNameForContact:(NSString *)name {
-    if (![self isEligibleContactName:name]) return @"联系人不可用";
-    id contact = [self contactForName:name];
+    id contact = [self eligibleContactForName:name manager:nil];
+    if (!contact) return @"联系人不可用";
     for (NSString *selector in @[@"m_nsRemark", @"m_nsNickName"]) {
         id value = CSMessageActionNativeObject(contact, selector);
         if ([value isKindOfClass:NSString.class] && [value length]) return value;
     }
     return name;
+}
+- (void)deleteNextContact:(NSEnumerator<NSString *> *)names
+                 manager:(id)manager
+                   epoch:(NSUInteger)epoch
+                    rows:(NSDictionary<NSString *, NSDictionary *> *)rows
+                 removed:(NSUInteger)removed
+              completion:(void (^)(NSUInteger, NSError *))completion {
+    NSString *name = names.nextObject;
+    if (!name) { completion(removed, nil); return; }
+    __block BOOL accountCurrent = NO;
+    __block BOOL deleted = NO;
+    CSBackupPerformAtAccountEpoch(epoch, ^{
+        @try {
+            accountCurrent = [self accountValid];
+            NSDictionary *row = rows[name];
+            if (!accountCurrent || (rows && (!row || self.results[name] != row))) return;
+            id contact = [self eligibleContactForName:name manager:manager];
+            if (contact) deleted = CSFriendRelationshipNativeDeleteContact(manager, contact);
+        } @catch (__unused NSException *exception) {}
+    });
+    if (!accountCurrent) {
+        completion(removed, CSFriendError(@"微信账号已变化，批量删除已停止。"));
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self deleteNextContact:names manager:manager epoch:epoch rows:rows
+                        removed:removed + (deleted ? 1 : 0) completion:completion];
+    });
+}
+- (void)deleteContacts:(NSArray<NSString *> *)names
+      matchingCategory:(NSNumber *)category
+               account:(NSString *)account
+                 epoch:(NSUInteger)epoch
+            completion:(void (^)(NSUInteger, NSUInteger, NSError *))completion {
+    NSAssert(NSThread.isMainThread, @"批量删除须在主线程提交。");
+    [self refreshAccount];
+    NSArray<NSString *> *uniqueNames = [NSOrderedSet orderedSetWithArray:names].array;
+    NSString *error = nil;
+    id manager = nil;
+    if (category && !CSFriendRelationshipCategoryAllowsBatchDeletion(category.integerValue))
+        error = @"当前结果分类不支持批量删除。";
+    else if (self.deletingContacts) error = @"正在批量删除，请稍候。";
+    else if (![self accountValid] || self.epoch != epoch || ![self.accountID isEqual:account])
+        error = @"微信账号已变化，请返回重新进入。";
+    else {
+        manager = [self.environment serviceNamed:@"CContactMgr"];
+        if (!CSFriendRelationshipNativeCanDeleteContacts(manager)) error = @"当前微信的原生删除接口不可用。";
+    }
+    if (error) { completion(0, uniqueNames.count, CSFriendError(error)); return; }
+
+    // Result pages bind each name to its current record. Picker selections supply their own confirmed list.
+    NSMutableDictionary<NSString *, NSDictionary *> *rows = nil;
+    if (category) {
+        rows = [NSMutableDictionary dictionary];
+        for (NSString *name in uniqueNames) {
+            NSDictionary *row = self.results[name];
+            if (row && [row[@"status"] isEqual:category]) rows[name] = row;
+        }
+    }
+    self.deletingContacts = YES;
+    [self deleteNextContact:uniqueNames.objectEnumerator manager:manager epoch:epoch rows:rows removed:0
+                 completion:^(NSUInteger removed, NSError *batchError) {
+        self.deletingContacts = NO;
+        [self notify];
+        completion(removed, uniqueNames.count - removed, batchError);
+    }];
+}
+- (void)deleteContacts:(NSArray<NSString *> *)names
+              category:(CSFriendRelationshipStatus)category
+               account:(NSString *)account
+                 epoch:(NSUInteger)epoch
+            completion:(void (^)(NSUInteger, NSUInteger, NSError *))completion {
+    [self deleteContacts:names matchingCategory:@(category) account:account epoch:epoch completion:completion];
+}
+- (void)deleteSelectedContacts:(NSArray<NSString *> *)names
+                       account:(NSString *)account
+                         epoch:(NSUInteger)epoch
+                    completion:(void (^)(NSUInteger, NSUInteger, NSError *))completion {
+    [self deleteContacts:names matchingCategory:nil account:account epoch:epoch completion:completion];
 }
 - (BOOL)canStart:(NSError **)error {
     [self refreshAccount];
@@ -229,10 +374,12 @@ static NSError *CSFriendError(NSString *detail) {
         return NO;
     }
     self.results = rows;
+    self.cachedProgress = nil;
     [self begin];
     return YES;
 }
 - (void)begin {
+    self.cachedProgress = nil;
     self.generation++;
     self.pauseReason = @"";
     self.running = YES;
@@ -251,6 +398,7 @@ static NSError *CSFriendError(NSString *detail) {
     [self notify];
 }
 - (void)setResult:(NSDictionary *)result forName:(NSString *)name {
+    self.cachedProgress = nil;
     NSMutableDictionary *rows = [self.results mutableCopy];
     NSMutableDictionary *row = [result mutableCopy];
     row[@"date"] = @(NSDate.date.timeIntervalSince1970);
@@ -325,6 +473,7 @@ static NSError *CSFriendError(NSString *detail) {
     if (!submitted) [self halt:@"好友检测请求未能提交，请稍后重试。"];
 }
 - (void)halt:(NSString *)reason {
+    self.cachedProgress = nil;
     self.generation++;
     self.running = NO;
     self.waitingForExecution = NO;
@@ -344,6 +493,7 @@ static NSError *CSFriendError(NSString *detail) {
     if (!NSThread.isMainThread) return;
     [self refreshAccount];
     if (self.running) [self pause];
+    self.cachedProgress = nil;
     self.targets = @[];
     self.results = @{};
     self.pauseReason = @"";

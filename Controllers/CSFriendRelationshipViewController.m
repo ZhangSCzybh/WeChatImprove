@@ -1,5 +1,6 @@
 #import "CSFriendRelationshipViewController.h"
 #import "CSFriendRelationshipCoordinator.h"
+#import "CSFriendRelationshipProgressOverlay.h"
 #import "CSSettingTableViewCell.h"
 #import "CSNativeContactPicker.h"
 #import "CSSettingsPresentation.h"
@@ -17,6 +18,22 @@ static void CSFriendPageAlert(UIViewController *page, NSString *title, NSString 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [page presentViewController:alert animated:YES completion:nil];
+}
+
+static void CSFriendConfirmDeletion(UIViewController *page, NSString *message, void (^confirm)(void)) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"批量删除好友" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"删除好友" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        CSSettingsAfterDismissingSheet(weakAlert, confirm);
+    }]];
+    [page presentViewController:alert animated:YES completion:nil];
+}
+
+static void CSFriendShowDeletionResult(UIViewController *page, NSUInteger removed, NSUInteger remaining, NSError *error) {
+    NSString *summary = [NSString stringWithFormat:@"已删除 %lu 位，未删除 %lu 位。", (unsigned long)removed, (unsigned long)remaining];
+    if (error.localizedDescription.length) summary = [summary stringByAppendingFormat:@"\n%@", error.localizedDescription];
+    CSFriendPageAlert(page, @"批量删除好友", summary);
 }
 
 static CSSettingItem *CSFriendRow(NSString *title, NSString *icon, UIColor *color, NSString *detail, void (^action)(void)) {
@@ -66,12 +83,17 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
 @property(nonatomic) NSUInteger epoch;
 @property(nonatomic) CSFriendRelationshipStatus category;
 @property(nonatomic, copy) NSArray<NSString *> *names;
+@property(nonatomic) BOOL deleting;
 @end
 
 @implementation CSFriendRelationshipResultsController
 - (void)viewDidLoad {
     [super viewDidLoad];
     CSFriendConfigureTable(self.tableView);
+    if (CSFriendRelationshipCategoryAllowsBatchDeletion(self.category)) {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"批量删除"
+            style:UIBarButtonItemStylePlain target:self action:@selector(confirmBatchDeletion)];
+    }
     for (NSString *name in @[CSFriendRelationshipDidChangeNotification, @"CSBackupAccountChanged", CSCloseFriendPolicyDidChangeNotification,
                              UIApplicationDidBecomeActiveNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed:) name:name object:nil];
@@ -103,7 +125,43 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
         }
     }
     self.names = visible;
+    [self updateDeleteButton];
     [self.tableView reloadData];
+}
+- (void)updateDeleteButton {
+    if (!CSFriendRelationshipCategoryAllowsBatchDeletion(self.category)) return;
+    UIBarButtonItem *button = self.navigationItem.rightBarButtonItem;
+    button.title = self.deleting ? @"删除中…" : @"批量删除";
+    button.enabled = self.names.count > 0 && !self.deleting;
+}
+- (BOOL)canStartBatchDeletion {
+    return CSFriendRelationshipCategoryAllowsBatchDeletion(self.category) && !self.deleting &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        CSFriendPageIsCurrent(self.account, self.epoch) && CSSettingsCanPresentFrom(self);
+}
+- (void)confirmBatchDeletion {
+    if (![self canStartBatchDeletion]) return;
+    NSArray<NSString *> *selection = [self.names copy];
+    if (!selection.count) return;
+    NSString *message = [NSString stringWithFormat:@"将从微信通讯录中删除此页的 %lu 位好友。删除后如需恢复，请重新添加。", (unsigned long)selection.count];
+    __weak typeof(self) weakSelf = self;
+    CSFriendConfirmDeletion(self, message, ^{ [weakSelf deleteContacts:selection]; });
+}
+- (void)deleteContacts:(NSArray<NSString *> *)selection {
+    if (![self canStartBatchDeletion]) return;
+    self.deleting = YES;
+    [self updateDeleteButton];
+    __weak typeof(self) weakSelf = self;
+    [CSFriendRelationshipCoordinator.shared deleteContacts:selection category:self.category account:self.account epoch:self.epoch
+        completion:^(NSUInteger removed, NSUInteger remaining, NSError *error) {
+            typeof(self) page = weakSelf;
+            if (!page) return;
+            page.deleting = NO;
+            if (!page.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            [page refresh];
+            if (!CSFriendPageIsCurrent(page.account, page.epoch)) return;
+            CSFriendShowDeletionResult(page, removed, remaining, error);
+        }];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.names.count; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -119,7 +177,7 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
-    if (path.row >= self.names.count || !CSFriendPageIsCurrent(self.account, self.epoch)) return;
+    if (self.deleting || path.row >= self.names.count || !CSFriendPageIsCurrent(self.account, self.epoch)) return;
     CSFriendRelationshipCoordinator *manager = CSFriendRelationshipCoordinator.shared;
     NSString *name = self.names[path.row];
     if (![manager.accountID isEqual:self.account] || ![manager isEligibleContactName:name]) { [self refresh]; return; }
@@ -141,6 +199,8 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
 @property(nonatomic, copy) NSString *account;
 @property(nonatomic) NSUInteger epoch;
 @property(nonatomic, copy) NSArray<NSString *> *selectedNames;
+@property(nonatomic, copy) NSArray<NSString *> *selectedDeletionNames;
+@property(nonatomic) BOOL deletingSelectedContacts;
 @property(nonatomic, copy) NSArray<CSSettingSection *> *sections;
 @end
 
@@ -155,18 +215,31 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     self.account = CSGroupCurrentAccountID() ?: @"";
     self.epoch = CSBackupAccountEpoch();
     self.selectedNames = @[];
+    self.selectedDeletionNames = @[];
     for (NSString *name in @[CSFriendRelationshipDidChangeNotification, @"CSBackupAccountChanged", CSCloseFriendPolicyDidChangeNotification,
                              UIApplicationDidBecomeActiveNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed:) name:name object:nil];
     [self refresh];
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
-- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self refresh]; }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [CSFriendRelationshipCoordinator.shared invalidateProgressSnapshot];
+    [self refresh];
+    [self updateProgressOverlay];
+}
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self updateProgressOverlay]; }
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [self updateProgressOverlay]; }
+- (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; [self updateProgressOverlay]; }
+- (void)updateProgressOverlay {
+    [CSFriendRelationshipProgressOverlay.shared settingsPageVisibilityChanged:self account:self.account epoch:self.epoch];
+}
 - (void)changed:(NSNotification *)note {
     (void)note;
     dispatch_async(dispatch_get_main_queue(), ^{
         CSNativeContactPickerRevalidate(self);
-        if (!self.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        if (!self.viewIfLoaded.window || self.navigationController.topViewController != self ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
         [self refresh];
     });
 }
@@ -177,21 +250,16 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     NSMutableArray *selected = [NSMutableArray array];
     if (valid) for (NSString *name in self.selectedNames) if ([manager isEligibleContactName:name]) [selected addObject:name];
     self.selectedNames = selected;
-    BOOL own = valid && [manager.accountID isEqual:self.account];
-    NSArray *targets = own ? manager.targets : @[];
-    NSDictionary *results = own ? manager.results : @{};
-    NSUInteger completed = 0, visibleTotal = 0;
-    NSUInteger counts[4] = {0, 0, 0, 0};
-    for (NSString *name in targets) {
-        NSDictionary *result = results[name];
-        if (![manager isEligibleContactName:name]) continue;
-        visibleTotal++;
-        if (result) {
-            completed++;
-            NSUInteger status = [result[@"status"] unsignedIntegerValue];
-            counts[MIN(status, (NSUInteger)3)]++;
-        }
+    NSMutableArray<NSString *> *deletionSelection = [NSMutableArray array];
+    if (valid) for (NSString *name in self.selectedDeletionNames) {
+        if ([manager isEligibleContactName:name]) [deletionSelection addObject:name];
     }
+    self.selectedDeletionNames = deletionSelection;
+    BOOL own = valid && [manager.accountID isEqual:self.account];
+    CSFriendRelationshipProgressSnapshot *snapshot = manager.progressSnapshot;
+    NSUInteger completed = own ? snapshot.completedCount : 0;
+    NSUInteger visibleTotal = own ? snapshot.totalCount : 0;
+    NSArray<NSNumber *> *counts = own ? snapshot.categoryCounts : @[@0, @0, @0, @0];
     BOOL running = own && manager.running;
     NSString *state = !valid ? @"账号已变化" : running ? @"正在检测" : visibleTotal && completed == visibleTotal ? @"检测完成" : visibleTotal ? @"已暂停" : @"尚未开始";
     __weak typeof(self) weakSelf = self;
@@ -207,7 +275,7 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     if (running) [controls addObject:CSFriendRow(@"暂停检测", @"pause.fill", UIColor.systemOrangeColor, nil, ^{ [CSFriendRelationshipCoordinator.shared pause]; })];
     else if (valid && visibleTotal > completed)
         [controls addObject:CSFriendRow(@"继续检测", @"play.circle", UIColor.systemGreenColor, nil, ^{ [weakSelf resume]; })];
-    if (valid && !running && counts[1] + counts[2] + counts[3])
+    if (valid && !running && counts[1].unsignedIntegerValue + counts[2].unsignedIntegerValue + counts[3].unsignedIntegerValue)
         [controls addObject:CSFriendRow(@"复查异常结果", @"arrow.clockwise", UIColor.systemOrangeColor, nil, ^{ [weakSelf recheck]; })];
     NSArray *titles = @[@"互为好友", @"被删除或拉黑", @"账号或支付异常", @"待复查"];
     NSArray *icons = @[@"checkmark.circle.fill", @"person.crop.circle.badge.xmark", @"exclamationmark.triangle.fill", @"questionmark.circle"];
@@ -215,16 +283,23 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     NSMutableArray *categories = [NSMutableArray array];
     for (NSUInteger index = 0; index < titles.count; index++) {
         NSUInteger category = index;
-        [categories addObject:CSFriendRow(titles[index], icons[index], colors[index], [NSString stringWithFormat:@"%lu", (unsigned long)counts[index]],
-            valid && category != CSFriendRelationshipStatusMutual && counts[index]
+        [categories addObject:CSFriendRow(titles[index], icons[index], colors[index], counts[index].stringValue,
+            valid && category != CSFriendRelationshipStatusMutual && counts[index].unsignedIntegerValue
                 ? ^{ [weakSelf openCategory:category title:titles[category]]; } : nil)];
     }
     CSSettingItem *clear = CSFriendRow(@"清空检测记录", @"trash", UIColor.systemRedColor, nil,
-        own && !running && targets.count ? ^{ [weakSelf confirmClear]; } : nil);
+        own && !running && manager.targets.count ? ^{ [weakSelf confirmClear]; } : nil);
+    BOOL canSelectForDeletion = own && !self.deletingSelectedContacts;
+    CSSettingItem *selectForDeletion = CSFriendRow(@"选择好友", @"person.2", UIColor.systemBlueColor,
+        [NSString stringWithFormat:@"%lu 位", (unsigned long)deletionSelection.count],
+        canSelectForDeletion ? ^{ [weakSelf selectFriendsForDeletion]; } : nil);
+    CSSettingItem *deleteSelected = CSFriendRow(self.deletingSelectedContacts ? @"删除中…" : @"批量删除", @"trash", UIColor.systemRedColor,
+        nil, canSelectForDeletion && deletionSelection.count ? ^{ [weakSelf confirmSelectedDeletion]; } : nil);
     self.sections = @[
         [CSSettingSection sectionWithHeader:@"检测进度" items:@[progress]],
         [CSSettingSection sectionWithHeader:@"开始检测" items:controls],
         [CSSettingSection sectionWithHeader:@"检测结果" items:categories],
+        [CSSettingSection sectionWithHeader:@"批量删除好友" items:@[selectForDeletion, deleteSelected]],
         [CSSettingSection sectionWithHeader:@"记录" items:@[clear]]
     ];
     [self.tableView reloadData];
@@ -242,6 +317,46 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
         [weakSelf refresh];
     }, &error);
     if (!shown) CSFriendPageAlert(self, @"好友检测", error.localizedDescription ?: @"暂时无法打开好友选择器。");
+}
+- (BOOL)canUseSelectedDeletion {
+    return [self isCurrent] && !self.deletingSelectedContacts &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive && CSSettingsCanPresentFrom(self);
+}
+- (void)selectFriendsForDeletion {
+    if (![self canUseSelectedDeletion]) return;
+    __weak typeof(self) weakSelf = self;
+    NSError *error = nil;
+    BOOL shown = CSNativeContactPickerPresent(self, @"选择要删除的好友", NO, self.selectedDeletionNames, ^BOOL{
+        return [weakSelf isCurrent] && !weakSelf.deletingSelectedContacts;
+    }, ^(NSArray<NSString *> *names) {
+        if (![weakSelf isCurrent]) return;
+        weakSelf.selectedDeletionNames = names;
+        [weakSelf refresh];
+    }, &error);
+    if (!shown) CSFriendPageAlert(self, @"批量删除好友", error.localizedDescription ?: @"暂时无法打开好友选择器。");
+}
+- (void)confirmSelectedDeletion {
+    if (![self canUseSelectedDeletion]) return;
+    NSArray<NSString *> *selection = [self.selectedDeletionNames copy];
+    if (!selection.count) return;
+    NSString *message = [NSString stringWithFormat:@"将从微信通讯录中删除所选的 %lu 位好友。删除后如需恢复，请重新添加。", (unsigned long)selection.count];
+    __weak typeof(self) weakSelf = self;
+    CSFriendConfirmDeletion(self, message, ^{ [weakSelf deleteSelectedContacts:selection]; });
+}
+- (void)deleteSelectedContacts:(NSArray<NSString *> *)selection {
+    if (![self canUseSelectedDeletion]) return;
+    self.deletingSelectedContacts = YES;
+    [self refresh];
+    __weak typeof(self) weakSelf = self;
+    [CSFriendRelationshipCoordinator.shared deleteSelectedContacts:selection account:self.account epoch:self.epoch
+        completion:^(NSUInteger removed, NSUInteger remaining, NSError *error) {
+            typeof(self) page = weakSelf;
+            if (!page) return;
+            page.deletingSelectedContacts = NO;
+            if (!page.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            [page refresh];
+            if ([page isCurrent]) CSFriendShowDeletionResult(page, removed, remaining, error);
+        }];
 }
 - (void)confirmStart:(NSArray<NSString *> *)names {
     if (![self isCurrent] || CSFriendRelationshipCoordinator.shared.running || !CSSettingsCanPresentFrom(self)) return;

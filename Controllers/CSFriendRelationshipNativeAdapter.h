@@ -9,6 +9,10 @@ FOUNDATION_EXPORT BOOL CSFriendRelationshipNativeSubmit(NSString *name,
     void (^completion)(NSDictionary *payload, BOOL transportFailed));
 FOUNDATION_EXPORT void CSFriendRelationshipNativeInvalidate(void);
 
+/// Uses the native contact manager on the main queue.
+FOUNDATION_EXPORT BOOL CSFriendRelationshipNativeCanDeleteContacts(id _Nullable manager);
+FOUNDATION_EXPORT BOOL CSFriendRelationshipNativeDeleteContact(id manager, id contact);
+
 /// Hook boundaries retain ownership after cancellation so late replies remain isolated.
 FOUNDATION_EXPORT void CSFriendRelationshipNativeSetHooksReady(BOOL ready);
 FOUNDATION_EXPORT void CSFriendRelationshipNativeCapture(id request);

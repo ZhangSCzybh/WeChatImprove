@@ -1,10 +1,10 @@
 {
   "version": "3.1-2",
-  "git_head": "73edbecd4a30c4df7c3b4b840dffe41ee2972635",
+  "git_head": "98e2fc1adcb58cb786d2f757c076206339e3892d",
   "working_tree_changes_included": true,
-  "generated_at": "2026-12-10T03:31:20.345246+00:00",
-  "source_manifest_count": 1084,
-  "production_source_count": 328,
+  "generated_at": "2026-12-10T06:18:57.738890+00:00",
+  "source_manifest_count": 1092,
+  "production_source_count": 331,
   "production_sources": [
     "Controllers/CSAIBackgroundSync.m",
     "Controllers/CSAIChatDetailAdapter.m",
@@ -127,6 +127,8 @@
     "Controllers/CSFriendRelationshipClassifier.m",
     "Controllers/CSFriendRelationshipCoordinator.m",
     "Controllers/CSFriendRelationshipNativeAdapter.m",
+    "Controllers/CSFriendRelationshipProgressOverlay.m",
+    "Controllers/CSFriendRelationshipProgressView.m",
     "Controllers/CSFriendRelationshipViewController.m",
     "Controllers/CSGameCheatsViewController.m",
     "Controllers/CSGroupChatEventPolicy.m",
@@ -302,6 +304,7 @@
     "Hooks/FavoriteHooks.xm",
     "Hooks/FavoriteVoiceForwardHooks.xm",
     "Hooks/FriendRelationshipHooks.xm",
+    "Hooks/FriendRelationshipProgressHooks.xm",
     "Hooks/GameCheatsHook.xm",
     "Hooks/GroupChatHooks.xm",
     "Hooks/HideChatTimeHooks.xm",
@@ -335,45 +338,47 @@
     "Hooks/WCCustomTextHooks.xm",
     "Hooks/WCUploadTaskHook.xm"
   ],
-  "regression_suite_count": 12,
-  "regression_check_count": 7344,
+  "regression_suite_count": 14,
+  "regression_check_count": 7655,
   "build_commands": {
     "rootless": {
-      "exit": 0,
       "command": [
         "make",
         "package",
         "-j4",
         "THEOS=/Users/zhangshichao/theos",
         "SCHEME=rootless",
-        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-full-n4jwecma/build-rootless",
-        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-full-n4jwecma/swift-rootless",
-        "THEOS_PACKAGE_DIR=/Users/zhangshichao/Documents/Workspace/WeChatImprove/packages/3.1-2",
+        "_THEOS_LOCAL_DATA_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/build-rootless",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/swift-rootless",
+        "THEOS_PACKAGE_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/release",
         "PACKAGE_VERSION=3.1-2",
         "PACKAGE_BUILDNAME=",
         "DEBUG=0",
         "FINALPACKAGE=1",
         "KEEP_LOGOS_INTERMEDIATES=1"
       ],
+      "exit": 0,
+      "seconds": 24.379,
       "log": "build-rootless.log"
     },
     "rootful": {
-      "exit": 0,
       "command": [
         "make",
         "package",
         "-j4",
         "THEOS=/Users/zhangshichao/theos",
         "SCHEME=rootful",
-        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-full-n4jwecma/build-rootful",
-        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-full-n4jwecma/swift-rootful",
-        "THEOS_PACKAGE_DIR=/Users/zhangshichao/Documents/Workspace/WeChatImprove/packages/3.1-2",
+        "_THEOS_LOCAL_DATA_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/build-rootful",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/swift-rootful",
+        "THEOS_PACKAGE_DIR=/private/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/release",
         "PACKAGE_VERSION=3.1-2",
         "PACKAGE_BUILDNAME=",
         "DEBUG=0",
         "FINALPACKAGE=1",
         "KEEP_LOGOS_INTERMEDIATES=1"
       ],
+      "exit": 0,
+      "seconds": 22.657,
       "log": "build-rootful.log"
     }
   },
@@ -397,14 +402,14 @@
         "arm64e"
       ],
       "uuid": {
-        "arm64": "46590E48-F53B-377D-96AD-60A80CB08FF4",
-        "arm64e": "93C72906-5BF5-35DB-9E73-5096DADAF765"
+        "arm64": "AB3F0E5F-9DA9-373C-A3FD-61F493853D7F",
+        "arm64e": "50CA791C-DE05-3469-ABB9-5D4805E5BD75"
       },
       "min_ios": "15.0",
       "sdk": "27.2",
       "package_dylib_path": "var/jb/Library/MobileSubstrate/DynamicLibraries/WeChatImprove.dylib",
-      "dylib_sha256": "29d284c48430358eb0ad4f479e3692dfe2682e0f7e78d306e8dc51e5e0aa3a51",
-      "sha256": "95a4eab09341e43f0bf8bf89ef11cfedd5826f4d44246b9ecf0390709ded7a37",
+      "dylib_sha256": "eca4062982262332d8127d3325adde29f69bf646c2048f30ba8f1b525062756d",
+      "sha256": "4c59290ad592317eb05e4a07f1d3c715107c22cce257283bf64b4cf7627740b4",
       "matches_compiled_binary": true,
       "original_injection_filter": true,
       "feature_sources_in_dsym": [
@@ -529,6 +534,8 @@
         "CSFriendRelationshipClassifier.m",
         "CSFriendRelationshipCoordinator.m",
         "CSFriendRelationshipNativeAdapter.m",
+        "CSFriendRelationshipProgressOverlay.m",
+        "CSFriendRelationshipProgressView.m",
         "CSFriendRelationshipViewController.m",
         "CSGameCheatsViewController.m",
         "CSGroupChatEventPolicy.m",
@@ -704,6 +711,7 @@
         "FavoriteHooks.xm",
         "FavoriteVoiceForwardHooks.xm",
         "FriendRelationshipHooks.xm",
+        "FriendRelationshipProgressHooks.xm",
         "GameCheatsHook.xm",
         "GroupChatHooks.xm",
         "HideChatTimeHooks.xm",
@@ -747,7 +755,7 @@
         "ld: warning: -multiply_defined is obsolete",
         "ld: warning: -multiply_defined is obsolete"
       ],
-      "verified_extraction": "/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/release-312-final-rootless-e30aaqj7"
+      "verified_extraction": "/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/extracted-rootless"
     },
     "rootful": {
       "package": "com.wechat.improve_3.1-2_iphoneos-arm.deb",
@@ -762,14 +770,14 @@
         "arm64e"
       ],
       "uuid": {
-        "arm64": "01CCAB2B-CE5B-3C98-BD3C-299049DCF90C",
-        "arm64e": "9DE060A4-D5A8-3FBB-B9E2-57A544199F9D"
+        "arm64": "92DE3EEF-882C-3B8A-8B5C-D13E008A765B",
+        "arm64e": "90CD3798-F7E0-3687-BFB9-1AB1F27FD326"
       },
       "min_ios": "15.0",
       "sdk": "27.2",
       "package_dylib_path": "Library/MobileSubstrate/DynamicLibraries/WeChatImprove.dylib",
-      "dylib_sha256": "7c37355ed4e5da70758d72d5b004018c3013b81e3388c471b155b8aedee6aac1",
-      "sha256": "468829d6d5b5d810d80eb3aea0f88c8786ef665e15d66500be39144ab3821524",
+      "dylib_sha256": "9acb19c1f7df68c4a07a3d43f1b5e684d249bfef5947e5a5eb3ad823aba7e659",
+      "sha256": "fe87d7228d8a284fca731654ad00334bc7a3f0fd740c17abff8fa12662400c38",
       "matches_compiled_binary": true,
       "original_injection_filter": true,
       "feature_sources_in_dsym": [
@@ -894,6 +902,8 @@
         "CSFriendRelationshipClassifier.m",
         "CSFriendRelationshipCoordinator.m",
         "CSFriendRelationshipNativeAdapter.m",
+        "CSFriendRelationshipProgressOverlay.m",
+        "CSFriendRelationshipProgressView.m",
         "CSFriendRelationshipViewController.m",
         "CSGameCheatsViewController.m",
         "CSGroupChatEventPolicy.m",
@@ -1069,6 +1079,7 @@
         "FavoriteHooks.xm",
         "FavoriteVoiceForwardHooks.xm",
         "FriendRelationshipHooks.xm",
+        "FriendRelationshipProgressHooks.xm",
         "GameCheatsHook.xm",
         "GroupChatHooks.xm",
         "HideChatTimeHooks.xm",
@@ -1108,139 +1119,168 @@
         "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
         "Hooks/CloseFriendNotificationHooks.xm:393:62: warning: 'UILocalNotification' is deprecated: first deprecated in iOS 10.0 - Use UserNotifications Framework's UNNotificationRequest [-Wdeprecated-declarations]",
         "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
-        "ld: warning: -multiply_defined is obsolete",
         "Hooks/RedEnvelopHooks.xm:132:61: warning: 'statusBarFrame' is deprecated: first deprecated in iOS 13.0 - Use the statusBarManager property of the window scene instead. [-Wdeprecated-declarations]",
+        "ld: warning: -multiply_defined is obsolete",
         "ld: warning: -multiply_defined is obsolete"
       ],
-      "verified_extraction": "/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/release-312-final-rootful-nzpyvfs_"
+      "verified_extraction": "/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-2-release-bivoh54a/extracted-rootful"
     }
   },
   "regressions": {
     "friend-relationship-classifier": {
-      "name": "friend-relationship-classifier",
-      "exit": 0,
       "command": "bash Tests/verify-friend-relationship-classifier.sh",
-      "seconds": 1.26,
+      "exit": 0,
+      "seconds": 1.255,
       "log": "friend-relationship-classifier.log",
+      "name": "friend-relationship-classifier",
       "summary": "Friend relationship classifier: 38 checks, 0 failures",
       "checks": 38
     },
     "friend-relationship-coordinator": {
-      "name": "friend-relationship-coordinator",
-      "exit": 0,
       "command": "bash Tests/verify-friend-relationship-coordinator.sh",
-      "seconds": 1.29,
+      "exit": 0,
+      "seconds": 1.341,
       "log": "friend-relationship-coordinator.log",
-      "summary": "Friend relationship coordinator: 55 checks passed; fake services only.",
-      "checks": 55
+      "name": "friend-relationship-coordinator",
+      "summary": "Friend relationship coordinator: 104 checks passed; fake services only.",
+      "checks": 104
     },
     "background-run-runtime": {
-      "name": "background-run-runtime",
-      "exit": 0,
       "command": "bash Tests/verify-background-run-runtime.sh",
-      "seconds": 1.64,
+      "exit": 0,
+      "seconds": 1.661,
       "log": "background-run-runtime.log",
+      "name": "background-run-runtime",
       "summary": "Background runtime: 77 checks passed; task expiration, ownership, one-shot and reusable periodic checks verified",
       "checks": 77
     },
     "ad-purification-subscriptions": {
-      "name": "ad-purification-subscriptions",
-      "exit": 0,
       "command": "bash Tests/verify-ad-purification-subscriptions.sh",
-      "seconds": 1.0,
+      "exit": 0,
+      "seconds": 1.172,
       "log": "ad-purification-subscriptions.log",
+      "name": "ad-purification-subscriptions",
       "summary": "Ad purification subscriptions: 600 checks passed\nAd purification subscriptions (ordinary-only host): 138 checks passed",
       "checks": 738
     },
     "ad-purification-native": {
-      "name": "ad-purification-native",
-      "exit": 0,
       "command": "bash Tests/verify-ad-purification-native.sh",
-      "seconds": 1.2,
+      "exit": 0,
+      "seconds": 1.226,
       "log": "ad-purification-native.log",
+      "name": "ad-purification-native",
       "summary": "Ad purification native: 142 checks passed",
       "checks": 142
     },
     "backup-codec": {
-      "name": "backup-codec",
-      "exit": 0,
       "command": "bash Tests/verify-backup-codec.sh",
-      "seconds": 1.94,
+      "exit": 0,
+      "seconds": 2.049,
       "log": "backup-codec.log",
+      "name": "backup-codec",
       "summary": "Backup codec: 32 checks passed",
       "checks": 32
     },
     "backup-store": {
-      "name": "backup-store",
-      "exit": 0,
       "command": "bash Tests/verify-backup-store.sh",
-      "seconds": 2.38,
+      "exit": 0,
+      "seconds": 2.353,
       "log": "backup-store.log",
+      "name": "backup-store",
       "summary": "Backup store: 51 checks passed",
       "checks": 51
     },
     "backup-registry": {
-      "name": "backup-registry",
-      "exit": 0,
       "command": "bash Tests/verify-backup-registry.sh",
-      "seconds": 1.55,
+      "exit": 0,
+      "seconds": 1.661,
       "log": "backup-registry.log",
-      "summary": "2026-12-10 11:25:35.187 registry-tests[62110:19557901] Backup registry passed 3283 assertions",
+      "name": "backup-registry",
+      "summary": "2026-12-10 14:17:58.134 registry-tests[33435:20347057] Backup registry passed 3283 assertions",
       "checks": 3283
     },
     "plugin-feature-summary": {
-      "name": "plugin-feature-summary",
-      "exit": 0,
       "command": "bash Tests/verify-plugin-feature-summary.sh",
-      "seconds": 1.07,
+      "exit": 0,
+      "seconds": 0.918,
       "log": "plugin-feature-summary.log",
+      "name": "plugin-feature-summary",
       "summary": "Plugin feature summary: 56 checks, 0 failures",
       "checks": 56
     },
     "backup-engine": {
-      "name": "backup-engine",
-      "exit": 0,
       "command": "bash Tests/verify-backup-engine.sh",
-      "seconds": 6.6,
+      "exit": 0,
+      "seconds": 6.058,
       "log": "backup-engine.log",
+      "name": "backup-engine",
       "summary": "Backup engine: 1409 checks passed",
       "checks": 1409
     },
     "backup-compatibility": {
-      "name": "backup-compatibility",
-      "exit": 0,
       "command": "bash Tests/verify-backup-compatibility.sh",
-      "seconds": 4.83,
+      "exit": 0,
+      "seconds": 4.441,
       "log": "backup-compatibility.log",
+      "name": "backup-compatibility",
       "summary": "Backup compatibility: 66 checks passed",
       "checks": 66
     },
     "background-run": {
-      "name": "background-run",
-      "exit": 0,
       "command": "bash Tests/verify-background-run.sh",
-      "seconds": 10.03,
+      "exit": 0,
+      "seconds": 9.692,
       "log": "background-run.log",
+      "name": "background-run",
       "summary": "Background records: 421 checks passed; timer/expiration separation, bounded timelines, lifecycle timestamps and stale callbacks verified\nBackground hybrid: 600 checks passed; delayed pulses, configurable cadence, native ownership and lifecycle races verified\nBackground audio: 197 checks passed; blank.caf pulses, completion and native ownership verified\nBackground handoff: 76 checks passed; immediate native release, budget bridge, deduplication and bounded observation verified\nBackground coalescing: 103 checks passed; task reuse, resource credentials, route filtering and current-state ownership verified",
       "checks": 1397
     },
-    "ios-syntax": {
+    "friend-relationship-progress": {
+      "command": "bash Tests/verify-friend-relationship-progress.sh",
       "exit": 0,
-      "architectures": [
-        "arm64"
-      ],
-      "target": "iOS 15.0",
-      "flags": [
-        "ARC",
+      "seconds": 0.58,
+      "log": "friend-relationship-progress.log",
+      "name": "friend-relationship-progress",
+      "summary": "Friend relationship progress: 40 checks passed; presentation and geometry only.",
+      "checks": 40
+    },
+    "native-contact-picker": {
+      "command": "bash Tests/verify-native-contact-picker.sh",
+      "exit": 0,
+      "seconds": 1.284,
+      "log": "native-contact-picker.log",
+      "name": "native-contact-picker",
+      "summary": "Native contact picker: 222 checks passed",
+      "checks": 222
+    },
+    "ios-syntax": {
+      "command": [
+        "xcrun",
+        "--sdk",
+        "iphoneos",
+        "clang",
+        "-fsyntax-only",
+        "-arch",
+        "arm64",
+        "-miphoneos-version-min=15.0",
+        "-fobjc-arc",
+        "-fblocks",
         "-Wall",
-        "-Werror"
+        "-Werror",
+        "-Wno-unused-parameter",
+        "-IHeaders",
+        "-IHooks",
+        "-IControllers",
+        "Controllers/CSFriendRelationshipProgressOverlay.m",
+        "Controllers/CSFriendRelationshipProgressView.m",
+        "Controllers/CSFriendRelationshipViewController.m",
+        "Controllers/CSFriendRelationshipCoordinator.m",
+        "Controllers/CSFriendRelationshipNativeAdapter.m",
+        "Controllers/CSBackgroundRunManager.m",
+        "Controllers/CSReleaseNotesViewController.m"
       ],
-      "sources": [
-        "CSFriendRelationshipViewController.m",
-        "CSFriendRelationshipCoordinator.m",
-        "CSBackgroundRunManager.m"
-      ],
-      "command": "xcrun --sdk iphoneos clang -fsyntax-only -arch arm64 -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Werror -Wno-unused-parameter -IHeaders -IHooks -IControllers Controllers/CSFriendRelationshipViewController.m Controllers/CSFriendRelationshipCoordinator.m Controllers/CSBackgroundRunManager.m",
+      "exit": 0,
+      "seconds": 1.892,
       "log": "ios-syntax.log"
     }
   },

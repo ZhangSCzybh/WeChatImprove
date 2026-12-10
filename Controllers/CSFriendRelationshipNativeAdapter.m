@@ -3,6 +3,28 @@
 #import "CSBackupBootstrap.h"
 #import <objc/runtime.h>
 
+BOOL CSFriendRelationshipNativeCanDeleteContacts(id manager) {
+    return NSThread.isMainThread &&
+        CSMessageNativeSupports(manager, @"deleteContact:listType:sync:", @"B", @[@"@", @"I", @"B"]) &&
+        CSMessageNativeSupports(manager, @"getContactByNameFromDB:", @"@", @[@"@"]);
+}
+
+BOOL CSFriendRelationshipNativeDeleteContact(id manager, id contact) {
+    if (!CSFriendRelationshipNativeCanDeleteContacts(manager)) return NO;
+    NSString *name = CSMessageActionNativeObject(contact, @"m_nsUsrName");
+    if (![name isKindOfClass:NSString.class] || !name.length) return NO;
+    // The native method mutates its argument. Use a fresh contact so an early failure does not alter the cached object.
+    id storedContact = CSMessageNativeInvoke(manager, @"getContactByNameFromDB:", @[name]);
+    if (![name isEqual:CSMessageActionNativeObject(storedContact, @"m_nsUsrName")] ||
+        !CSMessageNativeUnsigned(storedContact, @"isMyContact")) return NO;
+    // WeixinContactInfoAssist uses list type 1 for the ordinary address book.
+    if (![CSMessageNativeInvoke(manager, @"deleteContact:listType:sync:", @[storedContact, @1, @YES]) boolValue]) return NO;
+    id updatedContact = CSMessageNativeInvoke(manager, @"getContactByNameFromDB:", @[name]);
+    return !updatedContact || ([name isEqual:CSMessageActionNativeObject(updatedContact, @"m_nsUsrName")] &&
+        CSMessageNativeSupports(updatedContact, @"isMyContact", @"B", @[]) &&
+        ![CSMessageNativeInvoke(updatedContact, @"isMyContact", @[]) boolValue]);
+}
+
 @interface CSFriendRelationshipProbe : NSObject
 @property(nonatomic, copy) NSString *name;
 @property(nonatomic, copy) NSString *nonce;

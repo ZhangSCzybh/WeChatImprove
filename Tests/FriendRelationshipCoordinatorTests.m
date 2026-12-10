@@ -14,9 +14,14 @@ static BOOL fixtureReady = YES, fixtureSuspended, fixtureAuthorized = YES;
 static BOOL fixtureAvailable = YES, fixtureBusy, fixtureSubmit = YES;
 static BOOL fixtureBackgroundOpportunity = YES, fixtureBackgroundRequested;
 static NSUInteger fixtureBackgroundStarts;
-static NSUInteger submissionCount, invalidationCount;
+static NSUInteger submissionCount, invalidationCount, contactLookupCount;
 static NSMutableSet<NSString *> *hiddenNames;
 static NSMutableArray *callbacks;
+static BOOL fixtureDeleteAvailable;
+static NSString *fixtureDeleteFailureName;
+static NSMutableArray<NSString *> *deletionAttempts;
+static NSMutableSet<NSString *> *deletedContactNames;
+static void (^afterNativeContactDeletion)(void);
 
 typedef NS_ENUM(NSInteger, UIApplicationState) { UIApplicationStateActive, UIApplicationStateBackground };
 @interface UIApplication : NSObject
@@ -79,7 +84,9 @@ BOOL CSBackupPerformAtAccountEpoch(NSUInteger epoch, void (^handoff)(void)) {
 @end
 @implementation FixtureContacts
 - (id)getContactByNameFromCache:(NSString *)name {
-    if (![@[@"alice", @"bob", @"carol", @"dave"] containsObject:name]) return nil;
+    contactLookupCount++;
+    if ([deletedContactNames containsObject:name]) return nil;
+    if (![@[@"alice", @"bob", @"carol", @"dave", @"ellen", fixtureAccount] containsObject:name]) return nil;
     FixtureContact *contact=[FixtureContact new]; contact.m_nsUsrName=name; contact.m_nsNickName=[name capitalizedString]; return contact;
 }
 - (id)getContactList:(unsigned int)type contactType:(unsigned int)contactType {
@@ -124,6 +131,18 @@ BOOL CSFriendRelationshipNativeSubmit(NSString *name, void (^completion)(NSDicti
     submissionCount++; [callbacks addObject:[completion copy]]; return YES;
 }
 void CSFriendRelationshipNativeInvalidate(void) { invalidationCount++; }
+BOOL CSFriendRelationshipNativeCanDeleteContacts(id manager) {
+    return fixtureDeleteAvailable && [manager isKindOfClass:FixtureContacts.class];
+}
+BOOL CSFriendRelationshipNativeDeleteContact(id manager, id contact) {
+    if (!CSFriendRelationshipNativeCanDeleteContacts(manager) || ![contact isKindOfClass:FixtureContact.class]) return NO;
+    NSString *name = [(FixtureContact *)contact m_nsUsrName];
+    [deletionAttempts addObject:name];
+    if ([name isEqual:fixtureDeleteFailureName]) return NO;
+    [deletedContactNames addObject:name];
+    if (afterNativeContactDeletion) afterNativeContactDeletion();
+    return YES;
+}
 
 #include "CSFriendRelationshipCoordinator-under-test.inc"
 
@@ -135,7 +154,9 @@ static void Reset(void) {
     fixtureAccount=@"fixture-account"; fixtureEpoch++; fixtureReady=YES; fixtureSuspended=NO;
     fixtureAuthorized=YES; fixtureAvailable=YES; fixtureBusy=NO; fixtureSubmit=YES;
     fixtureBackgroundOpportunity=YES; fixtureBackgroundRequested=NO; fixtureBackgroundStarts=0;
-    hiddenNames=[NSMutableSet set]; callbacks=[NSMutableArray array]; submissionCount=0; invalidationCount=0;
+    hiddenNames=[NSMutableSet set]; callbacks=[NSMutableArray array]; submissionCount=0; invalidationCount=0; contactLookupCount=0;
+    fixtureDeleteAvailable=YES; fixtureDeleteFailureName=nil; afterNativeContactDeletion=nil;
+    deletionAttempts=[NSMutableArray array]; deletedContactNames=[NSMutableSet set];
     UIApplication.sharedApplication.applicationState=UIApplicationStateActive;
 }
 static CSFriendRelationshipCoordinator *NewCoordinator(NSUserDefaults *defaults) {
@@ -152,6 +173,149 @@ static NSInteger Status(CSFriendRelationshipCoordinator *coordinator, NSString *
 }
 static NSString *StateKey(void) { return [@"com.wechat.enhance.friend_check.state." stringByAppendingString:fixtureAccount]; }
 
+static void WaitForBatchDeletion(BOOL (^isFinished)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+    while (!isFinished() && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    }
+    Check(isFinished(), @"batch deletion completion arrives on main run loop");
+}
+
+static void CheckBatchDeletion(NSUserDefaults *defaults) {
+    Reset();
+    NSDictionary *removed = @{@"status":@(CSFriendRelationshipStatusRemovedOrBlocked), @"detail":@"removed"};
+    NSDictionary *mutual = @{@"status":@(CSFriendRelationshipStatusMutual), @"detail":@"mutual"};
+    [defaults setObject:@{@"schema":@1, @"account":fixtureAccount,
+        @"targets":@[@"alice", @"bob", @"carol", @"dave", @"ellen", fixtureAccount],
+        @"results":@{@"alice":removed, @"bob":removed, @"carol":removed, @"dave":removed,
+                     @"ellen":mutual, fixtureAccount:removed}} forKey:StateKey()];
+    CSFriendRelationshipCoordinator *coordinator = NewCoordinator(defaults);
+    [hiddenNames addObject:@"carol"];
+    CSFriendRelationshipProgressSnapshot *before = [coordinator progressSnapshot];
+    fixtureDeleteAvailable = NO;
+    __block BOOL unavailableReported = NO;
+    [coordinator deleteContacts:@[@"alice"] category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 0 && remaining == 1 && failure != nil, @"missing native deletion reports an error");
+            unavailableReported = YES;
+        }];
+    Check(unavailableReported && deletionAttempts.count == 0, @"missing native deletion makes no attempt");
+
+    fixtureDeleteAvailable = YES;
+    fixtureDeleteFailureName = @"bob";
+    __block BOOL finished = NO;
+    __block BOOL overlapReported = NO;
+    [coordinator deleteContacts:@[@"alice", @"alice", @"bob", @"carol", @"ellen", fixtureAccount]
+        category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 4 && failure == nil, @"batch counts success, failed and skipped unique names");
+            finished = YES;
+        }];
+    [coordinator deleteContacts:@[@"dave"] category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 0 && remaining == 1 && failure != nil, @"overlapping batch is rejected");
+            overlapReported = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished && overlapReported; });
+    Check([deletionAttempts isEqual:@[@"alice", @"bob"]], @"only unique eligible names from confirmed page reach the native method");
+    Check(![coordinator isEligibleContactName:@"alice"] && [coordinator isEligibleContactName:@"bob"],
+          @"failed native deletion leaves the contact eligible");
+    CSFriendRelationshipProgressSnapshot *after = [coordinator progressSnapshot];
+    Check(before.totalCount == 4 && after.totalCount == 3 && [after.categoryCounts isEqual:@[@1, @2, @0, @0]],
+          @"successful native deletion refreshes eligible contact counts");
+
+    [deletionAttempts removeAllObjects];
+    fixtureDeleteFailureName = nil;
+    afterNativeContactDeletion = ^{ fixtureEpoch++; };
+    finished = NO;
+    [coordinator deleteContacts:@[@"bob", @"dave"] category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 1 && failure != nil, @"account epoch change reports the partial batch");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"bob"]], @"account epoch change blocks remaining native deletions");
+    [coordinator clear];
+}
+
+static void CheckAccountAbnormalBatchDeletion(NSUserDefaults *defaults) {
+    Reset();
+    NSDictionary *abnormal = @{@"status":@(CSFriendRelationshipStatusAccountAbnormal), @"detail":@"abnormal"};
+    [defaults setObject:@{@"schema":@1, @"account":fixtureAccount,
+        @"targets":@[@"alice", @"bob", @"carol", @"dave", @"ellen"],
+        @"results":@{@"alice":abnormal, @"ellen":abnormal,
+                     @"bob":@{@"status":@(CSFriendRelationshipStatusRemovedOrBlocked), @"detail":@"removed"},
+                     @"carol":@{@"status":@(CSFriendRelationshipStatusMutual), @"detail":@"mutual"},
+                     @"dave":@{@"status":@(CSFriendRelationshipStatusUnknown), @"detail":@"unknown"}}} forKey:StateKey()];
+    CSFriendRelationshipCoordinator *coordinator = NewCoordinator(defaults);
+    __block BOOL finished = NO;
+    [coordinator deleteContacts:@[@"alice", @"bob", @"carol", @"dave"]
+        category:CSFriendRelationshipStatusAccountAbnormal account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 3 && failure == nil, @"account-abnormal batch reports only confirmed category matches as deleted");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"alice"]], @"native deletion excludes other categories and unconfirmed account-abnormal friends");
+    Check([[coordinator progressSnapshot].categoryCounts isEqual:@[@1, @1, @1, @1]],
+          @"account-abnormal deletion preserves result counts outside the confirmed category");
+
+    __block BOOL invalidReported = NO;
+    [coordinator deleteContacts:@[@"dave"] category:CSFriendRelationshipStatusUnknown
+        account:fixtureAccount epoch:fixtureEpoch completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 0 && remaining == 1 && failure != nil, @"unsupported batch category reports an error");
+            invalidReported = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return invalidReported; });
+    Check([deletionAttempts isEqual:@[@"alice"]], @"unsupported category makes no native deletion attempt");
+    [coordinator clear];
+}
+
+static void CheckSelectedContactDeletion(NSUserDefaults *defaults) {
+    Reset();
+    NSDictionary *result = @{@"status":@(CSFriendRelationshipStatusMutual), @"detail":@"mutual"};
+    [defaults setObject:@{@"schema":@1, @"account":fixtureAccount, @"targets":@[@"dave"],
+        @"results":@{@"dave":result}} forKey:StateKey()];
+    CSFriendRelationshipCoordinator *coordinator = NewCoordinator(defaults);
+    [hiddenNames addObject:@"carol"];
+    NSArray *selected = @[@"alice", @"bob", @"alice", @"carol", fixtureAccount];
+
+    __block BOOL finished = NO;
+    [coordinator deleteSelectedContacts:@[@"alice"] account:fixtureAccount epoch:fixtureEpoch - 1
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 0 && remaining == 1 && failure != nil, @"selected deletion rejects a stale account epoch");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check(deletionAttempts.count == 0, @"stale selection makes no native deletion attempt");
+
+    fixtureDeleteFailureName = @"bob";
+    finished = NO;
+    [coordinator deleteSelectedContacts:selected account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 3 && failure == nil, @"selected deletion reports partial success without detection records");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"alice", @"bob"]], @"selected deletion submits only unique eligible confirmed contacts");
+    Check([coordinator isEligibleContactName:@"dave"] && [coordinator.results[@"dave"] isEqual:result] && submissionCount == 0,
+          @"manual deletion preserves unselected contacts and their detection records");
+
+    fixtureDeleteFailureName = nil;
+    finished = NO;
+    [coordinator deleteSelectedContacts:@[@"alice", @"bob"] account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 1 && failure == nil, @"retry removes the remaining eligible contact");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"alice", @"bob", @"bob"]], @"retry skips the contact already removed");
+    [coordinator clear];
+}
+
 int main(void) { @autoreleasepool {
     NSString *suite=[@"com.wechat.improve.fixture.friend-check." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -160,20 +324,36 @@ int main(void) { @autoreleasepool {
     Check([[coordinator displayNameForContact:@"alice"] isEqual:@"Alice"], @"native display name");
     Check([coordinator startNames:@[@"alice", @"bob"] error:&error], @"start two names");
     Check(fixtureBackgroundRequested && fixtureBackgroundStarts>0, @"running batch acquires background execution demand");
+    CSFriendRelationshipProgressSnapshot *initialProgress=[coordinator progressSnapshot];
+    Check(initialProgress.running && initialProgress.totalCount==2 && initialProgress.completedCount==0, @"running progress uses current batch counts");
+    Check([initialProgress.accountID isEqual:fixtureAccount] && initialProgress.accountEpoch==fixtureEpoch, @"progress binds account and epoch");
+    NSUInteger lookupsAfterProgress=contactLookupCount;
+    Check([coordinator progressSnapshot]==initialProgress && contactLookupCount==lookupsAfterProgress, @"unchanged progress reuses snapshot without contact lookups");
     SendNext(coordinator); Check(submissionCount==1, @"one request in flight");
     [coordinator tick]; Check(submissionCount==1, @"ticks cannot duplicate request");
     Reply(0, @{@"wx_error_type":@0, @"retcode":@0});
+    CSFriendRelationshipProgressSnapshot *partialProgress=[coordinator progressSnapshot];
+    Check(partialProgress.completedCount==1 && [partialProgress.categoryCounts isEqual:@[@1,@0,@0,@0]], @"reply invalidates cached counts and category summary");
+    Check(initialProgress.completedCount==0 && initialProgress.running, @"published progress snapshot remains immutable");
     NSDictionary *immutableSnapshot=coordinator.results;
     SendNext(coordinator); Reply(1, @{@"retcode":@268502017}); SendNext(coordinator);
     Check(!coordinator.running && coordinator.results.count==2, @"all results finish batch");
     Check(!fixtureBackgroundRequested, @"completed batch releases background execution demand");
     Check(Status(coordinator,@"alice")==CSFriendRelationshipStatusMutual && Status(coordinator,@"bob")==CSFriendRelationshipStatusRemovedOrBlocked, @"structured outcomes retained");
     Check(immutableSnapshot.count==1, @"result snapshots immutable");
+    CSFriendRelationshipProgressSnapshot *finishedProgress=[coordinator progressSnapshot];
+    Check(!finishedProgress.running && finishedProgress.completedCount==2 && finishedProgress.totalCount==2, @"completed progress exposes terminal state");
+    Check([finishedProgress.categoryCounts isEqual:@[@1,@1,@0,@0]], @"progress categories match native results");
     Check([coordinator recheck:&error], @"recheck nonmutual"); SendNext(coordinator);
+    CSFriendRelationshipProgressSnapshot *recheckProgress=[coordinator progressSnapshot];
+    Check(recheckProgress.running && recheckProgress.completedCount==1 && recheckProgress.totalCount==2, @"recheck refreshes progress while retaining mutual result");
+    Check(recheckProgress.generation!=finishedProgress.generation, @"progress identifies restarted generation");
     Check(submissionCount==3 && coordinator.results[@"alice"]!=nil && coordinator.results[@"bob"]==nil, @"recheck preserves confirmed mutual");
     [coordinator pause]; Reply(2, @{@"wx_error_type":@0, @"retcode":@0});
     Check(!coordinator.running && Status(coordinator,@"bob")==CSFriendRelationshipStatusUnknown, @"paused late completion ignored");
     Check(!fixtureBackgroundRequested, @"manual pause releases background execution demand");
+    CSFriendRelationshipProgressSnapshot *pausedProgress=[coordinator progressSnapshot];
+    Check(!pausedProgress.running && pausedProgress.pauseReason.length>0 && pausedProgress.completedCount==2, @"paused progress publishes reason and interrupted result");
     Check(![coordinator startNames:@[@"missing"] error:&error] && coordinator.results.count==2, @"invalid new start preserves previous results");
     fixtureAvailable=NO;
     Check(![coordinator startNames:@[@"carol"] error:&error] && coordinator.targets.count==2, @"missing capability preserves previous batch");
@@ -184,12 +364,21 @@ int main(void) { @autoreleasepool {
     Reply(3, @{@"wx_error_type":@0, @"retcode":@0}); SendNext(coordinator);
     Check(Status(coordinator,@"carol")==CSFriendRelationshipStatusMutual, @"current generation accepts own callback");
     [coordinator clear]; Check(![defaults objectForKey:StateKey()] && coordinator.targets.count==0, @"clear removes account checkpoint");
+    CSFriendRelationshipProgressSnapshot *clearedProgress=[coordinator progressSnapshot];
+    Check(!clearedProgress.running && clearedProgress.totalCount==0 && clearedProgress.completedCount==0 && clearedProgress.pauseReason.length==0, @"clear invalidates progress and reason");
+    Check([clearedProgress.categoryCounts isEqual:@[@0,@0,@0,@0]], @"clear resets all progress categories");
 
     Reset(); coordinator=NewCoordinator(defaults);
     Check([coordinator startNames:@[@"alice", @"bob"] error:&error], @"privacy run starts");
     [hiddenNames addObject:@"alice"]; SendNext(coordinator);
     Check(submissionCount==0 && Status(coordinator,@"alice")==CSFriendRelationshipStatusSkipped, @"newly hidden target skipped before submission");
     Check([[coordinator displayNameForContact:@"alice"] isEqual:@"联系人不可用"], @"hidden target display protected");
+    CSFriendRelationshipProgressSnapshot *privateProgress=[coordinator progressSnapshot];
+    Check(privateProgress.totalCount==1 && privateProgress.completedCount==0, @"progress excludes newly hidden contacts with same page eligibility");
+    fixtureReady=NO;
+    CSFriendRelationshipProgressSnapshot *unavailableProgress=[coordinator progressSnapshot];
+    Check(!unavailableProgress.running && unavailableProgress.totalCount==0 && unavailableProgress.completedCount==0, @"unavailable account suppresses cached progress counts");
+    fixtureReady=YES;
     SendNext(coordinator); Reply(0, @{@"wx_error_type":@412});
     Check(!coordinator.running && coordinator.pauseReason.length>0, @"sender restriction pauses batch"); [coordinator clear];
     Check(!fixtureBackgroundRequested, @"sender restriction releases background execution demand");
@@ -199,12 +388,37 @@ int main(void) { @autoreleasepool {
     fixtureEpoch++; [coordinator refreshAccount];
     Check(!coordinator.running && Status(coordinator,@"alice")==CSFriendRelationshipStatusUnknown, @"same account new epoch retires request");
     Check(!fixtureBackgroundRequested, @"account boundary releases background execution demand");
+    CSFriendRelationshipProgressSnapshot *epochProgress=[coordinator progressSnapshot];
+    Check(epochProgress.accountEpoch==fixtureEpoch && !epochProgress.running, @"progress refreshes same-account epoch and stopped state");
     Reply(0,@{@"wx_error_type":@0,@"retcode":@0});
     Check(Status(coordinator,@"alice")==CSFriendRelationshipStatusUnknown, @"old epoch completion ignored");
     fixtureAccount=@"second-account"; fixtureEpoch++; [coordinator refreshAccount];
     Check(coordinator.results.count==0 && coordinator.targets.count==0, @"account switch isolates results");
+    CSFriendRelationshipProgressSnapshot *secondAccountProgress=[coordinator progressSnapshot];
+    Check([secondAccountProgress.accountID isEqual:@"second-account"] && secondAccountProgress.totalCount==0, @"account switch replaces progress owner and counts");
+    Check([epochProgress.accountID isEqual:@"fixture-account"] && epochProgress.totalCount==2, @"previous account progress remains an independent immutable snapshot");
     fixtureAccount=@"fixture-account"; fixtureEpoch++; [coordinator refreshAccount];
     Check(coordinator.targets.count==2, @"return to original account reloads original checkpoint"); [coordinator clear];
+
+    Reset();
+    [defaults setObject:@{@"schema":@1,@"account":fixtureAccount,@"targets":@[@"alice",@"bob",@"carol",@"dave"],
+        @"results":@{@"alice":@{@"status":@(CSFriendRelationshipStatusMutual),@"detail":@"mutual"},
+                     @"bob":@{@"status":@(CSFriendRelationshipStatusRemovedOrBlocked),@"detail":@"removed"},
+                     @"carol":@{@"status":@(CSFriendRelationshipStatusAccountAbnormal),@"detail":@"abnormal"},
+                     @"dave":@{@"status":@(CSFriendRelationshipStatusSkipped),@"detail":@"skipped"}}} forKey:StateKey()];
+    coordinator=NewCoordinator(defaults);
+    CSFriendRelationshipProgressSnapshot *loadedProgress=[coordinator progressSnapshot];
+    Check(loadedProgress.completedCount==4 && loadedProgress.totalCount==4, @"stored batch builds lightweight progress on first read");
+    Check([loadedProgress.categoryCounts isEqual:@[@1,@1,@1,@1]], @"stored skipped result joins review category");
+    [hiddenNames addObject:@"alice"]; [coordinator invalidateProgressSnapshot];
+    CSFriendRelationshipProgressSnapshot *returnedProgress=[coordinator progressSnapshot];
+    Check(!returnedProgress.running && returnedProgress.totalCount==3 && returnedProgress.completedCount==3 &&
+          loadedProgress.totalCount==4 && [loadedProgress.categoryCounts isEqual:@[@1,@1,@1,@1]],
+          @"explicit page-entry invalidation refreshes stopped-batch eligibility while retaining old snapshot");
+    [hiddenNames addObject:@"bob"]; [coordinator notify];
+    CSFriendRelationshipProgressSnapshot *privacyChangedProgress=[coordinator progressSnapshot];
+    Check(privacyChangedProgress.totalCount==2 && privacyChangedProgress.completedCount==2 && [privacyChangedProgress.categoryCounts isEqual:@[@0,@0,@1,@1]], @"progress notification invalidates cached eligibility summary");
+    [coordinator clear];
 
     Reset();
     [defaults setObject:@{@"schema":@1,@"account":fixtureAccount,@"targets":@[@"alice",@"bob"],@"results":@{},@"inFlight":@"alice"} forKey:StateKey()];
@@ -261,6 +475,9 @@ int main(void) { @autoreleasepool {
           @"foreground return grants in-flight response grace without duplicate submit");
     Reply(0,@{@"retcode":@0}); SendNext(coordinator);
     Check(!coordinator.running && Status(coordinator,@"alice")==CSFriendRelationshipStatusMutual, @"foreground recovery accepts own delayed reply"); [coordinator clear];
+    CheckBatchDeletion(defaults);
+    CheckAccountAbnormalBatchDeletion(defaults);
+    CheckSelectedContactDeletion(defaults);
     [defaults removePersistentDomainForName:suite];
     fprintf(stdout, "Friend relationship coordinator: %lu checks passed; fake services only.\n", (unsigned long)checks);
     return 0;
