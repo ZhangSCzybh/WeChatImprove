@@ -74,6 +74,24 @@ static bool LastIdentity;
 @implementation BoxAffBizCppToNativeManagerImpl
 - (signed char)checkCanCreateAdBrandServiceFromResortEvent {return 1;}
 @end
+@interface BrandTimelineMsgMgr : NSObject
+- (bool)isFlutterAffSupportAd;
+@end
+@implementation BrandTimelineMsgMgr
+- (bool)isFlutterAffSupportAd {return true;}
+@end
+@interface BoxBrandTimelineMsgMgr : NSObject
+- (signed char)isFlutterAffSupportAd;
+@end
+@implementation BoxBrandTimelineMsgMgr
+- (signed char)isFlutterAffSupportAd {return 1;}
+@end
+@interface BSTimelineMsgMgr : NSObject
+- (bool)isFlutterAffSupportAd;
+@end
+@implementation BSTimelineMsgMgr
+- (bool)isFlutterAffSupportAd {return true;}
+@end
 @interface _TtC6WeChat27BizFlutterDynamicCardHelper : NSObject
 + (bool)openAdBrandServiceOftenReadCard;
 @end
@@ -193,12 +211,21 @@ int main(void) { @autoreleasepool {
     BrandTLExptConfig *config=[BrandTLExptConfig new];
     AffBizCppToNativeManagerImpl *aff = [AffBizCppToNativeManagerImpl new];
     BoxAffBizCppToNativeManagerImpl *box = [BoxAffBizCppToNativeManagerImpl new];
+    BrandTimelineMsgMgr *timeline = [BrandTimelineMsgMgr new];
+    BoxBrandTimelineMsgMgr *boxTimeline = [BoxBrandTimelineMsgMgr new];
+    BSTimelineMsgMgr *serviceTimeline = [BSTimelineMsgMgr new];
+    CHECK([timeline isFlutterAffSupportAd]);
+    CHECK([boxTimeline isFlutterAffSupportAd] == 1);
+    CHECK([serviceTimeline isFlutterAffSupportAd]);
     CHECK([aff checkCanCreateAdBrandServiceFromResortEvent]);
     CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 1);
     CHECK([_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);
     Configure(defaults,@[@"subscriptions"]);
     CHECK([config isExptNotShowAd]);CHECK(![config isExptNotShowRecCard]);CHECK([config showDynamicCard]);
     CHECK(![BrandTLCanvasCardMgr isAdRequestOpen]);
+    CHECK(![timeline isFlutterAffSupportAd]);
+    CHECK([boxTimeline isFlutterAffSupportAd] == 0);
+    CHECK(![serviceTimeline isFlutterAffSupportAd]);
     CHECK(![aff checkCanCreateAdBrandServiceFromResortEvent]);
     CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 0);
     CHECK(![_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);
@@ -214,6 +241,9 @@ int main(void) { @autoreleasepool {
     NSUInteger installed=CSAdPurificationInstalledHookCount();CSAdPurificationRefresh();CHECK(installed==CSAdPurificationInstalledHookCount());
     Configure(defaults,@[@"recommendations"]);CHECK(![config isExptNotShowAd]);CHECK([config isExptNotShowRecCard]);CHECK(![config showDynamicCard]);
     CHECK([BrandTLCanvasCardMgr isAdRequestOpen]);
+    CHECK([timeline isFlutterAffSupportAd]);
+    CHECK([boxTimeline isFlutterAffSupportAd] == 1);
+    CHECK([serviceTimeline isFlutterAffSupportAd]);
     CHECK([aff checkCanCreateAdBrandServiceFromResortEvent]);
     CHECK([box checkCanCreateAdBrandServiceFromResortEvent] == 1);
     CHECK([_TtC6WeChat27BizFlutterDynamicCardHelper openAdBrandServiceOftenReadCard]);

@@ -23,7 +23,14 @@
     self.tableView.separatorInset=UIEdgeInsetsMake(0,54,0,0);
     [CSBackupSettingsCell registerToTableView:self.tableView];
     NSMutableSet *modules=[NSMutableSet set],*accounts=[NSMutableSet set];
-    for(NSDictionary *f in self.snapshot[@"fields"]){NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];[modules addObject:entry[@"module"]];if([f[@"key"] isEqual:@"com.wechat.enhance.chat_group.account_profiles"]&&[f[@"value"] isKindOfClass:NSDictionary.class])[accounts addObjectsFromArray:[f[@"value"] allKeys]];}
+    for (NSDictionary *field in self.snapshot[@"fields"]) {
+        NSString *module = [CSBackupRegistry entryForDomain:field[@"domain"] key:field[@"key"]][@"module"];
+        if (module.length) [modules addObject:module];
+        if ([field[@"key"] isEqual:@"com.wechat.enhance.chat_group.account_profiles"] &&
+            [field[@"value"] isKindOfClass:NSDictionary.class]) {
+            [accounts addObjectsFromArray:[field[@"value"] allKeys]];
+        }
+    }
     if([self.snapshot[@"source"][@"accounts"] isKindOfClass:NSArray.class])[accounts addObjectsFromArray:self.snapshot[@"source"][@"accounts"]];
     NSString *current=[CSBackupManager.sharedManager currentContext][@"account"];
     if(current.length)[accounts addObject:current];self.modules=[modules.allObjects sortedArrayUsingSelector:@selector(compare:)];self.accounts=[accounts.allObjects sortedArrayUsingSelector:@selector(compare:)];

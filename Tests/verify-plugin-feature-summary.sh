@@ -6,5 +6,6 @@ trap 'rm -rf "$test_dir"' EXIT
 xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -framework Foundation \
   -I"$project_dir/Controllers" \
   "$project_dir/Controllers/CSPluginFeatureSummary.m" \
+  "$project_dir/Controllers/CSMessageStatisticsSettings.m" \
   "$project_dir/Tests/PluginFeatureSummaryTests.m" -o "$test_dir/tests"
 "$test_dir/tests"

@@ -209,7 +209,15 @@ BOOL CSBackupAtomicWrite(NSData *data,NSURL *url,NSError **error) {
         NSMutableDictionary *record=nil;
         if(s){
             NSMutableSet *modules=[NSMutableSet set],*accounts=[NSMutableSet set];
-            for(NSDictionary *f in s[@"fields"]){[modules addObject:[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]][@"module"]];if([f[@"key"] isEqual:@"com.wechat.enhance.chat_group.account_profiles"]&&[f[@"value"] isKindOfClass:NSDictionary.class])[accounts addObjectsFromArray:[f[@"value"] allKeys]];}
+            for (NSDictionary *field in s[@"fields"]) {
+                NSString *module = [CSBackupRegistry entryForDomain:field[@"domain"] key:field[@"key"]][@"module"];
+                // A sealed historical field may have no active restore module.
+                if (module.length) [modules addObject:module];
+                if ([field[@"key"] isEqual:@"com.wechat.enhance.chat_group.account_profiles"] &&
+                    [field[@"value"] isKindOfClass:NSDictionary.class]) {
+                    [accounts addObjectsFromArray:[field[@"value"] allKeys]];
+                }
+            }
             record=[@{@"id":s[@"id"],@"filename":url.lastPathComponent,@"name":s[@"name"],@"createdAt":s[@"createdAt"],@"kind":s[@"kind"],@"source":s[@"source"],@"warnings":s[@"warnings"],@"fieldCount":@([s[@"fields"] count]),@"assetCount":@([s[@"assets"] count]),@"modules":modules.allObjects,@"accounts":accounts.allObjects,@"size":attributes[NSFileSize]?:@0} mutableCopy];
         }else record=[@{@"id":identifier,@"filename":url.lastPathComponent,@"name":[@"无法读取的备份 · " stringByAppendingString:identifier],@"unavailable":@YES,@"issue":readError.localizedDescription?:@"文件校验未通过，原件已保留",@"size":attributes[NSFileSize]?:@0} mutableCopy];
         [items addObject:record];

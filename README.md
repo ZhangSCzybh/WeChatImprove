@@ -1,8 +1,8 @@
 # WeChatImprove
 
-面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、自动回复和配置备份等功能，可在插件设置中按需开启。
+面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、好友检测、自动回复和配置备份等功能，可在插件设置中按需开启。
 
-**正式版 `3.1.1`** · **`arm64` / `arm64e`** · **最低编译目标 iOS 15.0**
+**正式版 `3.1-2`** · **`arm64` / `arm64e`** · **最低编译目标 iOS 15.0**
 
 [功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [源码编译](#源码编译) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
@@ -22,6 +22,7 @@
 | 自动功能    | 拍我回拍、拍我回复、@我回复、关键词规则与引用回复；独立会话名单和执行延迟                                    |
 | 快捷面板    | 微信主页底栏／聊天输入框上滑，显示账号、日期和时间。提供 22 个可选入口，支持预览、排序和外观定制                 |
 | 消息统计    | 按天统计当前会话的本机可读消息，按昵称或备注展示发言排行。支持 AI 总结及按会话授权他人触发                         |
+| 好友检测    | 选择或检测全部好友、进度与异常复查、按账号保存记录、退出页面与后台继续检测，互为好友仅显示数量                         |
 | 人工智能    | 多模型连接管理，支持 Chat Completions 兼容接口和阿里云百炼。AI 自动回复支持预设、独立会话设置和单图识别               |
 | 定时任务    | 向单个私聊、群聊或文件传输助手定时发送文字，支持周期与时间段规则                                         |
 | 红包与收款   | 私聊／群聊自动处理、延迟、通知、回复与记录；红包群白名单／黑名单及串行领取                                    |
@@ -38,18 +39,19 @@
 | 列表圆角 | 无数字版本门槛；统一使用微信原生卡片接口，缺少所需接口的页面或行保留微信样式 |
 | 广告净化 | 无数字版本门槛；按范围开关、接口和完整方法签名启用过滤 |
 | 消息统计与 AI 总结 | 原生消息读取需要微信 `8.0.81` 及以上，并检查消息查询接口是否兼容 |
+| 好友检测 | 检查微信转账预下单请求、回包与支付占用接口的完整方法签名，按当前账号可见的普通好友检测 |
 | 防封检测 | 部分原生安全接口需要微信 `8.0.80` 及以上；其他入口按所需接口和方法签名接入 |
 
 广告净化及防封检测保留的 `8.0.80.34` 为原始接口核验样本，订阅号整卡与实时更新过滤另已静态核验 `8.0.81.35`。样本版本不构成精确版本或构建号限制；后续版本仍需具备兼容接口，实际表现需在设备上确认。其他功能继续遵循各自的运行条件。
 
-`3.1.1` 包含统一原生列表圆角、资料卡布局改进、独立的定时任务执行记录页面，以及本次广告净化、消息统计与防封检测的版本接入调整。按设备现有注入环境选择安装包。 [发布说明](packages/3.1.1/README.md)
+`3.1-2` 汇总好友检测、后台接续、订阅号列表广告过滤、历史备份兼容和首页功能计数修复，完整包含聊天分组、界面定制、消息增强及其他现有功能。按设备现有注入环境选择安装包。 [发布说明](packages/3.1-2/README.md)
 
 | 环境／产物 | 下载 | 说明 |
 | --- | --- | --- |
-| Rootless | [3.1.1 安装包](packages/3.1.1/com.wechat.improve_3.1.1_iphoneos-arm64.deb) | `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
-| Rootful | [3.1.1 安装包](packages/3.1.1/com.wechat.improve_3.1.1_iphoneos-arm.deb) | `/Library/MobileSubstrate/DynamicLibraries/` |
-| 独立动态库 | [WeChatImprove.dylib](packages/3.1.1/WeChatImprove.dylib) | 与 Rootful 包内动态库一致 |
-| 校验与调试 | [SHA-256 清单](packages/3.1.1/SHA256SUMS) · [调试符号](packages/3.1.1/symbols.zip) | [构建信息](packages/3.1.1/BUILD-INFO.json) |
+| Rootless | [3.1-2 安装包](packages/3.1-2/com.wechat.improve_3.1-2_iphoneos-arm64.deb) | `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
+| Rootful | [3.1-2 安装包](packages/3.1-2/com.wechat.improve_3.1-2_iphoneos-arm.deb) | `/Library/MobileSubstrate/DynamicLibraries/` |
+| 独立动态库 | [WeChatImprove.dylib](packages/3.1-2/WeChatImprove.dylib) | 与 Rootful 包内动态库一致 |
+| 校验与调试 | [SHA-256 清单](packages/3.1-2/SHA256SUMS) · [调试符号](packages/3.1-2/symbols.zip) | [构建信息](packages/3.1-2/BUILD-INFO.json) |
 
 <br />
 
@@ -65,7 +67,7 @@
 
 ### 首页顶部信息
 
-显示当前账号信息、随机文案、已开启功能数量，以及插件和微信版本。
+显示当前账号信息、随机文案、已开启功能数量，以及插件和微信版本。消息统计与当前账号的 AI 总结按同一个功能计数，任一开启即计入。
 
 插件主页和快捷面板底部的版权年份按设备本地日期显示。
 
@@ -122,6 +124,16 @@
 
 在「允许他人触发」中可分别为私聊和群聊授权。群聊的 AI 总结仅接受所选成员的指令。接收指令时微信需处于前台。
 
+### 好友检测
+
+进入 **增强 → 好友检测**，入口位于“消息统计”下方。可选择部分好友或检测全部好友，支持暂停、继续、复查异常结果及清空当前账号的检测记录。
+
+“互为好友”仅显示数量。“被删除或拉黑”“账号或支付异常”“待复查”可进入列表，点按好友查看返回原因、返回码和检测时间。进度与结果按账号保存。
+
+检测通过微信转账预下单回包逐个判断关系。当前构建收到回包后等待 1 秒再检测下一位，单次响应超时为 5 秒。网络、支付状态与请求频率会影响结果，遇到异常可稍后复查。
+
+退出设置页或进入后台后，检测任务继续运行，并申请项目既有的后台任务与音频运行资源。系统执行机会暂不可用时保留队列，恢复执行机会或返回前台后自动接续。微信进程终止后，重新进入好友检测页可继续尚未检测的好友。
+
 ### 快捷面板
 
 进入 **增强 → 快捷面板**，可设置从微信主页底栏或聊天输入框上滑打开。面板显示账号、日期和时间，提供 22 个可选入口，支持入口排序及背景、字体和图标配色。
@@ -148,7 +160,7 @@
 
 聊天分组、密友、自动回复、AI、定时任务和群聊工具含按账号保存的配置；多数外观设置为全局配置。旧版无账号归属的分组需确认后手动导入当前账号。
 
-进入 **备份配置**可创建、导入、导出、预览、重命名、收藏和删除备份。文件使用 `.wcbak` 格式，保存在微信应用容器的 `Library/Preferences/WeChatImprove/BackupV2/`。
+进入 **备份配置**可创建、导入、导出、预览、重命名、收藏和删除备份。文件使用 `.wcbak` 格式，保存在微信应用容器的 `Library/Preferences/WeChatImprove/BackupV2/`。备份列表与恢复预览兼容含已退役配置项的历史备份。
 
 **重置设置**位于 **备份配置 → 恢复管理**。进入后选择重置范围、预览并确认计划，完全退出并重新打开微信后应用；执行前可在备份页取消计划。
 
@@ -185,7 +197,7 @@ for task_scheme in rootless rootful; do
 done
 ```
 
-Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用临时构建目录，将安装包写入 `packages/3.1.1/`。调试符号与 Logos 中间文件保存在各自构建目录。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
+Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用临时构建目录，将安装包写入 `packages/3.1-2/`。调试符号与 Logos 中间文件保存在各自构建目录。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
 
 > `make clean` 会删除整个 `.theos/` 和 `packages/`，包括已有安装包与调试符号。清理前先将需要保留的产物保存到这两个目录之外。
 
@@ -208,6 +220,10 @@ docs/          功能说明与专项审计
 ```bash
 bash Tests/verify-message-statistics-command.sh
 bash Tests/verify-native-contact-picker.sh
+bash Tests/verify-friend-relationship-classifier.sh
+bash Tests/verify-friend-relationship-coordinator.sh
+bash Tests/verify-background-run.sh
+bash Tests/verify-background-run-runtime.sh
 bash Tests/verify-ai-manager.sh
 bash Tests/verify-ai-native.sh
 bash Tests/verify-list-corners.sh
@@ -219,7 +235,7 @@ bash Tests/verify-quick-panel-appearance.sh
 
 主机测试覆盖策略、接口调用和生命周期。界面交互、后台表现和插件共存需在微信真机验收。 [安装包发布记录](packages/)
 
-本版的列表圆角、广告净化、消息统计、防封检测及相关功能验证结果见本版发布记录。安装包的版本、架构、调试符号 UUID 和校验值随包记录。 [构建信息](packages/3.1.1/BUILD-INFO.json) · [构建日志](packages/3.1.1/build-logs.zip)
+本版的好友检测、后台运行、广告净化、备份兼容及首页功能计数验证结果见本版发布记录。安装包的版本、架构、调试符号 UUID 和校验值随包记录。 [构建信息](packages/3.1-2/BUILD-INFO.json) · [构建日志](packages/3.1-2/build-logs.zip)
 
 ## 常见问题
 

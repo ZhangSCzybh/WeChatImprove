@@ -15,6 +15,7 @@ typedef NS_OPTIONS(NSUInteger, CSBackgroundRunStateChanges) {
     CSBackgroundRunStateChangeWork=1 << 0, // canAttemptBackgroundWork changed.
     CSBackgroundRunStateChangeAudio=1 << 1, // backgroundAudioActive changed.
     CSBackgroundRunStateChangeDisplay=1 << 2, // Phase or visible result changed.
+    CSBackgroundRunStateChangeFriendRelationshipWork=1 << 3, // canAttemptFriendRelationshipWork changed.
 };
 
 // An immutable, in-memory observation; elapsed is monotonic time since entry,
@@ -34,11 +35,14 @@ typedef NS_OPTIONS(NSUInteger, CSBackgroundRunStateChanges) {
 - (void)reloadSettings;
 // Main-thread request from the current group configuration. This does not change the global setting.
 - (void)setGroupChatBackgroundRequested:(BOOL)requested;
+// The active friend check owns this demand until it pauses or completes.
+- (void)setFriendRelationshipBackgroundRequested:(BOOL)requested;
 @property(nonatomic, readonly) BOOL enabled;
 @property(nonatomic, readonly) NSTimeInterval checkInterval;
 @property(nonatomic, readonly) BOOL backgroundAudioActive;
 // A current execution opportunity, not a guarantee against system suspension.
 @property(nonatomic, readonly) BOOL canAttemptBackgroundWork;
+@property(nonatomic, readonly) BOOL canAttemptFriendRelationshipWork;
 @property(nonatomic, readonly) BOOL supportsBackgroundAudio;
 @property(nonatomic, copy, readonly) NSString *statusText;
 @property(nonatomic, copy, readonly) NSString *lastBackgroundResult;

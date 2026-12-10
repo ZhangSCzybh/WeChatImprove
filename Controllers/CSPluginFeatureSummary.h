@@ -6,8 +6,8 @@ FOUNDATION_EXPORT NSNotificationName const CSPluginFeatureSummaryDidChangeNotifi
 
 /// Read-only projection of ordinary settings modules. No manager is created or started.
 @interface CSPluginFeatureSummary : NSObject
-/// Call on main, alongside the settings page's other snapshot reads.
-+ (NSUInteger)enabledModuleCount;
+/// Call on main with the account and epoch captured for the settings header.
++ (NSUInteger)enabledModuleCountForAccount:(nullable NSString *)account epoch:(NSUInteger)epoch;
 + (NSArray<NSNotificationName> *)refreshNotificationNames;
 
 /// Foundation-only seam. Domains are standard / legacy / layout. Account snapshots

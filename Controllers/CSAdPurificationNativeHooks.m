@@ -256,6 +256,10 @@ void CSAdPurificationInstallNativeHooks(void) {
     }
     if(CSAdPurificationShouldApply(CSAdPurificationSubscriptions)) {
         CSAdPurificationInstallSubscriptionHooks();
+        // AFF initialization publishes this independent ad capability to its data engine.
+        for (NSString *manager in @[@"BrandTimelineMsgMgr", @"BoxBrandTimelineMsgMgr", @"BSTimelineMsgMgr"]) {
+            CSAdBoolean0(manager, @"isFlutterAffSupportAd", NO, CSAdPurificationSubscriptions, NO);
+        }
         // AFF's resort and often-read paths have dedicated ad gates. Use them
         // before the Flutter bridge builds cards so its replies still complete.
         for (NSString *manager in @[@"AffBizCppToNativeManagerImpl", @"BoxAffBizCppToNativeManagerImpl"]) {

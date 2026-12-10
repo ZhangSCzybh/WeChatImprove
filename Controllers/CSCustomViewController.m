@@ -39,6 +39,7 @@
 #import "CSAutomationSettingsViewController.h"
 #import "CSQuickPanelSettingsViewController.h"
 #import "CSMessageStatisticsViewController.h"
+#import "CSFriendRelationshipViewController.h"
 #import "CSScheduledTaskSettingsViewController.h"
 #import "CSBackupSettingsViewController.h"
 #import "CSOtherSettingsViewController.h"
@@ -500,7 +501,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     NSString *wechatID=account.length ? [CSUserInfoHelper getUserAliasName] : nil;
     if ([wechatID isEqualToString:@"未知"]) wechatID=nil;
     NSString *wechatVersion=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    [self.headerView updateNickname:nickname wechatID:wechatID ?: @"" enabledCount:[CSPluginFeatureSummary enabledModuleCount]
+    [self.headerView updateNickname:nickname wechatID:wechatID ?: @"" enabledCount:[CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:epoch]
                      pluginVersion:kPluginVersionString wechatVersion:wechatVersion ?: @"未知"];
     [self loadHeaderAvatarForAccount:account URLString:account.length ? [CSUserInfoHelper getUserAvatarURL] : nil epoch:epoch];
     [self updateHeaderLayout];
@@ -915,6 +916,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     CSSettingItem *automationItem = [CSSettingItem itemWithTitle:@"自动功能" iconName:@"bolt.circle.fill" iconColor:UIColor.systemOrangeColor detail:nil];
     CSSettingItem *quickPanelItem = [CSSettingItem itemWithTitle:@"快捷面板" iconName:@"square.grid.2x2.fill" iconColor:UIColor.systemGreenColor detail:nil];
     CSSettingItem *messageStatisticsItem = [CSSettingItem itemWithTitle:@"消息统计" iconName:@"chart.bar" iconColor:UIColor.systemBlueColor detail:nil];
+    CSSettingItem *friendRelationshipItem = [CSSettingItem itemWithTitle:@"好友检测" iconName:@"person.crop.circle.badge.checkmark" iconColor:UIColor.systemGreenColor detail:nil];
     CSSettingSection *enhancementSection = [CSSettingSection sectionWithHeader:@"功能增强" 
                                                                       items:@[backgroundRunItem,
                                                                              gameCheatsItem,
@@ -931,7 +933,8 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
                                                                              groupChatToolsItem,
                                                                              automationItem,
                                                                              quickPanelItem,
-                                                                             messageStatisticsItem]];
+                                                                             messageStatisticsItem,
+                                                                             friendRelationshipItem]];
     
     // 添加插件设置组
     CSSettingItem *entrySettingsItem = [CSSettingItem itemWithTitle:@"入口设置"
@@ -1488,6 +1491,9 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
         }
         else if ([item.title isEqualToString:@"消息统计"]) {
             [self.navigationController pushViewController:[CSMessageStatisticsViewController new] animated:YES];
+        }
+        else if ([item.title isEqualToString:@"好友检测"]) {
+            [self.navigationController pushViewController:[CSFriendRelationshipViewController new] animated:YES];
         }
         // 处理复读功能点击
         else if ([item.title isEqualToString:@"复读功能"]) {

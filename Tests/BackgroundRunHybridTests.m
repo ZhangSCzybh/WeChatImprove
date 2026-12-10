@@ -611,6 +611,58 @@ int main(void) { @autoreleasepool {
     one.activationState=UISceneActivationStateForegroundInactive; Post(UISceneWillEnterForegroundNotification,one,nil); NoResources();
     Post(UISceneDidEnterBackgroundNotification,one,nil); NoResources();
 
+    // A friend check owns temporary demand independently of the global switch.
+    // Its capability has a distinct notification bit for existing consumers.
+    Create(YES,120); Enable(NO); [manager setFriendRelationshipBackgroundRequested:YES];
+    CHECK(!manager.enabled && ![defaults boolForKey:CSBackgroundRunEnabledKey]);
+    CHECK(!manager.canAttemptFriendRelationshipWork && !runtime.liveTaskCount);
+    [stateChanges removeAllObjects]; stateObserver=ObserveStateChanges(stateChanges);
+    Background();
+    CHECK(manager.canAttemptFriendRelationshipWork && !manager.canAttemptBackgroundWork);
+    CHECK(runtime.liveTaskCount==1 && runtime.beginAttempts==1);
+    CHECK(stateChanges.count==1 && stateChanges.lastObject.unsignedIntegerValue==(CSBackgroundRunStateChangeFriendRelationshipWork|CSBackgroundRunStateChangeDisplay));
+    [manager setFriendRelationshipBackgroundRequested:YES];
+    CHECK(runtime.beginAttempts==1 && stateChanges.count==1);
+    [manager setFriendRelationshipBackgroundRequested:NO]; NoResources();
+    CHECK(!manager.canAttemptFriendRelationshipWork && ![defaults boolForKey:CSBackgroundRunEnabledKey]);
+    CHECK(stateChanges.lastObject.unsignedIntegerValue==(CSBackgroundRunStateChangeFriendRelationshipWork|CSBackgroundRunStateChangeDisplay));
+    [NSNotificationCenter.defaultCenter removeObserver:stateObserver]; Foreground();
+
+    // Removing one owner must keep the single cycle needed by another owner.
+    Create(YES,120); Enable(NO); [manager setGroupChatBackgroundRequested:YES];
+    [manager setFriendRelationshipBackgroundRequested:YES]; Background();
+    CHECK(manager.canAttemptFriendRelationshipWork && runtime.liveTaskCount==1 && runtime.beginAttempts==1);
+    [manager setFriendRelationshipBackgroundRequested:NO];
+    CHECK(!manager.canAttemptFriendRelationshipWork && runtime.liveTaskCount==1 && runtime.beginAttempts==1);
+    Enable(YES); [manager setFriendRelationshipBackgroundRequested:YES];
+    CHECK(manager.canAttemptFriendRelationshipWork && manager.canAttemptBackgroundWork && runtime.beginAttempts==1);
+    [manager setGroupChatBackgroundRequested:NO]; Enable(NO);
+    CHECK(manager.canAttemptFriendRelationshipWork && !manager.canAttemptBackgroundWork && runtime.liveTaskCount==1);
+    [manager setFriendRelationshipBackgroundRequested:NO]; NoResources(); Foreground();
+
+    // An expired finite opportunity revokes the friend capability while keeping
+    // its demand for the next foreground/background visit.
+    Create(YES,120); Enable(NO); [manager setFriendRelationshipBackgroundRequested:YES]; Background();
+    [stateChanges removeAllObjects]; stateObserver=ObserveStateChanges(stateChanges);
+    [runtime.tasks.lastObject expire]; NoResources();
+    CHECK(!manager.canAttemptFriendRelationshipWork && !manager.enabled);
+    CHECK(stateChanges.count==1 && stateChanges.lastObject.unsignedIntegerValue==(CSBackgroundRunStateChangeFriendRelationshipWork|CSBackgroundRunStateChangeDisplay));
+    NSUInteger friendAttempts=runtime.beginAttempts;
+    [manager setFriendRelationshipBackgroundRequested:YES];
+    CHECK(runtime.beginAttempts==friendAttempts && !manager.canAttemptFriendRelationshipWork);
+    Foreground(); Background();
+    CHECK(manager.canAttemptFriendRelationshipWork && runtime.liveTaskCount==1 && runtime.beginAttempts==friendAttempts+1);
+    [manager setFriendRelationshipBackgroundRequested:NO]; NoResources();
+    [NSNotificationCenter.defaultCenter removeObserver:stateObserver]; Foreground();
+
+    Create(YES,20); Enable(NO); [manager setFriendRelationshipBackgroundRequested:YES]; Background();
+    [runtime advanceBy:1.5];
+    CHECK(audio.playing && manager.backgroundAudioActive && manager.canAttemptFriendRelationshipWork);
+    CHECK(!manager.canAttemptBackgroundWork && ![defaults boolForKey:CSBackgroundRunEnabledKey]);
+    [manager setFriendRelationshipBackgroundRequested:NO]; NoResources();
+    CHECK(!manager.canAttemptFriendRelationshipWork && !AVAudioSession.sharedInstance.active);
+    Foreground();
+
     Enable(NO); [NSNotificationCenter.defaultCenter removeObserver:manager]; manager=nil; [audio stop]; audio=nil; runtime=nil;
     Drain(); CHECK(!CSTestPlayersAlive);
     [defaults removePersistentDomainForName:suite];

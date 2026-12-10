@@ -50,6 +50,19 @@ static void CheckRetiredGuardCompatibility(CSBackupEngine *engine,NSUserDefaults
  NSMutableDictionary *source=[current[@"source"] mutableCopy];source[@"pluginVersion"]=@"3.0-4-beta01";historical[@"source"]=source;
  NSData *bytes=[CSBackupCodec encode:historical error:&error];NSDictionary *decoded=bytes?[CSBackupCodec decode:bytes error:&error]:nil;
  Check(decoded!=nil&&[engine.store importSnapshot:decoded error:&error],error.description?:@"old beta01 snapshot remains importable");
+ NSDictionary *newBackup=[engine save:@"new backup alongside historical data" error:&error];
+ Check(newBackup!=nil,error.description?:@"manual backup saved alongside historical data");
+ NSArray *records=[engine.store records:&error];
+ NSDictionary *oldRecord=nil,*newRecord=nil;
+ for(NSDictionary *record in records){
+  if([record[@"id"] isEqual:decoded[@"id"]])oldRecord=record;
+  if([record[@"id"] isEqual:newBackup[@"id"]])newRecord=record;
+ }
+ Check(error==nil&&oldRecord!=nil&&newRecord!=nil,@"listing succeeds with both historical and new backups");
+ Check([[NSSet setWithArray:oldRecord[@"modules"]] isEqual:[NSSet setWithArray:newRecord[@"modules"]]],
+   @"historical fields do not change the reported active modules");
+ Check([oldRecord[@"fieldCount"] isEqual:@([decoded[@"fields"] count])],@"historical fields remain in the backup manifest");
+ Check([[engine.store snapshot:decoded[@"id"] error:&error] isEqual:decoded],@"listing preserves the sealed historical snapshot");
  [standard setBool:NO forKey:active];[standard setObject:@"before-compatible-restore" forKey:textKey];
  NSDictionary *preview=[engine preview:decoded modules:modules accounts:accounts error:&error];
  Check(preview!=nil&&[[preview[@"warnings"] componentsJoinedByString:@" "] containsString:@"已跳过 12 项已撤销"],@"preview explicitly explains retired choices were skipped");

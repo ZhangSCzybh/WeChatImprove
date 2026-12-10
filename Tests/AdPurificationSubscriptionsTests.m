@@ -44,6 +44,22 @@ static id AFFOutput, Plugins, LastPushedMessage;
 - (bool)isBizAdCanvasMsg { return true; }
 @end
 
+@interface CSSubscriptionExclusionConfig : NSObject
+@property(nonatomic, strong) id exclusions;
+@property(nonatomic) NSUInteger exclusionCalls;
+- (id)getExptExcludeMsgTypeArr;
+@end
+@implementation CSSubscriptionExclusionConfig
+- (id)getExptExcludeMsgTypeArr {
+    self.exclusionCalls++;
+    return self.exclusions;
+}
+@end
+@interface BrandTLExptConfig : CSSubscriptionExclusionConfig @end
+@implementation BrandTLExptConfig @end
+@interface BSTLExptConfig : CSSubscriptionExclusionConfig @end
+@implementation BSTLExptConfig @end
+
 static bool HostDiscard(id message) {
     if (![message isKindOfClass:CMessageWrap.class]) return false;
     CMessageWrap *wrap = message;
@@ -194,6 +210,36 @@ static void Configure(NSUserDefaults *defaults, CSAdPurificationScope scopes, BO
     CSAdPurificationRefresh();
     CHECK(CSAdPurificationActiveScopes() == (master ? scopes : 0));
 }
+static id ReadExclusions(CSSubscriptionExclusionConfig *config, id original) {
+    config.exclusions = original;
+    NSUInteger calls = config.exclusionCalls;
+    id result = [config getExptExcludeMsgTypeArr];
+    CHECK(config.exclusionCalls == calls + 1);
+    return result;
+}
+static void TestDisplayExclusions(BOOL filterAds) {
+    for (CSSubscriptionExclusionConfig *config in @[[BrandTLExptConfig new], [BSTLExptConfig new]]) {
+        NSMutableArray *existing = [@[@1, @3] mutableCopy];
+        id result = ReadExclusions(config, existing);
+        if (filterAds) {
+            CHECK([result isEqualToArray:(@[@1, @3, @6])]);
+            CHECK([ReadExclusions(config, nil) isEqualToArray:@[@6]]);
+            CHECK([ReadExclusions(config, @[]) isEqualToArray:@[@6]]);
+        } else {
+            CHECK(result == existing);
+            CHECK(ReadExclusions(config, nil) == nil);
+        }
+        CHECK([existing isEqualToArray:(@[@1, @3])]);
+        NSArray *alreadyExcluded = @[@3, @6, @8];
+        CHECK(ReadExclusions(config, alreadyExcluded) == alreadyExcluded);
+        NSArray *excludeRecommendation = @[@8];
+        result = ReadExclusions(config, excludeRecommendation);
+        if (filterAds) CHECK([result isEqualToArray:(@[@8, @6])]);
+        else CHECK(result == excludeRecommendation);
+        id unexpected = [NSObject new];
+        CHECK(ReadExclusions(config, unexpected) == unexpected);
+    }
+}
 static CMessageWrap *Message(unsigned int type, unsigned int inner, id payload) {
     CMessageWrap *message = [CMessageWrap new];
     message.fixtureType = type; message.fixtureInnerType = inner;
@@ -312,6 +358,7 @@ static void TestOrdinaryOnlyHost(NSUserDefaults *defaults) {
     CHECK(NSClassFromString(@"BoxAffBizCppToNativeManagerImpl") == Nil);
     CSAdPurificationStart();
     Configure(defaults, CSAdPurificationSubscriptions, YES);
+    TestDisplayExclusions(YES);
 
     Class ordinaryAPI = FlutterBrandTLApiImplementation.class;
     Class ordinaryMigration = AffBizCppToNativeManagerImpl.class;
@@ -385,6 +432,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     IMP apiBefore = method_getImplementation(class_getInstanceMethod(FlutterBrandTLApiImplementation.class, @selector(getMassSendDataLastOrderId:initData:resetData:completion:)));
     CSAdPurificationStart(); CSAdPurificationInstallSubscriptionHooks();
     CHECK(HookCalls == 0);
+    TestDisplayExclusions(NO);
 
     CMessageWrap *ad = Message(10002, 6, @"material");
     CMessageWrap *blankAd = Message(10002, 6, @"");
@@ -406,6 +454,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     CHECK(atomic_load(&PredicateCalls) == 0);
 
     Configure(defaults, CSAdPurificationSubscriptions, YES);
+    TestDisplayExclusions(YES);
     CHECK(method_getImplementation(class_getClassMethod(BrandTimelineMsgMgr.class, @selector(canTimlineMsgDiscard:))) == discardBefore);
     CHECK(method_getImplementation(class_getInstanceMethod(FlutterBrandTLApiImplementation.class, @selector(getMassSendDataLastOrderId:initData:resetData:completion:))) == apiBefore);
     for (Class api in apis) WithinDisplay(api, ^{ CheckDiscard(ad, false); });
@@ -527,6 +576,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         for (Class api in apis) WithinDisplay(api, ^{ CheckDiscard(ad, scopes != 0); });
     }
     Configure(defaults, CSAdPurificationRecommendations, YES);
+    TestDisplayExclusions(NO);
     uint64_t predicatesBefore = atomic_load(&PredicateCalls);
     for (Class api in apis) {
         WithinDisplay(api, ^{ CheckDiscard(ad, false); });
@@ -541,6 +591,7 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
         CHECK(atomic_load(&PredicateCalls) == predicates + 1);
     }
     CSAdPurificationSetSetting(CSAdPurificationEnabledKey, NO);
+    TestDisplayExclusions(NO);
     for (Class api in apis) {
         WithinDisplay(api, ^{ CheckDiscard(ad, false); });
         CheckPush(api, ad, YES);

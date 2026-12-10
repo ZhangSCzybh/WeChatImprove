@@ -1,6 +1,7 @@
 #import "CSPluginFeatureSummary.h"
 #import "CSBackupBootstrap.h"
 #import "CSInputTextDimensions.h"
+#import "CSMessageStatisticsSettings.h"
 #import <objc/message.h>
 #include <math.h>
 
@@ -98,13 +99,13 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
              @"CSBackgroundRunStateChanged", @"CSMessageActionSettingsDidChangeNotification",
              @"CSVoicePlaybackSettingsDidChangeNotification", @"CSClownSettingsDidChangeNotification",
              @"CSMomentsLayoutChangedNotification", @"CSAdPurificationChangedNotification",
+             CSMessageStatisticsSettingsDidChangeNotification, CSMessageStatisticsAISettingsDidChangeNotification,
              @"CSClientGuardChangedNotification", @"CSBackupAccountChanged", @"com.wechat.enhance.quick_panel.changed",
              @"UIApplicationDidBecomeActiveNotification", CSPluginFeatureSummaryDidChangeNotification];
 }
-+ (NSUInteger)enabledModuleCount {
++ (NSUInteger)enabledModuleCountForAccount:(NSString *)account epoch:(NSUInteger)epoch {
     if (!NSThread.isMainThread || !CSBackupIsReady()) return 0;
-    NSUInteger epoch=CSBackupAccountEpoch();
-    BOOL ready=!CSBackupAccountIsSuspended();
+    BOOL ready=!CSBackupAccountIsSuspended() && epoch==CSBackupAccountEpoch();
     NSDictionary *accounts=[self accountSnapshotsAtEpoch:epoch ready:ready];
     static NSUserDefaults *legacy, *layout;
     static dispatch_once_t once;
@@ -116,6 +117,8 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         NSUserDefaults *defaults=[domain isEqual:@"legacy"] ? legacy : [domain isEqual:@"layout"] ? layout : NSUserDefaults.standardUserDefaults;
         return [defaults objectForKey:key];
     } accountSnapshots:accounts epoch:epoch accountReady:ready && epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended()];
+    BOOL statisticsEnabled=[states[@"message_statistics"] boolValue];
+    BOOL summaryEnabled=!statisticsEnabled && account.length && ready && CSMessageStatisticsAIIsEnabled(account);
     // A native account boundary can advance the epoch from another thread while
     // global defaults are being read. Keep global modules, reject the old account.
     BOOL accountsCurrent=ready && CSBackupIsReady() && epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended();
@@ -123,6 +126,7 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
     NSUInteger count=0;
     for (NSString *module in states)
         if ([states[module] boolValue] && (accountsCurrent || ![accountModules containsObject:module])) count++;
+    if (accountsCurrent && summaryEnabled) count++;
     return count;
 }
 + (NSDictionary *)accountSnapshotsAtEpoch:(NSUInteger)epoch ready:(BOOL)ready {
@@ -169,6 +173,8 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"clown", @"standard", @[@"com.wechat.enhance.clown.enabled"]]
     ];
     for (NSArray *row in rules) states[row[0]]=@(AnyFeature(reader, row[1], row[2]));
+    id statisticsEnabled=reader(@"standard", CSMessageStatisticsEnabledKey);
+    states[@"message_statistics"]=@([statisticsEnabled isKindOfClass:NSNumber.class] && [statisticsEnabled isEqual:@YES]);
     if (![states[@"input"] boolValue]) {
         states[@"input"]=@(CSInputTextWidthPercent(reader(@"standard", CSInputTextWidthPercentPreference))>0 ||
                            CSInputTextBaseHeight(reader(@"standard", CSInputTextBaseHeightPreference))>0 ||

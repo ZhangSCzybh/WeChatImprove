@@ -1,10 +1,11 @@
 #import <Foundation/Foundation.h>
 #import "CSPluginFeatureSummary.h"
+#import "CSMessageStatisticsSettings.h"
 
-// These functions are never allowed to touch a real account in this host test.
-BOOL CSBackupIsReady(void) { return NO; }
+static BOOL fixtureReady, fixtureSuspended;
+BOOL CSBackupIsReady(void) { return fixtureReady; }
 NSUInteger CSBackupAccountEpoch(void) { return 11; }
-BOOL CSBackupAccountIsSuspended(void) { return YES; }
+BOOL CSBackupAccountIsSuspended(void) { return fixtureSuspended; }
 
 @interface CSPluginFeatureSummary (TestSnapshots)
 + (NSDictionary *)accountSnapshotsAtEpoch:(NSUInteger)epoch ready:(BOOL)ready;
@@ -52,9 +53,52 @@ static NSDictionary *Snapshot(NSDictionary *configuration, BOOL ready, NSUIntege
 + (id)sharedManager { sharedCalls++; [NSException raise:@"SideEffect" format:@"summary must not create schedulers"]; return nil; }
 @end
 
+static void CheckStatisticsCounting(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSDictionary *original=[defaults volatileDomainForName:NSArgumentDomain];
+    NSString *account=@"fixture-stats-account";
+    NSString *otherAccount=@"fixture-other-account";
+    NSString *aiKey=[NSString stringWithFormat:@"com.wechat.enhance.message_statistics.ai.enabled.%@", account];
+    NSMutableDictionary *arguments=[original mutableCopy];
+    arguments[CSMessageStatisticsEnabledKey]=@NO;
+    arguments[aiKey]=@NO;
+    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    fixtureReady=YES;
+    NSUInteger baseline=[CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:11];
+
+    arguments[aiKey]=@YES;
+    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:11]==baseline+1,
+          @"AI summary alone activates the statistics module");
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:otherAccount epoch:11]==baseline,
+          @"another account's AI summary does not count");
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:10]==baseline,
+          @"old account epoch excludes AI summary");
+    fixtureSuspended=YES;
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:11]==baseline,
+          @"suspended account excludes AI summary");
+
+    arguments[CSMessageStatisticsEnabledKey]=@YES;
+    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:11]==baseline+1,
+          @"global message statistics still count while the account is suspended");
+    fixtureSuspended=NO;
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:account epoch:11]==baseline+1,
+          @"message statistics and AI summary share one homepage module");
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:nil epoch:11]==baseline+1,
+          @"global message statistics do not depend on an account identity");
+    [defaults setVolatileDomain:original forName:NSArgumentDomain];
+    fixtureReady=NO;
+}
+
 int main(void) { @autoreleasepool {
     NSDictionary *empty=States(@{}, @{}, 11, YES);
-    Check(empty.count==33 && Count(empty)==0, @"explicit homepage module list starts disabled");
+    Check(empty.count==34 && Count(empty)==0, @"explicit homepage module list starts disabled");
+    NSDictionary *statistics=States(@{@"standard":@{CSMessageStatisticsEnabledKey:@YES}}, @{}, 11, YES);
+    Check(Count(statistics)==1 && [statistics[@"message_statistics"] boolValue], @"message statistics count as one homepage module");
+    Check(Count(States(@{@"standard":@{CSMessageStatisticsEnabledKey:@"YES"}}, @{}, 11, YES))==0,
+          @"invalid statistics values do not count");
+    CheckStatisticsCounting();
     Check(Count(States(@{@"standard":@{@"com.wechat.enhance.quick_panel.enabled":@YES}}, @{}, 11, YES))==1,
           @"quick panel counts once independently of trigger and entry choices");
     Check(Count(States(@{@"standard":@{@"com.wechat.enhance.quick_panel.trigger_locations":@3,
@@ -158,7 +202,11 @@ int main(void) { @autoreleasepool {
     Check([[CSPluginFeatureSummary refreshNotificationNames] containsObject:CSPluginFeatureSummaryDidChangeNotification] &&
           [[CSPluginFeatureSummary refreshNotificationNames] containsObject:@"CSBackupAccountChanged"],
           @"UI observes snapshot changes and account boundary refreshes");
-    Check([CSPluginFeatureSummary enabledModuleCount]==0, @"startup gate prevents reading real settings before readiness");
+    Check([[CSPluginFeatureSummary refreshNotificationNames] containsObject:CSMessageStatisticsSettingsDidChangeNotification] &&
+          [[CSPluginFeatureSummary refreshNotificationNames] containsObject:CSMessageStatisticsAISettingsDidChangeNotification],
+          @"matching statistics and AI summary settings changes refresh the header");
+    Check([CSPluginFeatureSummary enabledModuleCountForAccount:@"fixture-stats-account" epoch:11]==0,
+          @"startup gate prevents reading real settings before readiness");
     fprintf(stdout, "Plugin feature summary: %lu checks, %lu failures\n", (unsigned long)checks, (unsigned long)failures);
     return failures ? 1 : 0;
 } }

@@ -66,7 +66,7 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
 @property(nonatomic, copy) NSString *audioFailure;
 @property(nonatomic) BOOL started, background, mediaLost, hostYielded, hostNotificationsEnabled;
 @property(nonatomic) BOOL cycleActive, cycleEnded, reconciling, reconcileAgain, taskExpirationPending, routeRecoveryPending;
-@property(nonatomic) BOOL groupChatRequested, publishedWork, publishedAudio;
+@property(nonatomic) BOOL groupChatRequested, friendRelationshipRequested, publishedWork, publishedFriendRelationshipWork, publishedAudio;
 @property(nonatomic) NSUInteger generation, checkGeneration, resumeGeneration;
 @property(nonatomic) CSBackgroundRunPhase phase;
 @property(nonatomic, strong) NSMutableArray<CSBackgroundRunRecordEvent *> *recordEvents;
@@ -121,7 +121,7 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
     if (_hostNotificationsEnabled) [_audio setHostNotificationsEnabled:NO];
     [_scheduledCheck cancel]; [_graceCheck cancel]; [_resumeCheck cancel]; [_yieldCheck cancel]; [_task end]; [_audio stop];
 }
-- (BOOL)resourcesRequested { return self.enabled || self.groupChatRequested; }
+- (BOOL)resourcesRequested { return self.enabled || self.groupChatRequested || self.friendRelationshipRequested; }
 - (CSBackgroundRunAudioState *)currentAudioState {
     return [self.audio respondsToSelector:@selector(currentState)]?[self.audio currentState]:nil;
 }
@@ -144,6 +144,7 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
     return [self executionAvailableWithAudio:self.backgroundAudioActive];
 }
 - (BOOL)canAttemptBackgroundWork { return self.enabled && self.executionAvailable; }
+- (BOOL)canAttemptFriendRelationshipWork { return self.friendRelationshipRequested && self.executionAvailable; }
 - (void)start {
     NSAssert(NSThread.isMainThread,@"Background manager is main-thread owned");
     if (self.started) return;
@@ -168,14 +169,17 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
     return NO;
 }
 - (void)publish:(NSString *)status phase:(CSBackgroundRunPhase)phase {
-    // Both published values describe this one continuous, read-only sample.
+    // Published capabilities describe this one continuous, read-only sample.
     BOOL audio=self.backgroundAudioActive;
-    BOOL work=self.enabled && [self executionAvailableWithAudio:audio];
+    BOOL executionAvailable=[self executionAvailableWithAudio:audio];
+    BOOL work=self.enabled && executionAvailable;
+    BOOL friendRelationshipWork=self.friendRelationshipRequested && executionAvailable;
     CSBackgroundRunStateChanges changes=0;
     if (self.publishedWork!=work) changes|=CSBackgroundRunStateChangeWork;
+    if (self.publishedFriendRelationshipWork!=friendRelationshipWork) changes|=CSBackgroundRunStateChangeFriendRelationshipWork;
     if (self.publishedAudio!=audio) changes|=CSBackgroundRunStateChangeAudio;
     if (self.phase!=phase || ![self.statusText isEqual:status]) changes|=CSBackgroundRunStateChangeDisplay;
-    self.phase=phase; self.publishedWork=work; self.publishedAudio=audio; self.statusText=status;
+    self.phase=phase; self.publishedWork=work; self.publishedFriendRelationshipWork=friendRelationshipWork; self.publishedAudio=audio; self.statusText=status;
     if (self.checkRecordRequested && self.observationOpen && self.background && self.resourcesRequested) {
         self.checkRecordRequested=NO;
         self.lastBackgroundCheckedAt=self.runtime.currentDate;
@@ -349,6 +353,13 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
     BOOL previouslyRequested=self.resourcesRequested;
     self.groupChatRequested=requested;
     [self reconcileDemandFrom:previouslyRequested stopReason:@"群聊已停止请求后台运行"];
+}
+- (void)setFriendRelationshipBackgroundRequested:(BOOL)requested {
+    NSAssert(NSThread.isMainThread,@"Background manager is main-thread owned");
+    if (self.friendRelationshipRequested==requested) return;
+    BOOL previouslyRequested=self.resourcesRequested;
+    self.friendRelationshipRequested=requested;
+    [self reconcileDemandFrom:previouslyRequested stopReason:@"好友检测已停止请求后台运行"];
 }
 - (void)taskExpired:(id<CSBackgroundRunTask>)task generation:(NSUInteger)generation {
     if (generation!=self.generation || task!=self.task) return;
@@ -630,7 +641,7 @@ static NSString *CSRunRecordedBudget(NSTimeInterval remaining) {
         self.checkRecordRequested=NO;
         [self invalidateHostHandoff:nil];
         [self releaseResources]; self.cycleEnded=NO;
-        NSString *status=self.enabled?@"前台待机":(self.groupChatRequested?@"群聊实时待机":@"未启用");
+        NSString *status=self.enabled?@"前台待机":(self.groupChatRequested?@"群聊实时待机":(self.friendRelationshipRequested?@"好友检测待机":@"未启用"));
         [self publish:status phase:self.resourcesRequested?CSRunStandby:CSRunDisabled];
         return;
     }

@@ -19,6 +19,25 @@ static BOOL SubscriptionEnabled(void) {
     return CSAdPurificationShouldApply(CSAdPurificationSubscriptions);
 }
 
+static void InstallDisplayExclusionHook(NSString *className) {
+    SEL selector = NSSelectorFromString(@"getExptExcludeMsgTypeArr");
+    __block IMP original = NULL;
+    IMP replacement = imp_implementationWithBlock(^id(id object) {
+        id exclusions = ((id (*)(id, SEL))original)(object, selector);
+        if (!SubscriptionEnabled() || (exclusions && ![exclusions isKindOfClass:NSArray.class])) {
+            return exclusions;
+        }
+        // The native list query takes business subtypes. Canvas ads are 6;
+        // recommendations are 8 and keep the host's existing exclusion policy.
+        NSNumber *advertisingType = @6;
+        if ([exclusions containsObject:advertisingType]) return exclusions;
+        NSArray *filtered = exclusions ? [exclusions arrayByAddingObject:advertisingType] : @[advertisingType];
+        return SubscriptionEnabled() ? filtered : exclusions;
+    });
+    CSAdPurificationInstallHook(className, NSStringFromSelector(selector), NO,
+        "@@:", replacement, &original);
+}
+
 static BOOL SubscriptionMigrationsCovered(void) {
     // Both displays use the same discard method. A family can be absent, but
     // once either class appears, its migration must be guarded before filtering.
@@ -117,6 +136,8 @@ static void InstallDisplayAdditionHook(NSString *className) {
 
 void CSAdPurificationInstallSubscriptionHooks(void) {
     if (!SubscriptionEnabled()) return;
+    InstallDisplayExclusionHook(@"BrandTLExptConfig");
+    InstallDisplayExclusionHook(@"BSTLExptConfig");
     InstallDisplayAdditionHook(OrdinaryDisplayClass);
     InstallDisplayAdditionHook(BoxDisplayClass);
     if (!atomic_load_explicit(&OrdinaryMigrationGuardInstalled, memory_order_acquire) &&
