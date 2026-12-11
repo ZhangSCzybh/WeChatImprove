@@ -17,6 +17,9 @@ int main(void) { @autoreleasepool {
     NSDictionary *hideHomePlus=Entry(CSHideHomePlusEnabledKey);
     CHECK([hideHomePlus[@"module"] isEqual:@"ui"] && [hideHomePlus[@"scope"] isEqual:@"global"]);
     CHECK(Valid(@YES,hideHomePlus) && Valid(@NO,hideHomePlus) && !Valid(@2,hideHomePlus));
+    NSDictionary *hideContactsSearchBar=Entry(CSHideContactsSearchBarEnabledKey);
+    CHECK([hideContactsSearchBar[@"module"] isEqual:@"ui"] && [hideContactsSearchBar[@"scope"] isEqual:@"global"]);
+    CHECK(Valid(@YES,hideContactsSearchBar) && Valid(@NO,hideContactsSearchBar) && !Valid(@2,hideContactsSearchBar));
     NSDictionary *groupPageTransition=Entry(@"com.wechat.enhance.chat_group.page_transition_enabled");
     CHECK([groupPageTransition[@"module"] isEqual:@"groups"] && [groupPageTransition[@"scope"] isEqual:@"global"] && [groupPageTransition[@"type"] isEqual:@"bool"]);
     CHECK(Valid(@YES,groupPageTransition) && Valid(@NO,groupPageTransition));

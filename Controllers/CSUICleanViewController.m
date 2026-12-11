@@ -60,13 +60,14 @@ static NSString * const kWCHideSettingLogoutKey = @"com.wechat.tweak.hide_settin
 static NSString * const kWCSettingsChangedNotification = @"com.wechat.tweak.settings_changed";
 
 // 功能说明详细文本
-static NSString * const kFeatureDescription = @"此功能可隐藏微信首页右上角加号及其他界面元素，部分屏蔽可能需要重启才能完全生效。可能会误判，如有误判请关闭。";
+static NSString * const kFeatureDescription = @"此功能可隐藏微信首页右上角加号、通讯录顶部搜索框及其他界面元素，部分屏蔽可能需要重启才能完全生效。可能会误判，如有误判请关闭。";
 
 @interface CSUICleanViewController ()
 
 // 存储所有设置分区
 @property (nonatomic, strong) NSArray<CSSettingSection *> *sections;
 @property (nonatomic, strong) CSSettingItem *hideHomePlusItem;
+@property (nonatomic, strong) CSSettingItem *hideContactsSearchBarItem;
 
 // 存储UI元素的引用，方便直接操作
 @property (nonatomic, strong) CSSettingItem *hideQRCodeItem;
@@ -193,6 +194,7 @@ static NSString * const kFeatureDescription = @"此功能可隐藏微信首页�
 - (void)reloadSettings {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     self.hideHomePlusItem.switchValue = [defaults boolForKey:CSHideHomePlusEnabledKey];
+    self.hideContactsSearchBarItem.switchValue = [defaults boolForKey:CSHideContactsSearchBarEnabledKey];
     
     BOOL hideQRCodeEnabled = [defaults objectForKey:kWCHideQRCodeEnabledKey] ? [defaults boolForKey:kWCHideQRCodeEnabledKey] : NO;
     BOOL hideChatTimeEnabled = [defaults objectForKey:kWCHideChatTimeEnabledKey] ? [defaults boolForKey:kWCHideChatTimeEnabledKey] : NO;
@@ -287,6 +289,16 @@ static NSString * const kFeatureDescription = @"此功能可隐藏微信首页�
         switchValue:[defaults boolForKey:CSHideHomePlusEnabledKey] valueChangedBlock:^(BOOL isOn) {
             NSUserDefaults *currentDefaults = NSUserDefaults.standardUserDefaults;
             [currentDefaults setBool:isOn forKey:CSHideHomePlusEnabledKey];
+            [currentDefaults synchronize];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"com.wechat.tweak.local_settings_changed" object:nil];
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                (__bridge CFStringRef)kWCSettingsChangedNotification, NULL, NULL, true);
+        }];
+    self.hideContactsSearchBarItem = [CSSettingItem switchItemWithTitle:@"隐藏通讯录顶部搜索框"
+        iconName:@"magnifyingglass" iconColor:UIColor.systemBlueColor
+        switchValue:[defaults boolForKey:CSHideContactsSearchBarEnabledKey] valueChangedBlock:^(BOOL isOn) {
+            NSUserDefaults *currentDefaults = NSUserDefaults.standardUserDefaults;
+            [currentDefaults setBool:isOn forKey:CSHideContactsSearchBarEnabledKey];
             [currentDefaults synchronize];
             [NSNotificationCenter.defaultCenter postNotificationName:@"com.wechat.tweak.local_settings_changed" object:nil];
             CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -772,6 +784,7 @@ static NSString * const kFeatureDescription = @"此功能可隐藏微信首页�
     
     // 创建各个分区
     CSSettingSection *homeSection = [CSSettingSection sectionWithHeader:@"首页设置" items:@[self.hideHomePlusItem]];
+    CSSettingSection *contactsSection = [CSSettingSection sectionWithHeader:@"通讯录设置" items:@[self.hideContactsSearchBarItem]];
     CSSettingSection *qrcodeSection = [CSSettingSection sectionWithHeader:@"二维码设置" 
                                                                  items:@[self.hideQRCodeItem]];
     
@@ -793,7 +806,7 @@ static NSString * const kFeatureDescription = @"此功能可隐藏微信首页�
                                                                      items:@[descriptionItem]];
     
     // 设置sections数组
-    self.sections = @[homeSection, qrcodeSection, chatSection, myPageSection, discoverSection, settingSection, descriptionSection];
+    self.sections = @[homeSection, contactsSection, qrcodeSection, chatSection, myPageSection, discoverSection, settingSection, descriptionSection];
 }
 
 #pragma mark - UITableViewDataSource

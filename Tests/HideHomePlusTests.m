@@ -21,6 +21,7 @@
 @interface NewMainFrameRightTopMenuBtn : UIView
 @property(nonatomic, weak) id delegate;
 @property(nonatomic, strong) UIView *m_addButton;
+@property(nonatomic, strong) UIBarButtonItem *searchBarButtonItem;
 @end
 @implementation NewMainFrameRightTopMenuBtn @end
 
@@ -39,7 +40,14 @@ static BOOL glassActive;
 - (void)setRightBarButtonItems:(NSArray<UIBarButtonItem *> *)items animated:(BOOL)animated {
     NSCAssert(!animated, @"A preference replay should be nonanimated");
     self.replayCount++;
-    self.displayedItems = CSHomePlusFilteredItems(items, self, CSHomePlusUsesGlass());
+    BOOL glass = CSHomePlusUsesGlass();
+    if (glass && items.count) {
+        [CSHomePlusNativeItems setObject:[items copy] forKey:self];
+        CSHomePlusObserveItems(items, self);
+    } else {
+        [CSHomePlusNativeItems removeObjectForKey:self];
+    }
+    self.displayedItems = CSHomePlusFilteredItems(items, self, glass);
 }
 @end
 
@@ -133,6 +141,35 @@ int main(void) { @autoreleasepool {
     CSHomePlusReload();
     CHECK(plus.m_addButton.hidden && owner.replayCount == 2);
     CHECK(CSHomePlusFilteredItems(items, owner, CSHomePlusUsesGlass()) == items);
+
+    CSHomePlusObserveSearchAlpha(plus, 1);
+    CHECK(!plus.m_addButton.hidden && nativeHidden.m_addButton.hidden);
+    CHECK(CSHomePlusFilterHit(plus, plus.m_addButton) == plus.m_addButton);
+    CSHomePlusObserveSearchAlpha(plus, 0);
+    CHECK(plus.m_addButton.hidden && CSHomePlusFilterHit(plus, plus.m_addButton) == nil);
+
+    glassActive = YES;
+    plus.searchBarButtonItem = Item([UIView new]);
+    foreignHome.searchBarButtonItem = Item([UIView new]);
+    NSArray *foreignSearchItems = @[leading, plusItem, foreignHome.searchBarButtonItem, trailing];
+    NSArray *filteredForeignSearchItems = @[leading, foreignHome.searchBarButtonItem, trailing];
+    [owner setRightBarButtonItems:foreignSearchItems animated:NO];
+    CHECK(plus.m_addButton.hidden && [owner.displayedItems isEqualToArray:filteredForeignSearchItems]);
+
+    NSArray *scrolledItems = @[leading, plusItem, plus.searchBarButtonItem, trailing];
+    [owner setRightBarButtonItems:scrolledItems animated:NO];
+    CHECK([owner.displayedItems isEqualToArray:scrolledItems]);
+    CHECK(!plus.m_addButton.hidden && CSHomePlusFilterHit(plus, plus.m_addButton) == plus.m_addButton);
+    CHECK(nativeHidden.m_addButton.hidden);
+    [testDefaults setBool:NO forKey:CSHideHomePlusEnabledKey];
+    CSHomePlusReload();
+    [testDefaults setBool:YES forKey:CSHideHomePlusEnabledKey];
+    CSHomePlusReload();
+    CHECK(!plus.m_addButton.hidden && [owner.displayedItems isEqualToArray:scrolledItems]);
+
+    [owner setRightBarButtonItems:items animated:NO];
+    CHECK(plus.m_addButton.hidden && CSHomePlusFilterHit(plus, plus.m_addButton) == nil);
+    CHECK([owner.displayedItems isEqualToArray:filtered]);
 
     method_setImplementation(getter, original);
     [testDefaults removePersistentDomainForName:suite];

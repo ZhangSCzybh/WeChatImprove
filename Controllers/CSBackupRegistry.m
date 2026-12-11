@@ -408,6 +408,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.tweak.friends_count_replacement",@"custom_text",@"string",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_channels_enabled",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_chat_time_enabled",@"ui",@"bool",@"global",@""],
+            @[@"standard",CSHideContactsSearchBarEnabledKey,@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_channels",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_game",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_listen",@"ui",@"bool",@"global",@""],

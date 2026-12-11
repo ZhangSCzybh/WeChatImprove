@@ -13,7 +13,8 @@ source = Path(sys.argv[1]).read_text()
 start = source.index('static BOOL CSHomePlusHidden;')
 end = source.index('static void CSHomePlusSettingsChanged(')
 needed_hooks = {
-    'setRightBarButtonItems:animated:': r'%orig\(CSHomePlusFilteredItems\(',
+    'setRightBarButtonItems:animated:': r'CSHomePlusObserveItems\(items,\s*self\);[\s\S]*?%orig\(CSHomePlusFilteredItems\(',
+    'setSearchBtnAlpha:animated:completion:': r'- \(void\)setSearchBtnAlpha:[^{]+\{\s*%orig;\s*CSHomePlusObserveSearchAlpha\(self,\s*alpha\);',
     'setDelegate:': r'%orig\(delegate\);[\s\S]*?CSHomePlusUpdateWrapper\(self\);',
     'hitTest:withEvent:': r'return CSHomePlusFilterHit\(self,\s*%orig\(point,\s*event\)\);',
 }

@@ -1,9 +1,9 @@
 {
   "version": "3.1-3",
-  "git_head": "f81b1a609af2fb9c7964bd3bbf883311b175fa6e",
+  "git_head": "f679a606e3c183763f3bf4b36725feaa19692a9b",
   "working_tree_changes_included": true,
-  "generated_at": "2026-12-11T05:25:13.793888+00:00",
-  "source_manifest_count": 610,
+  "generated_at": "2026-12-11T07:21:10.763408+00:00",
+  "source_manifest_count": 611,
   "source_manifest": "build-logs.zip:source-sha256.json",
   "iphoneos_sdk": "27.2",
   "toolchain": [
@@ -11,18 +11,18 @@
     "Build version 27B52"
   ],
   "theos_revision": "344ee5925df036dbd1312b783ad5a00d153c2445",
-  "device_runtime": "pending — paired iPhone unavailable",
+  "device_runtime": "pending — in-app behavior not verified on device",
   "build_commands": {
     "rootless": {
       "command": [
         "gmake",
         "package",
-        "-j5",
+        "-j4",
         "THEOS=/Users/zhangshichao/theos",
         "SCHEME=rootless",
-        "_THEOS_LOCAL_DATA_DIR=/tmp/wechat-beta17.Zs6xJ1/build-rootless",
-        "_THEOS_SWIFT_AUXILIARY_DIR=/tmp/wechat-beta17.Zs6xJ1/swift-rootless",
-        "THEOS_PACKAGE_DIR=/private/tmp/wechat-3.1-3-release.eYU7Fx/staged",
+        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/build-rootless",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/swift-rootless",
+        "THEOS_PACKAGE_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/stage-rootless",
         "PACKAGE_VERSION=3.1-3",
         "PACKAGE_BUILDNAME=",
         "DEBUG=0",
@@ -30,19 +30,18 @@
         "KEEP_LOGOS_INTERMEDIATES=1"
       ],
       "exit": 0,
-      "seconds": 6.396,
       "log": "build-rootless.log"
     },
     "rootful": {
       "command": [
         "gmake",
         "package",
-        "-j5",
+        "-j4",
         "THEOS=/Users/zhangshichao/theos",
         "SCHEME=rootful",
-        "_THEOS_LOCAL_DATA_DIR=/tmp/wechat-beta17.Zs6xJ1/build-rootful",
-        "_THEOS_SWIFT_AUXILIARY_DIR=/tmp/wechat-beta17.Zs6xJ1/swift-rootful",
-        "THEOS_PACKAGE_DIR=/private/tmp/wechat-3.1-3-release.eYU7Fx/staged",
+        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/build-rootful",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/swift-rootful",
+        "THEOS_PACKAGE_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-3-full.ABrtKa/stage-rootful",
         "PACKAGE_VERSION=3.1-3",
         "PACKAGE_BUILDNAME=",
         "DEBUG=0",
@@ -50,7 +49,6 @@
         "KEEP_LOGOS_INTERMEDIATES=1"
       ],
       "exit": 0,
-      "seconds": 6.354,
       "log": "build-rootful.log"
     }
   },
@@ -62,8 +60,8 @@
       "minos": "15.0",
       "bundle_filter": "com.tencent.xin",
       "dylib_and_dsym_uuids": {
-        "arm64": "C2215253-D945-310F-9BEC-AFB23DFA8C02",
-        "arm64e": "69ED438A-F949-3E0C-B251-81136E31118F"
+        "arm64": "1CD9F77A-0883-3B19-BA83-D138600AE012",
+        "arm64e": "0AFAF16F-B6C2-3F4F-A4B9-DC4ACF84DCE2"
       }
     },
     "rootful": {
@@ -73,8 +71,8 @@
       "minos": "15.0",
       "bundle_filter": "com.tencent.xin",
       "dylib_and_dsym_uuids": {
-        "arm64": "6ED10BAD-64F9-307D-8B1D-65FC7097AAE6",
-        "arm64e": "9D8A3747-A80F-3FF3-8989-81DC905C967B"
+        "arm64": "1EC84987-127A-30A9-A047-4365EFEC3E2C",
+        "arm64e": "BF3CBA95-F501-3BE3-908C-6F4C52946E2D"
       }
     }
   },
@@ -110,6 +108,11 @@
         "exit": 0,
         "log": "group-page-preferences.log"
       },
+      "hide-contacts-search-bar": {
+        "command": "bash Tests/verify-hide-contacts-search-bar.sh",
+        "exit": 0,
+        "log": "hide-contacts-search-bar.log"
+      },
       "hide-home-plus": {
         "command": "bash Tests/verify-hide-home-plus.sh",
         "exit": 0,
@@ -119,6 +122,21 @@
         "command": "bash Tests/verify-input-text-gesture-runtime.sh",
         "exit": 0,
         "log": "input-text-gesture-runtime.log"
+      },
+      "list-corner-hook-install": {
+        "command": "bash Tests/verify-list-corner-hook-install.sh",
+        "exit": 0,
+        "log": "list-corner-hook-install.log"
+      },
+      "list-corner-native-cells": {
+        "command": "bash Tests/verify-list-corner-native-cells.sh",
+        "exit": 0,
+        "log": "list-corner-native-cells.log"
+      },
+      "list-corners": {
+        "command": "bash Tests/verify-list-corners.sh",
+        "exit": 0,
+        "log": "list-corners.log"
       },
       "message-actions-execution": {
         "command": "bash Tests/verify-message-actions-execution.sh",
@@ -170,13 +188,6 @@
         "exit": 0,
         "log": "tabbar.log"
       }
-    },
-    "prior_same_feature_source_evidence": {
-      "version": "3.1-3-beta21",
-      "environment": "Mac Catalyst fixture with UIKit",
-      "checks": 856,
-      "closure_simulation": "Dismissal completion simulated in fixture",
-      "details": "../../packages/3.1-3-beta21/README.md"
     }
   }
 }

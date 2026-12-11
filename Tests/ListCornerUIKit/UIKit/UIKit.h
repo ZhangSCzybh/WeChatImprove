@@ -95,6 +95,8 @@ static NSString *const UISceneDidActivateNotification=@"UISceneDidActivateNotifi
 - (void)setSelectedBackgroundView:(UIView *)view;
 @property(nonatomic) UIEdgeInsets separatorInset,layoutMargins;
 @property(nonatomic) BOOL preservesSuperviewLayoutMargins;
+@property(nonatomic,getter=isEditing) BOOL editing;
+@property(nonatomic) BOOL showingDeleteConfirmation;
 @property(nonatomic,strong) NSIndexPath *path;
 @end
 @interface UITableView : UIView

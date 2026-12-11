@@ -380,17 +380,27 @@ static void CSNativeListRestoreItem(CSNativeListRow *state) {
     state->item=nil; state->itemParent=nil;
 }
 static void CSNativeListAlignItem(CSNativeListCell *cell,CSNativeListRow *state,CGRect rect,CGFloat left) {
+    BOOL contacts = state->page == CSListCornerPageContacts;
+    // Preserve the last layout while UIKit moves the row's content for editing.
+    if (contacts && (cell.isEditing || cell.showingDeleteConfirmation)) return;
     UIView *item=CSNativeListItem(cell,state);
     if (item!=state->item || item.superview!=state->itemParent) CSNativeListRestoreItem(state);
-    if (!item.superview || ![item isDescendantOfView:cell.contentView]) return;
+    UIView *content = cell.contentView;
+    if (!item.superview || ![item isDescendantOfView:content]) return;
     CGRect frame=item.frame;
     if (item!=state->item || !CGRectEqualToRect(frame,state->itemApplied)) state->itemOriginal=frame;
     state->item=item; state->itemParent=item.superview;
-    // The host may already inset the actual content view. Anchor inside it so a
-    // swipe can translate the whole row without counter-translating its item.
-    CGRect local=CGRectMake(CGRectGetMinX(cell.contentView.bounds),CGRectGetMinY(cell.contentView.bounds),rect.size.width,rect.size.height);
-    if (cell.contentView.bounds.size.width>rect.size.width+0.5) local.origin.x+=left;
-    CGRect target=[cell.contentView convertRect:local toView:item.superview];
+    CGRect bounds = content.bounds;
+    CGRect local = CGRectMake(CGRectGetMinX(bounds), CGRectGetMinY(bounds), rect.size.width, rect.size.height);
+    if (contacts) {
+        // ContactsItemView lays out the avatar and name relative to its own leading edge.
+        // Use the card's actual leading edge even when native content widths differ.
+        local.origin.x = CGRectGetMinX([cell convertRect:rect toView:content]);
+    } else if (bounds.size.width > rect.size.width + 0.5) {
+        // Anchor session items inside the content view so they move with a swipe.
+        local.origin.x += left;
+    }
+    CGRect target=[content convertRect:local toView:item.superview];
     if (CSListCornerValidRect(target) && !CGRectEqualToRect(frame,target)) item.frame=target;
     state->itemApplied=item.frame;
     CSNativeListClearPaint(state,item);

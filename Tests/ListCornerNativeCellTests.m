@@ -536,6 +536,60 @@ static void ItemReplacementTests(void) {
     }
 }
 
+static void ContactsAvatarAlignmentTests(void) {
+    scenario = "contacts avatars align across native content insets";
+    const CGFloat left = 10, right = 24;
+    SetAppearance(left, right, 14, .5);
+    UITableView *table = Table(CSListCornerPageContacts);
+    NewContactsItemCell *cell = (id)Attach(NewContactsItemCell.class, table);
+    CGRect original = CGRectMake(0, 0, 390, 64);
+    UIView *item = [[UIView alloc] initWithFrame:original];
+    UIView *avatar = [[UIView alloc] initWithFrame:CGRectMake(16, 14, 36, 36)];
+    UIView *nickname = [[UIView alloc] initWithFrame:CGRectMake(64, 14, 130, 36)];
+    [item addSubview:avatar];
+    [item addSubview:nickname];
+    [cell.contentView addSubview:item];
+    cell.contactsItemView = item;
+    CSListCornerNativeBindCell(cell, table, CSListCornerPageContacts, YES, YES);
+    CSListCornerNativeFinishCell(cell);
+
+    // Native layout can apply the leading inset independently of the trailing
+    // space reserved by the row. The avatar and label should follow the card.
+    const CGRect hostFrames[] = {
+        CGRectMake(0, 0, 390, 64),
+        CGRectMake(10, 0, 380, 64),
+        CGRectMake(0, 0, 350, 64),
+        CGRectMake(17, 0, 340, 64),
+    };
+    for (NSUInteger i = 0; i < sizeof(hostFrames) / sizeof(hostFrames[0]); i++) {
+        cell.contentView.frame = hostFrames[i];
+        CSListCornerNativeRepairItem(cell);
+        Check(Near(CGRectGetMinX([avatar convertRect:avatar.bounds toView:cell]), left + 16) &&
+              Near(CGRectGetMinX([nickname convertRect:nickname.bounds toView:cell]), left + 64),
+              "native avatar and nickname share the same card inset after late layout");
+        Check(CGRectEqualToRect(cell.contentView.frame, hostFrames[i]), "item repair leaves native content layout intact");
+    }
+    CGRect itemFrame = item.frame;
+    cell.editing = YES;
+    cell.contentView.frame = CGRectOffset(hostFrames[3], -54, 0);
+    CSListCornerNativeRepairItem(cell);
+    Check(CGRectEqualToRect(item.frame, itemFrame) &&
+          Near(CGRectGetMinX([avatar convertRect:avatar.bounds toView:cell]), left + 16 - 54),
+          "row editing moves the avatar with the native content view");
+    cell.editing = NO;
+    cell.showingDeleteConfirmation = YES;
+    CSListCornerNativeRepairItem(cell);
+    Check(CGRectEqualToRect(item.frame, itemFrame), "a visible delete control keeps the row's shifted item layout");
+    cell.showingDeleteConfirmation = NO;
+    cell.contentView.frame = hostFrames[0];
+    CSListCornerNativeRepairItem(cell);
+    Check(Near(CGRectGetMinX([avatar convertRect:avatar.bounds toView:cell]), left + 16),
+          "normal leading-edge alignment resumes when editing ends");
+    CSListCornerNativeResetCell(cell);
+    Check(CGRectEqualToRect(item.frame, original), "turning off rounded rows restores the native Contacts item frame");
+    CheckNoTableWork(table);
+}
+
 static void NoWorkTests(void) {
     scenario = "foreign and unbound rows";
     SetAppearance(11, 25, 14, .25);
@@ -714,6 +768,7 @@ int main(void) {
             NativeLayoutTests();
             ReplacementAndReuseTests();
             ItemReplacementTests();
+            ContactsAvatarAlignmentTests();
             NoWorkTests();
             UnsupportedCellTests();
             NativeRollbackTests();
