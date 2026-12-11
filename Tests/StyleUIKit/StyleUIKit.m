@@ -16,6 +16,7 @@ static char tagKey, ownerKey;
 - (id)nextResponder { return self.testOwner ?: self.superview; }
 - (void)didMoveToSuperview {}
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {}
+- (void)setNeedsDisplay {}
 @end
 @implementation UIViewController (StyleTest)
 - (void)viewWillAppear:(BOOL)animated {} - (void)viewWillDisappear:(BOOL)animated {}

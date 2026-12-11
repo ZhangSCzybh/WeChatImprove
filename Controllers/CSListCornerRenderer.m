@@ -60,9 +60,15 @@ static void CSListRoundGroupBackground(UIView *background, CGRect frame, CGFloat
 }
 
 void CSListApplyGroupRegionBackground(UIView *background, CGRect bounds,
-                                      CSListCornerSnapshot *configuration, NSNumber *cornerPercent, UIColor *color) {
+                                      CSListCornerSnapshot *configuration, NSNumber *cornerPercent,
+                                      NSNumber *horizontalInset, UIColor *color) {
     CGRect frame=bounds;
-    if (configuration.enabled) {
+    if (horizontalInset) {
+        // Preserve a drawable region when a narrow preview cannot fit both margins.
+        CGFloat inset = MIN(horizontalInset.doubleValue, MAX(0, (frame.size.width - 1) / 2));
+        frame.origin.x += inset;
+        frame.size.width -= 2 * inset;
+    } else if (configuration.enabled) {
         frame.origin.x+=configuration.leftMargin;
         frame.size.width-=configuration.leftMargin+configuration.rightMargin;
     }

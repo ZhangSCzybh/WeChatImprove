@@ -1,4 +1,5 @@
 #import "CSUICleanViewController.h"
+#import "CSUICleanPreferences.h"
 #import "CSSettingTableViewCell.h"
 
 // 定义NSUserDefaults的键（与HideQRCodeHooks.xm中保持一致）
@@ -59,12 +60,13 @@ static NSString * const kWCHideSettingLogoutKey = @"com.wechat.tweak.hide_settin
 static NSString * const kWCSettingsChangedNotification = @"com.wechat.tweak.settings_changed";
 
 // 功能说明详细文本
-static NSString * const kFeatureDescription = @"此功能将隐藏不必要的界面元素，部分屏蔽可能需要重启才能完全生效。可能会误判，如有误判请关闭。";
+static NSString * const kFeatureDescription = @"此功能可隐藏微信首页右上角加号及其他界面元素，部分屏蔽可能需要重启才能完全生效。可能会误判，如有误判请关闭。";
 
 @interface CSUICleanViewController ()
 
 // 存储所有设置分区
 @property (nonatomic, strong) NSArray<CSSettingSection *> *sections;
+@property (nonatomic, strong) CSSettingItem *hideHomePlusItem;
 
 // 存储UI元素的引用，方便直接操作
 @property (nonatomic, strong) CSSettingItem *hideQRCodeItem;
@@ -190,6 +192,7 @@ static NSString * const kFeatureDescription = @"此功能将隐藏不必要的�
 // 重新加载设置
 - (void)reloadSettings {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    self.hideHomePlusItem.switchValue = [defaults boolForKey:CSHideHomePlusEnabledKey];
     
     BOOL hideQRCodeEnabled = [defaults objectForKey:kWCHideQRCodeEnabledKey] ? [defaults boolForKey:kWCHideQRCodeEnabledKey] : NO;
     BOOL hideChatTimeEnabled = [defaults objectForKey:kWCHideChatTimeEnabledKey] ? [defaults boolForKey:kWCHideChatTimeEnabledKey] : NO;
@@ -279,6 +282,16 @@ static NSString * const kFeatureDescription = @"此功能将隐藏不必要的�
 
 - (void)setupData {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    self.hideHomePlusItem = [CSSettingItem switchItemWithTitle:@"隐藏首页右上角加号"
+        iconName:@"plus.circle" iconColor:UIColor.systemBlueColor
+        switchValue:[defaults boolForKey:CSHideHomePlusEnabledKey] valueChangedBlock:^(BOOL isOn) {
+            NSUserDefaults *currentDefaults = NSUserDefaults.standardUserDefaults;
+            [currentDefaults setBool:isOn forKey:CSHideHomePlusEnabledKey];
+            [currentDefaults synchronize];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"com.wechat.tweak.local_settings_changed" object:nil];
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                (__bridge CFStringRef)kWCSettingsChangedNotification, NULL, NULL, true);
+        }];
     
     BOOL hideQRCodeEnabled = [defaults objectForKey:kWCHideQRCodeEnabledKey] ? [defaults boolForKey:kWCHideQRCodeEnabledKey] : NO;
     BOOL hideChatTimeEnabled = [defaults objectForKey:kWCHideChatTimeEnabledKey] ? [defaults boolForKey:kWCHideChatTimeEnabledKey] : NO;
@@ -758,6 +771,7 @@ static NSString * const kFeatureDescription = @"此功能将隐藏不必要的�
                                                          detail:@"点击查看"];
     
     // 创建各个分区
+    CSSettingSection *homeSection = [CSSettingSection sectionWithHeader:@"首页设置" items:@[self.hideHomePlusItem]];
     CSSettingSection *qrcodeSection = [CSSettingSection sectionWithHeader:@"二维码设置" 
                                                                  items:@[self.hideQRCodeItem]];
     
@@ -779,7 +793,7 @@ static NSString * const kFeatureDescription = @"此功能将隐藏不必要的�
                                                                      items:@[descriptionItem]];
     
     // 设置sections数组
-    self.sections = @[qrcodeSection, chatSection, myPageSection, discoverSection, settingSection, descriptionSection];
+    self.sections = @[homeSection, qrcodeSection, chatSection, myPageSection, discoverSection, settingSection, descriptionSection];
 }
 
 #pragma mark - UITableViewDataSource

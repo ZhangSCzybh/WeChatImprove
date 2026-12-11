@@ -65,7 +65,7 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
 
 @interface CSChatGroupSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIColorPickerViewControllerDelegate>
 @property (nonatomic, weak) UIAlertAction *fontSizeSaveAction;
-@property (nonatomic, weak) UIAlertAction *regionCornerSaveAction;
+@property (nonatomic, weak) UIAlertAction *regionValueSaveAction;
 
 @property (nonatomic, strong) NSArray<CSSettingSection *> *sections;
 @property (nonatomic, strong) NSMutableArray<WESessionTabItem *> *customTabs;
@@ -376,7 +376,14 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
         [[regionCornerPercent descriptionWithLocale:NSLocale.currentLocale] stringByAppendingString:@"%"] : @"跟随列表圆角";
     CSSettingItem *regionCornerItem = [CSSettingItem itemWithTitle:@"分组区域圆角比例"
         iconName:@"roundedrectangle" iconColor:UIColor.systemBlueColor detail:regionCornerDetail];
-    regionCornerItem.actionBlock = ^{ [weakSelf showRegionCornerPercentPicker]; };
+    regionCornerItem.actionBlock = ^{ [weakSelf showRegionValuePickerForInset:NO]; };
+
+    NSNumber *regionInset = CSGroupRegionHorizontalInset(defaults);
+    NSString *regionInsetDetail = regionInset ?
+        [[regionInset descriptionWithLocale:NSLocale.currentLocale] stringByAppendingString:@" pt"] : @"跟随列表边距";
+    CSSettingItem *regionInsetItem = [CSSettingItem itemWithTitle:@"分组区域左右边距"
+        iconName:@"arrow.left.and.right" iconColor:UIColor.systemBlueColor detail:regionInsetDetail];
+    regionInsetItem.actionBlock = ^{ [weakSelf showRegionValuePickerForInset:YES]; };
 
     CSSettingItem *indicatorAnimationItem = [CSSettingItem itemWithTitle:@"分组指示器切换动画"
         iconName:@"wand.and.stars" iconColor:[UIColor systemPurpleColor]
@@ -469,7 +476,7 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
     self.previewItem=[CSSettingItem itemWithTitle:@"样式预览" iconName:nil iconColor:nil detail:nil];
     CSSettingSection *previewSection=[CSSettingSection sectionWithHeader:@"样式预览" items:@[self.previewItem]];
     self.groupSection=[CSSettingSection sectionWithHeader:@"分组管理" items:groupItems];
-    self.appearanceSection=[CSSettingSection sectionWithHeader:@"标签与指示器" items:@[fontSizeItem,searchButtonItem,hideSearchIconItem,regionBackgroundColorItem,regionCornerItem,indicatorColorItem,selectedTextColorItem,indicatorAnimationItem]];
+    self.appearanceSection=[CSSettingSection sectionWithHeader:@"标签与指示器" items:@[fontSizeItem,searchButtonItem,hideSearchIconItem,regionBackgroundColorItem,regionCornerItem,regionInsetItem,indicatorColorItem,selectedTextColorItem,indicatorAnimationItem]];
     self.badgeSection=[CSSettingSection sectionWithHeader:@"角标显示" items:@[hideGroupBadgeItem,hideAllBadgeItem]];
     self.interactionSection=[CSSettingSection sectionWithHeader:@"切换与手势" items:@[hapticFeedbackItem,swipeGestureItem,pageTransitionItem,scrollSensitivityItem]];
     self.filterSection=[CSSettingSection sectionWithHeader:@"会话筛选" items:@[filterDuplicateItem]];
@@ -642,54 +649,61 @@ typedef NS_ENUM(NSInteger, CSGroupColorType) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (NSNumber *)parsedRegionCornerPercent:(NSString *)text {
+- (NSNumber *)parsedRegionValue:(NSString *)text forInset:(BOOL)editsInset {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSScanner *scanner = [NSScanner scannerWithString:trimmed ?: @""];
     scanner.locale = NSLocale.currentLocale;
     double value = 0;
     if (![scanner scanDouble:&value] || !scanner.isAtEnd) return nil;
-    NSNumber *percent = @(value);
-    return CSGroupValidRegionCornerPercent(percent) ? percent : nil;
+    NSNumber *number = @(value);
+    BOOL valid = editsInset ? CSGroupValidRegionHorizontalInset(number) : CSGroupValidRegionCornerPercent(number);
+    return valid ? number : nil;
 }
 
-- (void)regionCornerInputChanged:(UITextField *)field {
-    self.regionCornerSaveAction.enabled = [self parsedRegionCornerPercent:field.text] != nil;
+- (void)regionValueInputChanged:(UITextField *)field {
+    self.regionValueSaveAction.enabled = [self parsedRegionValue:field.text forInset:field.tag != 0] != nil;
 }
 
-- (void)saveRegionCornerPercent:(NSNumber *)percent {
+- (void)saveRegionValue:(NSNumber *)value forInset:(BOOL)editsInset {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if (percent) [defaults setObject:percent forKey:CSGroupRegionCornerPercentKey];
-    else [defaults removeObjectForKey:CSGroupRegionCornerPercentKey];
+    NSString *key = editsInset ? CSGroupRegionHorizontalInsetKey : CSGroupRegionCornerPercentKey;
+    if (value) [defaults setObject:value forKey:key];
+    else [defaults removeObjectForKey:key];
     [defaults synchronize];
     [self setupData];
     [self.tableView reloadData];
     [self reloadChatGroupSettings];
 }
 
-- (void)showRegionCornerPercentPicker {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"分组区域圆角比例"
-        message:@"输入 0–100。0% 为直角，100% 为最大圆角。"
-        preferredStyle:UIAlertControllerStyleAlert];
+- (void)showRegionValuePickerForInset:(BOOL)editsInset {
+    NSString *title = editsInset ? @"分组区域左右边距" : @"分组区域圆角比例";
+    NSString *range = editsInset ? [NSString stringWithFormat:@"0–%ld", (long)CSGroupRegionMaxHorizontalInset] : @"0–100";
+    NSString *message = editsInset ? [NSString stringWithFormat:@"输入每侧的边距，范围 %@ pt。0 pt 为全宽。", range] :
+        @"输入 0–100。0% 为直角，100% 为最大圆角。";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
-    NSNumber *current = CSGroupRegionCornerPercent(NSUserDefaults.standardUserDefaults);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSNumber *current = editsInset ? CSGroupRegionHorizontalInset(defaults) : CSGroupRegionCornerPercent(defaults);
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.keyboardType = UIKeyboardTypeDecimalPad;
         field.text = [current descriptionWithLocale:NSLocale.currentLocale];
-        field.placeholder = @"0–100";
-        field.accessibilityLabel = @"分组区域圆角比例";
-        [field addTarget:weakSelf action:@selector(regionCornerInputChanged:) forControlEvents:UIControlEventEditingChanged];
+        field.placeholder = range;
+        field.accessibilityLabel = title;
+        field.tag = editsInset;
+        [field addTarget:weakSelf action:@selector(regionValueInputChanged:) forControlEvents:UIControlEventEditingChanged];
     }];
     __weak UIAlertController *weakAlert = alert;
     UIAlertAction *save = [UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
         CSChatGroupSettingsViewController *self = weakSelf;
-        NSNumber *percent = [self parsedRegionCornerPercent:weakAlert.textFields.firstObject.text];
-        if (percent) [self saveRegionCornerPercent:percent];
+        NSNumber *value = [self parsedRegionValue:weakAlert.textFields.firstObject.text forInset:editsInset];
+        if (value) [self saveRegionValue:value forInset:editsInset];
     }];
     save.enabled = current != nil;
-    self.regionCornerSaveAction = save;
+    self.regionValueSaveAction = save;
     [alert addAction:save];
-    [alert addAction:[UIAlertAction actionWithTitle:@"跟随列表圆角" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [weakSelf saveRegionCornerPercent:nil];
+    NSString *followTitle = editsInset ? @"跟随列表边距" : @"跟随列表圆角";
+    [alert addAction:[UIAlertAction actionWithTitle:followTitle style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf saveRegionValue:nil forInset:editsInset];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

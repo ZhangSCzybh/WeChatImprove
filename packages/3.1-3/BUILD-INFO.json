@@ -1,0 +1,182 @@
+{
+  "version": "3.1-3",
+  "git_head": "f81b1a609af2fb9c7964bd3bbf883311b175fa6e",
+  "working_tree_changes_included": true,
+  "generated_at": "2026-12-11T05:25:13.793888+00:00",
+  "source_manifest_count": 610,
+  "source_manifest": "build-logs.zip:source-sha256.json",
+  "iphoneos_sdk": "27.2",
+  "toolchain": [
+    "Xcode 27.2",
+    "Build version 27B52"
+  ],
+  "theos_revision": "344ee5925df036dbd1312b783ad5a00d153c2445",
+  "device_runtime": "pending — paired iPhone unavailable",
+  "build_commands": {
+    "rootless": {
+      "command": [
+        "gmake",
+        "package",
+        "-j5",
+        "THEOS=/Users/zhangshichao/theos",
+        "SCHEME=rootless",
+        "_THEOS_LOCAL_DATA_DIR=/tmp/wechat-beta17.Zs6xJ1/build-rootless",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/tmp/wechat-beta17.Zs6xJ1/swift-rootless",
+        "THEOS_PACKAGE_DIR=/private/tmp/wechat-3.1-3-release.eYU7Fx/staged",
+        "PACKAGE_VERSION=3.1-3",
+        "PACKAGE_BUILDNAME=",
+        "DEBUG=0",
+        "FINALPACKAGE=1",
+        "KEEP_LOGOS_INTERMEDIATES=1"
+      ],
+      "exit": 0,
+      "seconds": 6.396,
+      "log": "build-rootless.log"
+    },
+    "rootful": {
+      "command": [
+        "gmake",
+        "package",
+        "-j5",
+        "THEOS=/Users/zhangshichao/theos",
+        "SCHEME=rootful",
+        "_THEOS_LOCAL_DATA_DIR=/tmp/wechat-beta17.Zs6xJ1/build-rootful",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/tmp/wechat-beta17.Zs6xJ1/swift-rootful",
+        "THEOS_PACKAGE_DIR=/private/tmp/wechat-3.1-3-release.eYU7Fx/staged",
+        "PACKAGE_VERSION=3.1-3",
+        "PACKAGE_BUILDNAME=",
+        "DEBUG=0",
+        "FINALPACKAGE=1",
+        "KEEP_LOGOS_INTERMEDIATES=1"
+      ],
+      "exit": 0,
+      "seconds": 6.354,
+      "log": "build-rootful.log"
+    }
+  },
+  "schemes": {
+    "rootless": {
+      "package": "com.wechat.improve_3.1-3_iphoneos-arm64.deb",
+      "package_architecture": "iphoneos-arm64",
+      "install_directory": "/var/jb/Library/MobileSubstrate/DynamicLibraries/",
+      "minos": "15.0",
+      "bundle_filter": "com.tencent.xin",
+      "dylib_and_dsym_uuids": {
+        "arm64": "C2215253-D945-310F-9BEC-AFB23DFA8C02",
+        "arm64e": "69ED438A-F949-3E0C-B251-81136E31118F"
+      }
+    },
+    "rootful": {
+      "package": "com.wechat.improve_3.1-3_iphoneos-arm.deb",
+      "package_architecture": "iphoneos-arm",
+      "install_directory": "/Library/MobileSubstrate/DynamicLibraries/",
+      "minos": "15.0",
+      "bundle_filter": "com.tencent.xin",
+      "dylib_and_dsym_uuids": {
+        "arm64": "6ED10BAD-64F9-307D-8B1D-65FC7097AAE6",
+        "arm64e": "9D8A3747-A80F-3FF3-8989-81DC905C967B"
+      }
+    }
+  },
+  "regressions": {
+    "formal_release_host_suites": {
+      "avatar-input-style": {
+        "command": "bash Tests/verify-avatar-input-style.sh",
+        "exit": 0,
+        "log": "avatar-input-style.log"
+      },
+      "backup-registry": {
+        "command": "bash Tests/verify-backup-registry.sh",
+        "exit": 0,
+        "log": "backup-registry.log"
+      },
+      "clown-menu": {
+        "command": "bash Tests/verify-clown-menu.sh",
+        "exit": 0,
+        "log": "clown-menu.log"
+      },
+      "friend-relationship-coordinator": {
+        "command": "bash Tests/verify-friend-relationship-coordinator.sh",
+        "exit": 0,
+        "log": "friend-relationship-coordinator.log"
+      },
+      "group-color-settings": {
+        "command": "bash Tests/verify-group-color-settings.sh",
+        "exit": 0,
+        "log": "group-color-settings.log"
+      },
+      "group-page-preferences": {
+        "command": "bash Tests/verify-group-page-preferences.sh",
+        "exit": 0,
+        "log": "group-page-preferences.log"
+      },
+      "hide-home-plus": {
+        "command": "bash Tests/verify-hide-home-plus.sh",
+        "exit": 0,
+        "log": "hide-home-plus.log"
+      },
+      "input-text-gesture-runtime": {
+        "command": "bash Tests/verify-input-text-gesture-runtime.sh",
+        "exit": 0,
+        "log": "input-text-gesture-runtime.log"
+      },
+      "message-actions-execution": {
+        "command": "bash Tests/verify-message-actions-execution.sh",
+        "exit": 0,
+        "log": "message-actions-execution.log"
+      },
+      "message-statistics-command": {
+        "command": "bash Tests/verify-message-statistics-command.sh",
+        "exit": 0,
+        "log": "message-statistics-command.log"
+      },
+      "message-statistics-incoming": {
+        "command": "bash Tests/verify-message-statistics-incoming.sh",
+        "exit": 0,
+        "log": "message-statistics-incoming.log"
+      },
+      "message-statistics-native-reader": {
+        "command": "bash Tests/verify-message-statistics-native-reader.sh",
+        "exit": 0,
+        "log": "message-statistics-native-reader.log"
+      },
+      "message-statistics-policy": {
+        "command": "bash Tests/verify-message-statistics-policy.sh",
+        "exit": 0,
+        "log": "message-statistics-policy.log"
+      },
+      "message-statistics-settings": {
+        "command": "bash Tests/verify-message-statistics-settings.sh",
+        "exit": 0,
+        "log": "message-statistics-settings.log"
+      },
+      "message-statistics-summary": {
+        "command": "bash Tests/verify-message-statistics-summary.sh",
+        "exit": 0,
+        "log": "message-statistics-summary.log"
+      },
+      "quick-panel-coordinator": {
+        "command": "bash Tests/verify-quick-panel-coordinator.sh",
+        "exit": 0,
+        "log": "quick-panel-coordinator.log"
+      },
+      "tabbar-settings-crash": {
+        "command": "bash Tests/verify-tabbar-settings-crash.sh",
+        "exit": 0,
+        "log": "tabbar-settings-crash.log"
+      },
+      "tabbar": {
+        "command": "bash Tests/verify-tabbar.sh",
+        "exit": 0,
+        "log": "tabbar.log"
+      }
+    },
+    "prior_same_feature_source_evidence": {
+      "version": "3.1-3-beta21",
+      "environment": "Mac Catalyst fixture with UIKit",
+      "checks": 856,
+      "closure_simulation": "Dismissal completion simulated in fixture",
+      "details": "../../packages/3.1-3-beta21/README.md"
+    }
+  }
+}

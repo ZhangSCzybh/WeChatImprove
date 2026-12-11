@@ -11,6 +11,7 @@ static NSString *const CSGroupSearchIconHiddenKey = @"com.wechat.enhance.chat_gr
 static NSString *const CSGroupRegionBackgroundColorKey = @"com.wechat.enhance.chat_group.region_background_color";
 static NSString *const CSGroupRegionBackgroundColorDarkKey = @"com.wechat.enhance.chat_group.region_background_color_dark";
 static NSString *const CSGroupRegionCornerPercentKey = @"com.wechat.enhance.chat_group.region_corner_percent";
+static NSString *const CSGroupRegionHorizontalInsetKey = @"com.wechat.enhance.chat_group.region_horizontal_inset";
 static NSString *const CSGroupPageTransitionEnabledKey = @"com.wechat.enhance.chat_group.page_transition_enabled";
 static NSString *const CSGroupIndicatorAnimationEnabledKey = @"com.wechat.enhance.chat_group.indicator_animation_enabled";
 // Use a new key: an abandoned release used indicator_animation_style for other motions.
@@ -23,17 +24,31 @@ typedef NS_ENUM(NSInteger, CSGroupIndicatorStyle) {
 static NSInteger const CSGroupDefaultTabFontSize = 18;
 static NSInteger const CSGroupMinTabFontSize = 12;
 static NSInteger const CSGroupMaxTabFontSize = 28;
+static NSInteger const CSGroupRegionMaxHorizontalInset = 30;
 
-NS_INLINE BOOL CSGroupValidRegionCornerPercent(id _Nullable value) {
+NS_INLINE BOOL CSGroupValidRegionNumber(id _Nullable value, double maximum) {
     if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
         return NO;
-    double percent = [value doubleValue];
-    return isfinite(percent) && percent >= 0 && percent <= 100;
+    double number = [value doubleValue];
+    return isfinite(number) && number >= 0 && number <= maximum;
+}
+
+NS_INLINE BOOL CSGroupValidRegionCornerPercent(id _Nullable value) {
+    return CSGroupValidRegionNumber(value, 100);
+}
+
+NS_INLINE BOOL CSGroupValidRegionHorizontalInset(id _Nullable value) {
+    return CSGroupValidRegionNumber(value, CSGroupRegionMaxHorizontalInset);
 }
 
 NS_INLINE NSNumber * _Nullable CSGroupRegionCornerPercent(NSUserDefaults *defaults) {
     id value = [defaults objectForKey:CSGroupRegionCornerPercentKey];
     return CSGroupValidRegionCornerPercent(value) ? value : nil;
+}
+
+NS_INLINE NSNumber * _Nullable CSGroupRegionHorizontalInset(NSUserDefaults *defaults) {
+    id value = [defaults objectForKey:CSGroupRegionHorizontalInsetKey];
+    return CSGroupValidRegionHorizontalInset(value) ? value : nil;
 }
 
 NS_INLINE NSInteger CSGroupTabFontSize(NSUserDefaults *defaults) {

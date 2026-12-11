@@ -330,12 +330,12 @@ static NSString *const kCACornerCurveContinuous=@"continuous";
 @property(nonatomic,copy) NSSet *allTouches;
 @end
 @implementation UIEvent @end
-@interface CSTabBarSystemGlass:UIView
+@interface WCLiquidGlassTabBarView:UIView
 @property(nonatomic) NSUInteger cancellations;
-- (void)invalidateInteraction;
+- (void)cancelInteraction;
 @end
-@implementation CSTabBarSystemGlass
-- (void)invalidateInteraction {self.cancellations++;}
+@implementation WCLiquidGlassTabBarView
+- (void)cancelInteraction {self.cancellations++;}
 @end
 static BOOL backupReady=YES,backupSuspended;
 static BOOL CSBackupIsReady(void){return backupReady;}
@@ -392,8 +392,9 @@ static void TestNativeSwipe(BOOL modern) {
     UIViewController *page=[UIViewController new];page.view.window=window;
     UINavigationController *navigation=[UINavigationController new];navigation.visibleViewController=page;navigation.viewControllers=@[page];page.navigationController=navigation;page.parentViewController=navigation;navigation.parentViewController=owner;
     if(modern)[(NewMainTabBarViewController *)owner setSelectedViewController:navigation];else[(MMTabBarController *)owner setSelectedViewController:navigation];
-    UIView *bar=[UIView new];bar.window=window;bar.nextResponder=owner;
-    CSTabBarSystemGlass *glass=[CSTabBarSystemGlass new];[bar addSubview:glass];UIView *lens=[UIView new];[glass addSubview:lens];
+    WCLiquidGlassTabBarView *glass=modern ? [WCLiquidGlassTabBarView new] : nil;
+    UIView *bar=glass ?: [UIView new];bar.window=window;bar.nextResponder=owner;
+    UIView *lens=[UIView new];[bar addSubview:lens];
     CSQuickPanelGestureBinding *binding=[[CSQuickPanelGestureBinding alloc]initWithView:bar chatController:nil];
     Check(CSQPVisibleController(owner)==page);Check([binding sourceController]==page);
     UITouch *touch=Touch(40,20);UIEvent *event=[UIEvent new];
@@ -406,19 +407,19 @@ static void TestNativeSwipe(BOOL modern) {
     UIPanGestureRecognizer *nativePan=[UIPanGestureRecognizer new];[lens addGestureRecognizer:nativePan];
     UIPanGestureRecognizer *legacyPan=[UIPanGestureRecognizer new];[bar addGestureRecognizer:legacyPan];
     UIView *unrelated=[UIView new];UIPanGestureRecognizer *unrelatedPan=[UIPanGestureRecognizer new];[unrelated addGestureRecognizer:unrelatedPan];
-    Check([binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:nativePrivate]);
-    Check([binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:nativePan]);
-    Check(![binding gestureRecognizer:binding.recognizer shouldBeRequiredToFailByGestureRecognizer:nativePan]);
-    Check([binding gestureRecognizer:binding.recognizer shouldBeRequiredToFailByGestureRecognizer:legacyPan]);
-    Check(![binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:legacyPan]);
+    Check([binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:nativePrivate]==modern);
+    Check([binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:nativePan]==modern);
+    Check([binding gestureRecognizer:binding.recognizer shouldBeRequiredToFailByGestureRecognizer:nativePan]==!modern);
+    Check([binding gestureRecognizer:binding.recognizer shouldBeRequiredToFailByGestureRecognizer:legacyPan]==!modern);
+    Check([binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:legacyPan]==modern);
     Check(![binding gestureRecognizer:binding.recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:unrelatedPan]);
     // Taps, downward movement and horizontal lens dragging retain native tracking.
     Begin(binding.recognizer,touch,event);[binding.recognizer touchesEnded:event.allTouches withEvent:event];Check(coordinator.showCalls==0 && glass.cancellations==0);
     Begin(binding.recognizer,touch,event);Move(binding.recognizer,touch,event,70,20);Check(binding.recognizer.state==UIGestureRecognizerStateFailed && coordinator.showCalls==0 && glass.cancellations==0);
     touch.point=CGPointMake(40,20);Begin(binding.recognizer,touch,event);Move(binding.recognizer,touch,event,40,32);Check(binding.recognizer.state==UIGestureRecognizerStateFailed && coordinator.showCalls==0);
     touch.point=CGPointMake(40,20);Begin(binding.recognizer,touch,event);Move(binding.recognizer,touch,event,42,-27);Check(binding.recognizer.state==UIGestureRecognizerStatePossible && coordinator.showCalls==0 && glass.cancellations==0);
-    Move(binding.recognizer,touch,event,42,-28);Check(binding.recognizer.state==UIGestureRecognizerStateRecognized && coordinator.showCalls==1 && coordinator.shownSource==page && coordinator.shownFromHomeBar && glass.cancellations==1);
-    Move(binding.recognizer,touch,event,42,-80);Check(coordinator.showCalls==1 && glass.cancellations==1);
+    Move(binding.recognizer,touch,event,42,-28);Check(binding.recognizer.state==UIGestureRecognizerStateRecognized && coordinator.showCalls==1 && coordinator.shownSource==page && coordinator.shownFromHomeBar && glass.cancellations==modern);
+    Move(binding.recognizer,touch,event,42,-80);Check(coordinator.showCalls==1 && glass.cancellations==modern);
     // Multiple fingers, cancellation, inactive scenes and suspended accounts do not open.
     touch.point=CGPointMake(40,20);Begin(binding.recognizer,touch,event);[binding.recognizer touchesCancelled:event.allTouches withEvent:event];Check(binding.recognizer.state==UIGestureRecognizerStateFailed && coordinator.showCalls==1);
     [binding.recognizer reset];event.allTouches=[NSSet setWithObjects:touch,Touch(60,20),nil];[binding.recognizer touchesBegan:event.allTouches withEvent:event];Check(binding.recognizer.state==UIGestureRecognizerStateFailed);

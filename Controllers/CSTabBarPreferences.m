@@ -42,12 +42,9 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
     p.structure=isfinite(structureValue) && structureValue>=CSTabBarStructureClassic &&
         structureValue<=CSTabBarStructureCentered && floor(structureValue)==structureValue ?
         (CSTabBarStructure)structureValue : CSTabBarStructureClassic;
-    id material=[d objectForKey:kTabBarMaterialKey];
-    double materialValue=[material isKindOfClass:NSNumber.class] &&
-        CFGetTypeID((__bridge CFTypeRef)material)!=CFBooleanGetTypeID() ? [material doubleValue] : 0;
-    p.material=isfinite(materialValue) && materialValue>=CSTabBarMaterialStandard &&
-        materialValue<=CSTabBarMaterialLiquidGlass && floor(materialValue)==materialValue ?
-        (CSTabBarMaterial)materialValue : CSTabBarMaterialStandard;
+    // Old backups may contain a glass preference. The active WeChat tab bar
+    // determines native glass now, independently of that stored value.
+    p.material=CSTabBarMaterialStandard;
     id functionAction=[d objectForKey:kTabBarFunctionActionKey];
     p.functionAction=[functionAction isKindOfClass:NSString.class] &&
         [CSQuickPanelPreferences.allActionIdentifiers containsObject:functionAction] ? functionAction : @"scan";

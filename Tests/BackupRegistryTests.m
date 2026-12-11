@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "CSBackupRegistry.h"
+#import "CSUICleanPreferences.h"
 #include <math.h>
 static NSUInteger assertions;
 #define CHECK(condition) do { assertions++; if (!(condition)) { NSLog(@"FAIL line %d: %s", __LINE__, #condition); exit(1); } } while (0)
@@ -13,6 +14,9 @@ int main(void) { @autoreleasepool {
     CHECK(Entry(@"GameCheat_Enabled") != nil);
     CHECK(Entry(@"WCTimeLineMessageTailText") != nil);
     CHECK(Entry(@"kReceiveTransferAutoEnableKey") != nil);
+    NSDictionary *hideHomePlus=Entry(CSHideHomePlusEnabledKey);
+    CHECK([hideHomePlus[@"module"] isEqual:@"ui"] && [hideHomePlus[@"scope"] isEqual:@"global"]);
+    CHECK(Valid(@YES,hideHomePlus) && Valid(@NO,hideHomePlus) && !Valid(@2,hideHomePlus));
     NSDictionary *groupPageTransition=Entry(@"com.wechat.enhance.chat_group.page_transition_enabled");
     CHECK([groupPageTransition[@"module"] isEqual:@"groups"] && [groupPageTransition[@"scope"] isEqual:@"global"] && [groupPageTransition[@"type"] isEqual:@"bool"]);
     CHECK(Valid(@YES,groupPageTransition) && Valid(@NO,groupPageTransition));
@@ -28,6 +32,10 @@ int main(void) { @autoreleasepool {
     CHECK(Valid(@0,regionCorner) && Valid(@42.5,regionCorner) && Valid(@100,regionCorner));
     CHECK(!Valid(@YES,regionCorner) && !Valid(@NO,regionCorner) && !Valid(@"50",regionCorner));
     CHECK(!Valid(@(-0.01),regionCorner) && !Valid(@100.01,regionCorner) && !Valid(@(NAN),regionCorner));
+    NSDictionary *regionInset=Entry(@"com.wechat.enhance.chat_group.region_horizontal_inset");
+    CHECK([regionInset[@"module"] isEqual:@"groups"] && [regionInset[@"scope"] isEqual:@"global"]);
+    CHECK(Valid(@0,regionInset) && Valid(@15.5,regionInset) && Valid(@30,regionInset));
+    CHECK(!Valid(@NO,regionInset) && !Valid(@(-0.01),regionInset) && !Valid(@30.01,regionInset));
     NSDictionary *homeIndex=Entry(@"com.wechat.enhance.home_theme.index"),*homeRGB=Entry(@"com.wechat.enhance.home_theme.custom_rgb");
     CHECK([homeIndex[@"module"] isEqual:@"home_theme"] && [homeIndex[@"scope"] isEqual:@"global"]);
     CHECK([CSBackupRegistry.moduleTitles[@"home_theme"] isEqual:@"首页调色"]);

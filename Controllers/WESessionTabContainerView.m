@@ -329,8 +329,9 @@ static UIImage *CSGroupSearchIcon(void) {
 
 - (void)layoutRegionBackground {
     CSListCornerSnapshot *configuration = CSListCornerConfiguration.sharedConfiguration.snapshot;
-    NSNumber *cornerPercent = CSGroupRegionCornerPercent(NSUserDefaults.standardUserDefaults);
-    CSListApplyGroupRegionBackground(self.regionBackground, self.bounds, configuration, cornerPercent, self.regionBackgroundColor);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    CSListApplyGroupRegionBackground(self.regionBackground, self.bounds, configuration,
+        CSGroupRegionCornerPercent(defaults), CSGroupRegionHorizontalInset(defaults), self.regionBackgroundColor);
 }
 
 - (UIButton *)searchActionButton {

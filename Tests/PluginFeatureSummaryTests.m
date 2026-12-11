@@ -129,23 +129,19 @@ int main(void) { @autoreleasepool {
                                          @"com.wechat.enhance.inputText.gesture.enabled":@YES}};
     Check(Count(States(dedup, @{}, 11, YES))==3, @"independent children collapse to one homepage module");
     Check(Count(States(@{@"standard":@{@"com.wechat.enhance.voice_playback.progress_enabled":@YES}}, @{}, 11, YES))==1, @"voice progress is independently enabled without forwarding");
-    Check(Count(States(@{@"standard":@{@"com.wechat.enhance.inputText.border.enabled":@YES}}, @{}, 11, YES))==1, @"input border independently enables its module");
-    Check(Count(States(@{@"standard":@{@"com.wechat.enhance.inputText.liquidGlass.enabled":@YES}}, @{}, 11, YES))==1,
-          @"input liquid glass independently enables the input module");
-    NSString *widthKey=@"com.wechat.enhance.inputText.dimensions.widthPercent";
-    NSString *heightKey=@"com.wechat.enhance.inputText.dimensions.baseHeight";
-    Check(Count(States(@{@"standard":@{widthKey:@75}}, @{}, 11, YES))==1, @"input width independently enables the input module");
-    Check(Count(States(@{@"standard":@{heightKey:@48}}, @{}, 11, YES))==1, @"input height independently enables the input module");
-    Check(Count(States(@{@"standard":@{widthKey:@75,heightKey:@48}}, @{}, 11, YES))==1, @"input dimensions count as one module");
-    Check(Count(States(@{@"standard":@{widthKey:@101,heightKey:@29}}, @{}, 11, YES))==0, @"invalid dimensions do not enable the module");
-    NSMutableDictionary *iconSizes=[NSMutableDictionary dictionary];
-    for (NSString *suffix in @[@"modeSize", @"microphoneSize", @"emojiSize", @"attachmentSize"]) {
-        NSString *key=[@"com.wechat.enhance.inputText.icons." stringByAppendingString:suffix];
-        Check(Count(States(@{@"standard":@{key:@26}}, @{}, 11, YES))==1, @"each custom input icon size enables the input module");
-        Check(Count(States(@{@"standard":@{key:@15}}, @{}, 11, YES))==0, @"invalid input icon sizes do not enable the module");
-        iconSizes[key]=@26;
-    }
-    Check(Count(States(@{@"standard":iconSizes}, @{}, 11, YES))==1, @"customizing all four input icons counts as one module");
+    NSDictionary *retiredInputAppearance=@{
+        @"com.wechat.enhance.inputText.roundedCorners":@YES,
+        @"com.wechat.enhance.inputText.border.enabled":@YES,
+        @"com.wechat.enhance.inputText.liquidGlass.enabled":@YES,
+        @"com.wechat.enhance.inputText.dimensions.widthPercent":@75,
+        @"com.wechat.enhance.inputText.dimensions.baseHeight":@48,
+        @"com.wechat.enhance.inputText.icons.modeSize":@26,
+        @"com.wechat.enhance.inputText.icons.microphoneSize":@26,
+        @"com.wechat.enhance.inputText.icons.emojiSize":@26,
+        @"com.wechat.enhance.inputText.icons.attachmentSize":@26
+    };
+    Check(Count(States(@{@"standard":retiredInputAppearance}, @{}, 11, YES))==0,
+          @"retired input appearance preferences do not enable the input module");
     NSString *voiceTextKey=@"com.wechat.enhance.inputText.voicePlaceholder";
     Check(Count(States(@{@"standard":@{voiceTextKey:@"按住录音"}}, @{}, 11, YES))==1, @"voice placeholder independently enables the input module");
     Check(Count(States(@{@"standard":@{voiceTextKey:@" \n "}}, @{}, 11, YES))==0, @"voice placeholder containing only whitespace uses the native default");

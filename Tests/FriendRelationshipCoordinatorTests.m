@@ -316,6 +316,67 @@ static void CheckSelectedContactDeletion(NSUserDefaults *defaults) {
     [coordinator clear];
 }
 
+static void CheckRemovedResultExclusion(NSUserDefaults *defaults) {
+    Reset();
+    NSDictionary *removed = @{@"status":@(CSFriendRelationshipStatusRemovedOrBlocked), @"detail":@"removed"};
+    NSDictionary *abnormal = @{@"status":@(CSFriendRelationshipStatusAccountAbnormal), @"detail":@"abnormal"};
+    [defaults setObject:@{@"schema":@1, @"account":fixtureAccount,
+        @"targets":@[@"alice", @"bob", @"carol", @"dave"],
+        @"results":@{@"alice":removed, @"bob":removed, @"carol":abnormal, @"dave":abnormal}} forKey:StateKey()];
+    CSFriendRelationshipCoordinator *coordinator = NewCoordinator(defaults);
+    Check([[coordinator visibleResultForContact:@"alice"] isEqual:removed] &&
+          [[coordinator visibleResultForContact:@"carol"] isEqual:abnormal], @"saved results start visible");
+    Check(![coordinator removeResultForContact:@"alice" category:CSFriendRelationshipStatusAccountAbnormal
+        account:fixtureAccount epoch:fixtureEpoch], @"remove rejects a category mismatch");
+    Check(![coordinator removeResultForContact:@"alice" category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:@"other-account" epoch:fixtureEpoch] &&
+          ![coordinator removeResultForContact:@"alice" category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch - 1], @"remove rejects a foreign account or stale epoch");
+    Check([coordinator removeResultForContact:@"alice" category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch] &&
+          [coordinator removeResultForContact:@"carol" category:CSFriendRelationshipStatusAccountAbnormal
+        account:fixtureAccount epoch:fixtureEpoch], @"both result categories allow removal");
+    CSFriendRelationshipProgressSnapshot *progress = [coordinator progressSnapshot];
+    Check([progress.categoryCounts isEqual:@[@0, @1, @1, @0]] && progress.completedCount == 4 && progress.totalCount == 4,
+          @"removing a row updates category counts while preserving detection progress");
+    Check(deletionAttempts.count == 0 && [coordinator isEligibleContactName:@"alice"] && [coordinator isEligibleContactName:@"carol"],
+          @"row removal leaves the contacts in the address book");
+
+    coordinator = NewCoordinator(defaults);
+    Check(![coordinator visibleResultForContact:@"alice"] && ![coordinator visibleResultForContact:@"carol"] &&
+          [coordinator visibleResultForContact:@"bob"] && [coordinator visibleResultForContact:@"dave"],
+          @"reload preserves removals and the remaining category rows");
+    __block BOOL finished = NO;
+    [coordinator deleteContacts:@[@"alice", @"bob", @"carol", @"dave"] category:CSFriendRelationshipStatusRemovedOrBlocked
+        account:fixtureAccount epoch:fixtureEpoch completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 3 && failure == nil, @"result deletion skips removed and other-category rows");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"bob"]], @"only the remaining matching row reaches native deletion");
+
+    finished = NO;
+    [coordinator deleteSelectedContacts:@[@"alice"] account:fixtureAccount epoch:fixtureEpoch
+        completion:^(NSUInteger count, NSUInteger remaining, NSError *failure) {
+            Check(count == 1 && remaining == 0 && failure == nil, @"explicit picker selection can delete a removed result contact");
+            finished = YES;
+        }];
+    WaitForBatchDeletion(^BOOL{ return finished; });
+    Check([deletionAttempts isEqual:@[@"bob", @"alice"]], @"explicit native deletion targets the selected contact only");
+
+    Check([coordinator removeResultForContact:@"dave" category:CSFriendRelationshipStatusAccountAbnormal
+        account:fixtureAccount epoch:fixtureEpoch], @"the last visible abnormal result can be removed");
+    progress = [coordinator progressSnapshot];
+    Check([progress.categoryCounts isEqual:@[@0, @0, @0, @0]] && progress.hasRecheckableResults,
+          @"recheck remains available after all abnormal results are removed from view");
+    NSError *error = nil;
+    Check([coordinator recheck:&error], @"recheck accepts removed results");
+    SendNext(coordinator);
+    Reply(0, @{@"retcode":@268502017});
+    Check([coordinator visibleResultForContact:@"carol"] != nil, @"a new reply appears after explicit recheck");
+    [coordinator clear];
+}
+
 int main(void) { @autoreleasepool {
     NSString *suite=[@"com.wechat.improve.fixture.friend-check." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:suite];
@@ -478,6 +539,7 @@ int main(void) { @autoreleasepool {
     CheckBatchDeletion(defaults);
     CheckAccountAbnormalBatchDeletion(defaults);
     CheckSelectedContactDeletion(defaults);
+    CheckRemovedResultExclusion(defaults);
     [defaults removePersistentDomainForName:suite];
     fprintf(stdout, "Friend relationship coordinator: %lu checks passed; fake services only.\n", (unsigned long)checks);
     return 0;

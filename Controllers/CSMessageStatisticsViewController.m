@@ -501,6 +501,7 @@ typedef NS_ENUM(NSInteger, CSMessageStatisticsSettingsSection) {
         [CSSettingItem itemWithTitle:@"/zybh xxtj d1" iconName:nil iconColor:nil detail:@"今天"],
         [CSSettingItem itemWithTitle:@"/zybh xxtj d2" iconName:nil iconColor:nil detail:@"昨天"],
         [CSSettingItem itemWithTitle:@"/zybh xxtj d3" iconName:nil iconColor:nil detail:@"近一周"],
+        [CSSettingItem itemWithTitle:@"/zybh xxtj d4" iconName:nil iconColor:nil detail:@"近 30 天"],
         [CSSettingItem itemWithTitle:@"/zybh xxtj N" iconName:nil iconColor:nil detail:@"近N天"],
         [CSSettingItem itemWithTitle:@"/zybh aifx" iconName:nil iconColor:nil detail:@"总结今天"],
         [CSSettingItem itemWithTitle:@"/zybh aifx N" iconName:nil iconColor:nil detail:@"总结近N天"],
@@ -591,7 +592,7 @@ typedef NS_ENUM(NSInteger, CSMessageStatisticsSettingsSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == CSMessageStatisticsSettingsSectionCommands)
-        return @"在单聊或群聊中发送指令，结果发回原会话。将 N 替换为天数，含今天。";
+        return @"在单聊或群聊中长按输入框旁的加号 1 秒，选择指令并预览结果，再发送或复制。也可直接发送指令。N 为天数，含今天。";
     return section == CSMessageStatisticsSettingsSectionAI
         ? @"启用后请选择模型。聊天正文会发送至所选模型服务，最多 100,000 字。\n在「设置 → 其他设置 → 模型连接配置」管理模型连接。" : nil;
 }

@@ -1,6 +1,7 @@
 #import "CSMessageStatisticsCoordinator.h"
 #import "CSMessageStatisticsNativeReader.h"
 #import "CSMessageStatisticsSettings.h"
+#import "CSMessageStatisticsShortcuts.h"
 #import "CSMessageStatisticsSummary.h"
 #import "CSMessageStatisticsTranscript.h"
 #import "CSAICredentialStore.h"
@@ -10,6 +11,7 @@
 #import "CSBackupBootstrap.h"
 #import "CSCloseFriendBridge.h"
 #import "CSSettingsPresentation.h"
+#import "CSSettingTableViewCell.h"
 #import <math.h>
 
 static BOOL CSStatisticsForeground(void) {
@@ -17,16 +19,23 @@ static BOOL CSStatisticsForeground(void) {
     return application.applicationState==UIApplicationStateActive && application.protectedDataAvailable;
 }
 
-static BOOL CSStatisticsComposerMatchesConversation(UIViewController *source, NSString *conversation) {
-    if (!source.viewIfLoaded.window || !conversation.length) return NO;
+static NSString *CSStatisticsComposerConversation(UIViewController *source) {
+    if (!source.viewIfLoaded.window) return nil;
     @try {
-        if (![conversation isEqual:CSMessageNativeObject(source,@"getCurrentChatName")]) return NO;
+        NSString *conversation=CSMessageNativeObject(source,@"getCurrentChatName");
+        if (![conversation isKindOfClass:NSString.class] || !conversation.length) return nil;
         id contact=CSMessageNativeObject(source,@"GetContact");
         id contactName=CSMessageNativeObject(contact,@"m_nsUsrName");
-        return ![contactName isKindOfClass:NSString.class] || ![contactName length] || [conversation isEqual:contactName];
+        if ([contactName isKindOfClass:NSString.class] && [contactName length] && ![conversation isEqual:contactName]) return nil;
+        return [conversation copy];
     } @catch (__unused NSException *exception) {
-        return NO;
+        return nil;
     }
+}
+
+static BOOL CSStatisticsShortcutMatchesConversation(UIViewController *source, NSString *conversation) {
+    return (!source.navigationController || source.navigationController.topViewController==source) &&
+        [conversation isEqual:CSStatisticsComposerConversation(source)];
 }
 
 static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
@@ -38,6 +47,9 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
 
 @interface CSMessageStatisticsJob : NSObject
 @property(nonatomic, weak) UIViewController *source;
+@property(nonatomic, weak) UIViewController *preview;
+@property(nonatomic, weak) UIViewController *progress;
+@property(nonatomic) BOOL previewsResult;
 @property(nonatomic, copy) NSString *account, *conversation, *requester;
 @property(nonatomic, copy) BOOL (^keywordAuthorization)(void);
 @property(nonatomic) NSUInteger epoch, revision;
@@ -66,8 +78,9 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
 @property(nonatomic, strong) dispatch_queue_t aggregationQueue;
 @property(nonatomic, strong) CSAIClient *aiClient;
 + (instancetype)shared;
+- (BOOL)prepareShortcutsFromSource:(UIViewController *)source anchor:(UIView *)anchor;
 - (BOOL)startForConversation:(NSString *)conversation preset:(CSMessageStatisticsPreset)preset customDays:(NSUInteger)customDays
-                   source:(UIViewController *)source analyze:(BOOL)analyze expectedAccount:(NSString *)expectedAccount
+                   source:(UIViewController *)source analyze:(BOOL)analyze previewsResult:(BOOL)previewsResult expectedAccount:(NSString *)expectedAccount
                 requester:(NSString *)requester epoch:(NSUInteger)epoch keywordAuthorization:(BOOL (^)(void))keywordAuthorization;
 @end
 
@@ -137,6 +150,43 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
     return privacy;
 }
 
+- (CSCloseFriendSnapshot *)shortcutPrivacyForSource:(UIViewController *)source conversation:(NSString *)conversation
+                                            account:(NSString *)account epoch:(NSUInteger)epoch {
+    if (!CSStatisticsShortcutMatchesConversation(source,conversation)) return nil;
+    CSCloseFriendSnapshot *privacy=[self privacyForAccount:account epoch:epoch];
+    return [privacy hidesUserName:conversation surface:CSCloseFriendSurfaceMessageStatistics] ? nil : privacy;
+}
+
+- (BOOL)prepareShortcutsFromSource:(UIViewController *)source anchor:(UIView *)anchor {
+    if (!CSSettingsCanPresentFrom(source) || !CSStatisticsForeground() || !CSBackupIsReady() || CSBackupAccountIsSuspended()) return NO;
+    NSUInteger epoch=CSBackupAccountEpoch();
+    NSString *account=[[self.environment currentAccountID] copy];
+    BOOL statisticsEnabled=CSMessageStatisticsIsEnabled();
+    BOOL aiEnabled=CSMessageStatisticsAIIsEnabled(account);
+    if (!statisticsEnabled && !aiEnabled) return NO;
+    NSString *conversation=CSStatisticsComposerConversation(source);
+    if (!conversation) return NO;
+    CSCloseFriendSnapshot *privacy=[self privacyForAccount:account epoch:epoch];
+    if (!privacy || [privacy hidesUserName:conversation surface:CSCloseFriendSurfaceMessageStatistics]) return NO;
+    if (!anchor) return YES;
+    if (anchor.window!=source.viewIfLoaded.window) return NO;
+
+    NSUInteger revision=privacy.revision;
+    __weak UIViewController *weakSource=source;
+    BOOL (^isCurrent)(void)=^BOOL {
+        CSCloseFriendSnapshot *current=[self shortcutPrivacyForSource:weakSource conversation:conversation account:account epoch:epoch];
+        return current && current.revision==revision && [account isEqual:[self.environment currentAccountID]];
+    };
+    CSMessageStatisticsChooseShortcut(source,anchor,statisticsEnabled,aiEnabled,isCurrent,
+        ^(CSMessageStatisticsPreset preset,NSUInteger days,BOOL analyze) {
+            UIViewController *currentSource=weakSource;
+            if (!isCurrent() || !CSSettingsCanPresentFrom(currentSource)) return;
+            [self startForConversation:conversation preset:preset customDays:days source:currentSource analyze:analyze
+                previewsResult:YES expectedAccount:account requester:nil epoch:epoch keywordAuthorization:nil];
+        });
+    return YES;
+}
+
 - (BOOL)isAIConfigurationCurrentForJob:(CSMessageStatisticsJob *)job {
     CSAIReplyManager *manager=CSAIReplyManager.sharedManager;
     NSString *selection=CSMessageStatisticsAIConnectionIdentifier(job.account);
@@ -151,8 +201,9 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
 
 - (CSCloseFriendSnapshot *)currentPolicyForJob:(CSMessageStatisticsJob *)job {
     if (self.jobs[job.conversation]!=job) return nil;
+    if (job.previewsResult && !CSStatisticsShortcutMatchesConversation(job.source,job.conversation)) return nil;
     if (job.aiConfiguration) {
-        if ((!job.requester && !CSStatisticsComposerMatchesConversation(job.source,job.conversation)) ||
+        if ((!job.previewsResult && !job.requester && ![job.conversation isEqual:CSStatisticsComposerConversation(job.source)]) ||
             ![self isAIConfigurationCurrentForJob:job]) return nil;
     } else if (!CSMessageStatisticsIsEnabled()) return nil;
     if (job.keywordAuthorization && !job.keywordAuthorization()) return nil;
@@ -166,6 +217,22 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
     return privacy;
 }
 
+- (void)dismissProgressForJob:(CSMessageStatisticsJob *)job completion:(dispatch_block_t)completion {
+    UIViewController *progress=job.progress;
+    job.progress=nil;
+    dispatch_block_t dismiss=^{
+        if (progress.presentingViewController && !progress.isBeingDismissed) {
+            [progress dismissViewControllerAnimated:YES completion:completion];
+        } else if (completion) {
+            completion();
+        }
+    };
+    // Account or app changes can invalidate a popup during its transition.
+    if ((progress.isBeingPresented || progress.isBeingDismissed) && [progress.transitionCoordinator animateAlongsideTransition:nil
+        completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) { dismiss(); }]) return;
+    dismiss();
+}
+
 - (void)finishJob:(CSMessageStatisticsJob *)job {
     if (self.jobs[job.conversation]==job) [self.jobs removeObjectForKey:job.conversation];
     id<CSAICancellable> operation=job.aiOperation;
@@ -173,26 +240,32 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
     job.transcript=nil;
     job.transcriptServerIDs=nil;
     [operation cancel];
+    [self dismissProgressForJob:job completion:nil];
+    UIViewController *preview=job.preview;
+    job.preview=nil;
+    if (preview.presentingViewController && !preview.isBeingDismissed) [preview dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)failJob:(CSMessageStatisticsJob *)job message:(NSString *)message {
-    BOOL current=[self currentPolicyForJob:job]!=nil;
-    [self finishJob:job];
-    if (current) CSStatisticsFeedback(job.source,message);
+    [self dismissProgressForJob:job completion:^{
+        BOOL current=[self currentPolicyForJob:job]!=nil;
+        [self finishJob:job];
+        if (current) CSStatisticsFeedback(job.source,message);
+    }];
 }
 
 - (BOOL)startForConversation:(NSString *)conversation preset:(CSMessageStatisticsPreset)preset customDays:(NSUInteger)customDays
-                   source:(UIViewController *)source analyze:(BOOL)analyze expectedAccount:(NSString *)expectedAccount
+                   source:(UIViewController *)source analyze:(BOOL)analyze previewsResult:(BOOL)previewsResult expectedAccount:(NSString *)expectedAccount
                 requester:(NSString *)requester epoch:(NSUInteger)epoch keywordAuthorization:(BOOL (^)(void))keywordAuthorization {
     if ((!analyze && !CSMessageStatisticsIsEnabled()) || !CSStatisticsForeground() || preset>CSMessageStatisticsPresetCustomDays) return NO;
     if (!conversation.length) {
         CSStatisticsFeedback(source,@"无法确认当前会话，统计没有开始。");
         return NO;
     }
-    if (analyze && !requester && !CSStatisticsComposerMatchesConversation(source,conversation)) return NO;
+    if ((analyze || previewsResult) && !requester && ![conversation isEqual:CSStatisticsComposerConversation(source)]) return NO;
     NSString *account=[self.environment currentAccountID];
+    if (expectedAccount && ![account isEqualToString:expectedAccount]) return NO;
     if (requester) {
-        if (![account isEqualToString:expectedAccount]) return NO;
         if (keywordAuthorization) {
             if (!keywordAuthorization()) return NO;
         } else if ([requester isEqualToString:account] || !CSMessageStatisticsIncomingAllows(account,conversation,requester,analyze)) return NO;
@@ -221,6 +294,7 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
     }
     CSMessageStatisticsJob *job=[CSMessageStatisticsJob new];
     job.source=source;
+    job.previewsResult=previewsResult;
     job.account=account;
     job.conversation=conversation;
     job.requester=requester;
@@ -257,7 +331,22 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
     CSMessageStatisticsJob *previous=self.jobs[conversation];
     if (previous) [self finishJob:previous];
     self.jobs[conversation]=job;
-    [self readPageForJob:job];
+    if (analyze && previewsResult) {
+        __weak CSMessageStatisticsJob *weakJob=job;
+        job.progress=CSMessageStatisticsShowShortcutProgress(source,^{
+            CSMessageStatisticsJob *activeJob=weakJob;
+            if (activeJob) [self readPageForJob:activeJob];
+        },^{
+            CSMessageStatisticsJob *cancelledJob=weakJob;
+            if (cancelledJob) [self finishJob:cancelledJob];
+        });
+        if (!job.progress) {
+            [self finishJob:job];
+            return NO;
+        }
+    } else {
+        [self readPageForJob:job];
+    }
     return YES;
 }
 
@@ -350,7 +439,7 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
             return [self displayNameForUser:senderID job:job];
         });
     if (job.aiConfiguration) [self analyzeSummary:summary job:job];
-    else [self sendText:summary forJob:job];
+    else [self deliverText:summary forJob:job];
 }
 
 - (void)analyzeSummary:(NSString *)summary job:(CSMessageStatisticsJob *)job {
@@ -396,9 +485,45 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
             }
             NSString *label=@"AI 总结\n";
             NSString *output=text.length<=4000-label.length ? [label stringByAppendingString:text] : text;
-            [self sendText:output forJob:completedJob];
+            [self deliverText:output forJob:completedJob];
         }];
     });
+}
+
+- (void)deliverText:(NSString *)text forJob:(CSMessageStatisticsJob *)job {
+    if (!job.previewsResult) {
+        [self sendText:text forJob:job];
+        return;
+    }
+    if (job.progress) {
+        [self dismissProgressForJob:job completion:^{ [self deliverText:text forJob:job]; }];
+        return;
+    }
+    UIViewController *source=job.source;
+    if (![self currentPolicyForJob:job] || !CSSettingsCanPresentFrom(source)) {
+        [self finishJob:job];
+        return;
+    }
+    __weak CSMessageStatisticsJob *weakJob=job;
+    job.preview=CSMessageStatisticsShowShortcutResult(source,text,job.aiConfiguration!=nil,
+        ^(CSMessageStatisticsShortcutResultAction action) {
+            CSMessageStatisticsJob *activeJob=weakJob;
+            if (!activeJob) return;
+            activeJob.preview=nil;
+            if (action==CSMessageStatisticsShortcutResultActionSend) {
+                [self sendText:text forJob:activeJob];
+                return;
+            }
+            if (action==CSMessageStatisticsShortcutResultActionCopy) {
+                CSBackupPerformAtAccountEpoch(activeJob.epoch,^{
+                    if (![self currentPolicyForJob:activeJob]) return;
+                    UIPasteboard.generalPasteboard.string=text;
+                    if (CSSettingsCanPresentFrom(activeJob.source)) [CSUIHelper showCopySuccessToast:activeJob.source];
+                });
+            }
+            [self finishJob:activeJob];
+        });
+    if (!job.preview) [self finishJob:job];
 }
 
 - (void)sendText:(NSString *)summary forJob:(CSMessageStatisticsJob *)job {
@@ -424,6 +549,14 @@ static void CSStatisticsFeedback(UIViewController *source, NSString *message) {
 }
 @end
 
+BOOL CSMessageStatisticsCanPresentShortcuts(UIViewController *source) {
+    return [CSMessageStatisticsCoordinator.shared prepareShortcutsFromSource:source anchor:nil];
+}
+
+void CSMessageStatisticsPresentShortcuts(UIViewController *source, UIView *anchor) {
+    [CSMessageStatisticsCoordinator.shared prepareShortcutsFromSource:source anchor:anchor];
+}
+
 void CSMessageStatisticsRunCommand(NSString *conversation, CSMessageStatisticsPreset preset, NSUInteger customDays, UIViewController *source) {
     if (!NSThread.isMainThread) return;
     NSUInteger epoch=CSBackupAccountEpoch();
@@ -433,7 +566,7 @@ void CSMessageStatisticsRunCommand(NSString *conversation, CSMessageStatisticsPr
     dispatch_async(dispatch_get_main_queue(),^{
         if (epoch!=CSBackupAccountEpoch() || CSBackupAccountIsSuspended()) return;
         [CSMessageStatisticsCoordinator.shared startForConversation:target preset:preset customDays:customDays
-            source:sourcePage analyze:NO expectedAccount:nil requester:nil epoch:epoch keywordAuthorization:nil];
+            source:sourcePage analyze:NO previewsResult:NO expectedAccount:nil requester:nil epoch:epoch keywordAuthorization:nil];
     });
 }
 
@@ -446,7 +579,7 @@ void CSMessageStatisticsRunAICommand(NSString *conversation, NSUInteger days, UI
     dispatch_async(dispatch_get_main_queue(),^{
         if (epoch!=CSBackupAccountEpoch() || CSBackupAccountIsSuspended()) return;
         [CSMessageStatisticsCoordinator.shared startForConversation:target preset:CSMessageStatisticsPresetCustomDays
-            customDays:days source:sourcePage analyze:YES expectedAccount:nil requester:nil epoch:epoch keywordAuthorization:nil];
+            customDays:days source:sourcePage analyze:YES previewsResult:NO expectedAccount:nil requester:nil epoch:epoch keywordAuthorization:nil];
     });
 }
 
@@ -455,7 +588,7 @@ BOOL CSMessageStatisticsRunIncomingCommand(NSString *account, NSString *conversa
     if (!NSThread.isMainThread || !account.length || !conversation.length || !sender.length ||
         epoch!=CSBackupAccountEpoch() || !CSBackupIsReady() || CSBackupAccountIsSuspended()) return NO;
     return [CSMessageStatisticsCoordinator.shared startForConversation:conversation preset:preset customDays:days
-        source:nil analyze:analyze expectedAccount:account requester:sender epoch:epoch keywordAuthorization:nil];
+        source:nil analyze:analyze previewsResult:NO expectedAccount:account requester:sender epoch:epoch keywordAuthorization:nil];
 }
 
 BOOL CSMessageStatisticsRunKeywordCommand(NSString *account, NSString *conversation, NSString *sender,
@@ -463,5 +596,5 @@ BOOL CSMessageStatisticsRunKeywordCommand(NSString *account, NSString *conversat
     if (!NSThread.isMainThread || !account.length || !conversation.length || !sender.length || !isAuthorized ||
         epoch!=CSBackupAccountEpoch() || !CSBackupIsReady() || CSBackupAccountIsSuspended()) return NO;
     return [CSMessageStatisticsCoordinator.shared startForConversation:conversation preset:preset customDays:days
-        source:nil analyze:analyze expectedAccount:account requester:sender epoch:epoch keywordAuthorization:isAuthorized];
+        source:nil analyze:analyze previewsResult:NO expectedAccount:account requester:sender epoch:epoch keywordAuthorization:isAuthorized];
 }

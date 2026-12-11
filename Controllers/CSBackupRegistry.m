@@ -5,6 +5,7 @@
 #import "CSAIReplyStore.h"
 #import "CSGroupAppearance.h"
 #import "CSInputTextDimensions.h"
+#import "CSUICleanPreferences.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 
@@ -184,6 +185,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.chat_group.region_background_color",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.region_background_color_dark",@"groups",@"data",@"global",@""],
             @[@"standard",CSGroupRegionCornerPercentKey,@"groups",@"number",@"global",@""],
+            @[@"standard",CSGroupRegionHorizontalInsetKey,@"groups",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selected_text_color",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selected_text_color_dark",@"groups",@"data",@"global",@""],
             @[@"standard",@"com.wechat.enhance.chat_group.selection_indicator_style",@"groups",@"number",@"global",@""],
@@ -416,6 +418,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.tweak.hide_discover_scan",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_search",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_favorite_enabled",@"ui",@"bool",@"global",@""],
+            @[@"standard",CSHideHomePlusEnabledKey,@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_moments_enabled",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_pat_message_enabled",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_qrcode_enabled",@"ui",@"bool",@"global",@""],
@@ -550,6 +553,7 @@ static BOOL CSContacts(id value) {
         else if ([type isEqual:@"number"]) {
             valid=CSNumber(value);
             if (valid && [key isEqual:CSGroupRegionCornerPercentKey]) valid=CSGroupValidRegionCornerPercent(value);
+            if (valid && [key isEqual:CSGroupRegionHorizontalInsetKey]) valid=CSGroupValidRegionHorizontalInset(value);
             if (valid && [key isEqual:CSInputTextBaseHeightPreference]) valid=CSInputTextBaseHeight(value)>0;
             if (valid && [key isEqual:CSInputTextWidthPercentPreference]) valid=CSInputTextWidthPercent(value)>0;
             if (valid && [key hasPrefix:@"com.wechat.enhance.inputText.icons."] && [CSInputTextIconSizePreferences() containsObject:key])

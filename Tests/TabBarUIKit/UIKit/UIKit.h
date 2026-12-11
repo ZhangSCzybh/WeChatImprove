@@ -105,6 +105,7 @@ BOOL UIAccessibilityIsReduceTransparencyEnabled(void);
 @property(nonatomic,strong) CALayer *layer;
 @property(nonatomic,strong) UIColor *backgroundColor;
 @property(nonatomic,strong) UIColor *tintColor;
+@property(nonatomic,strong) UIView *maskView;
 @property(nonatomic) UIEdgeInsets safeAreaInsets;
 @property(nonatomic) UIEdgeInsets layoutMargins;
 @property(nonatomic) BOOL insetsLayoutMarginsFromSafeArea;

@@ -4,13 +4,14 @@
 #import "CSTabBarMaterialView.h"
 #import "CSTabBarSwipeSwitcher.h"
 #import "CSTabBarGeometry.h"
-#import "CSTabBarSystemGlass.h"
+#import "CSTabBarWeChatGlass.h"
 #import "CSQuickPanelPreferences.h"
 #import "CSQuickPanelActionRouter.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
-static char CSBarStateKey, CSItemStateKey, CSControllerLayoutKey;
+static char CSBarStateKey, CSItemStateKey, CSControllerLayoutKey, CSGlassItemAppearanceKey;
+static char CSGlassCenteredIconsKey;
 static NSHashTable<MMTabBar *> *CSBars;
 static NSString * const CSOutwardAnimationKey=@"cs.tabbar.outwardPulse";
 static NSString * const CSClassicAnimationKey=@"cs.tabbar.pulse";
@@ -59,6 +60,31 @@ static void CSSetFrame(UIView *view, CGRect frame) {
 @end
 @implementation CSTabBarItemState @end
 
+@interface WCLiquidGlassTabBarItemContentView : UIView
+@property(nonatomic, readonly) UIImageView *imageView;
+@property(nonatomic, readonly) UIImageView *selectedImageView;
+@property(nonatomic, readonly) UILabel *titleLabel;
+@property(nonatomic, readonly) UILabel *selectedTitleLabel;
+@end
+
+@interface MMTabBarItemView (CSWeChatGlassAppearance)
+@property(nonatomic, readonly) WCLiquidGlassTabBarItemContentView *glassContentView;
+@end
+
+@interface CSTabBarGlassItemAppearance : NSObject
+@property(nonatomic) NSUInteger depth;
+@property(nonatomic, weak) WCLiquidGlassTabBarItemContentView *content;
+@property(nonatomic, strong) NSMapTable<UIImageView *, UIImage *> *nativeImages;
+@property(nonatomic, strong) NSMapTable<UIImageView *, UIImage *> *appliedImages;
+@property(nonatomic, strong) NSMapTable<UILabel *, id> *nativeTitles;
+@property(nonatomic, strong) NSMapTable<UILabel *, NSString *> *appliedTitles;
+@property(nonatomic, strong) NSHashTable<UILabel *> *hiddenLabels;
+@property(nonatomic, strong) UIImage *selectedTintSource;
+@property(nonatomic, strong) UIColor *selectedTintColor;
+@property(nonatomic, strong) UIImage *selectedTintImage;
+@end
+@implementation CSTabBarGlassItemAppearance @end
+
 @interface CSTabBarButtonState : NSObject
 @property(nonatomic, weak) UIView *button;
 @property(nonatomic, weak) UIView *item;
@@ -84,7 +110,7 @@ static void CSSetFrame(UIView *view, CGRect frame) {
 @property(nonatomic) BOOL applied, geometryApplied, applying, clips;
 @property(nonatomic) NSUInteger itemGeneration, styleGeneration;
 @property(nonatomic, strong) CSTabBarPreferences *stylePreferences;
-@property(nonatomic) CGRect floatingRect, functionRect, configuredFunctionRect;
+@property(nonatomic) CGRect floatingRect, functionRect;
 @property(nonatomic, strong) UIButton *functionButton;
 @property(nonatomic, strong) CSTabBarMaterialView *functionMaterial;
 @property(nonatomic, strong) UIImageView *functionImage;
@@ -92,8 +118,6 @@ static void CSSetFrame(UIView *view, CGRect frame) {
 @property(nonatomic, copy) NSString *renderedFunctionAction;
 @property(nonatomic) UIUserInterfaceStyle renderedFunctionStyle;
 @property(nonatomic, strong) UIColor *renderedFunctionColor;
-@property(nonatomic) BOOL functionActionPending;
-@property(nonatomic) NSUInteger functionActionGeneration;
 - (void)performFunctionAction;
 @property(nonatomic, strong) UIColor *nativeBackground;
 @property(nonatomic, strong) NSMapTable<UIView *,NSNumber *> *backgroundHidden;
@@ -124,29 +148,7 @@ static void CSSetFrame(UIView *view, CGRect frame) {
 @property(nonatomic) NSInteger swipeCount, gestureSelectedIndex, liquidHoverIndex;
 @property(nonatomic) NSUInteger swipeGeneration, swipeItemGeneration, swipeStyleGeneration;
 @property(nonatomic) CGRect swipeBarBounds, swipeFloatingRect;
-@property(nonatomic, strong) CSTabBarSystemGlass *systemGlass;
-@property(nonatomic, strong) NSMapTable<UIView *,NSNumber *> *systemHidden;
-@property(nonatomic) BOOL systemCentered;
-@property(nonatomic, strong) NSMapTable<UIImage *,UIImage *> *systemTintedIcons;
-@property(nonatomic, strong) UIColor *systemIconTint;
-
 @end
-
-static void CSRefreshSystemGlass(CSTabBarState *s);
-static void CSSystemDidSelect(CSTabBarState *s, NSUInteger index);
-static void CSRestoreSystemItems(CSTabBarState *s) {
-    for (UIView *view in s.systemHidden) view.hidden=[[s.systemHidden objectForKey:view] boolValue];
-    [s.systemHidden removeAllObjects];
-}
-static void CSRemoveSystemGlass(CSTabBarState *s) {
-    [s.systemGlass invalidateInteraction];
-    s.systemGlass.selectionHandler=nil;
-    s.systemGlass.contentLayoutHandler=nil;
-    [s.systemGlass removeFromSuperview];
-    s.systemGlass=nil;
-    s.systemTintedIcons=nil; s.systemIconTint=nil;
-    CSRestoreSystemItems(s);
-}
 
 // WCTabBarView and WCTabBarController deliberately report compatibility with
 // UIKit classes. Inspect the real class chain before choosing a selector family.
@@ -157,6 +159,9 @@ static BOOL CSHasNativeClass(id object, NSString *name) {
     return NO;
 }
 static BOOL CSModernBar(MMTabBar *bar) { return CSHasNativeClass(bar,@"WCTabBarView"); }
+// Glass snapshots and mini-program bars also inherit WCTabBarView. Their
+// eligibility for custom layout belongs to the WeChat glass adapter.
+static BOOL CSWeChatGlassBar(MMTabBar *bar) { return CSHasNativeClass(bar,@"WCLiquidGlassTabBarView"); }
 static MMTabBarController *CSOwner(MMTabBar *bar) {
     CSTabBarState *state=objc_getAssociatedObject(bar,&CSBarStateKey);
     if (state.snapshotSource) return CSOwner(state.snapshotSource);
@@ -174,7 +179,7 @@ MMTabBar *CSTabBarForController(MMTabBarController *controller) {
 static CSTabBarState *CSState(MMTabBar *bar, BOOL create) {
     if (!bar) return nil;
     CSTabBarState *s=objc_getAssociatedObject(bar,&CSBarStateKey);
-    if (!s && create && CSOwner(bar)) {
+    if (!s && create && !CSWeChatGlassBar(bar) && CSOwner(bar)) {
         s=[CSTabBarState new]; s.bar=bar; s.controller=CSOwner(bar);
         s.backgroundHidden=[NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(bar,&CSBarStateKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -198,6 +203,132 @@ static NSArray<MMTabBarItemView *> *CSItems(MMTabBar *bar) {
     }
     return [bar.tabBarItemViews isKindOfClass:NSArray.class] ? [bar.tabBarItemViews copy] : @[];
 }
+static void CSRestoreWeChatGlassItemAppearance(CSTabBarGlassItemAppearance *appearance) {
+    for (UIImageView *view in appearance.appliedImages) {
+        if (view.image==[appearance.appliedImages objectForKey:view]) {
+            view.image=[appearance.nativeImages objectForKey:view];
+        }
+    }
+    for (UILabel *label in appearance.appliedTitles) {
+        if ([label.text isEqualToString:[appearance.appliedTitles objectForKey:label]]) {
+            id title=[appearance.nativeTitles objectForKey:label];
+            label.text=title==NSNull.null ? nil : title;
+        }
+    }
+    for (UILabel *label in appearance.hiddenLabels) label.hidden=NO;
+    [appearance.nativeImages removeAllObjects];
+    [appearance.appliedImages removeAllObjects];
+    [appearance.nativeTitles removeAllObjects];
+    [appearance.appliedTitles removeAllObjects];
+    [appearance.hiddenLabels removeAllObjects];
+}
+
+void CSTabBarLayoutWeChatGlassItemIcons(UIView *contentView) {
+    if (!objc_getAssociatedObject(contentView,&CSGlassCenteredIconsKey)) return;
+    WCLiquidGlassTabBarItemContentView *content=(id)contentView;
+    UIImageView *icons[]={content.imageView,content.selectedImageView};
+    for (NSUInteger index=0;index<2;index++) {
+        UIImageView *icon=icons[index];
+        UIView *container=icon.superview;
+        if (!container || CGRectGetHeight(container.bounds)<=0) continue;
+        CGPoint center=icon.center;
+        CGFloat midY=CGRectGetMidY(container.bounds);
+        if (center.y!=midY) icon.center=CGPointMake(center.x,midY);
+    }
+}
+
+static void CSSetWeChatGlassIconsCentered(WCLiquidGlassTabBarItemContentView *content, BOOL centered) {
+    BOOL wasCentered=objc_getAssociatedObject(content,&CSGlassCenteredIconsKey)!=nil;
+    if (!content || wasCentered==centered) return;
+    objc_setAssociatedObject(content,&CSGlassCenteredIconsKey,centered ? @YES : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (centered) CSTabBarLayoutWeChatGlassItemIcons(content);
+    [content setNeedsLayout];
+}
+
+static void CSApplyWeChatGlassItemAppearance(MMTabBarItemView *item, NSUInteger index) {
+    CSTabBarGlassItemAppearance *appearance=objc_getAssociatedObject(item,&CSGlassItemAppearanceKey);
+    if (appearance.depth) return;
+    CSTabBarPreferences *preferences=CSTabBarPreferences.current;
+    WCLiquidGlassTabBarItemContentView *content=[item respondsToSelector:@selector(glassContentView)] ? item.glassContentView : nil;
+    if (!preferences.enabled || !CSHasNativeClass(content,@"WCLiquidGlassTabBarItemContentView") ||
+        ![content respondsToSelector:@selector(selectedImageView)] || ![content respondsToSelector:@selector(selectedTitleLabel)]) {
+        CSSetWeChatGlassIconsCentered(appearance.content,NO);
+        CSRestoreWeChatGlassItemAppearance(appearance);
+        return;
+    }
+    UIImage *normal=[preferences iconAtIndex:index selected:NO];
+    UIImage *selected=[preferences iconAtIndex:index selected:YES];
+    NSString *title=[preferences titleAtIndex:index];
+    UIColor *selectedTint=selected ? nil : [preferences.selectedIconColor resolvedColorWithTraitCollection:item.traitCollection];
+    if (!appearance && !normal && !selected && !selectedTint && !title && !preferences.hideText) return;
+    if (appearance.content!=content) CSSetWeChatGlassIconsCentered(appearance.content,NO);
+    CSSetWeChatGlassIconsCentered(content,preferences.hideText);
+    if (!appearance) {
+        appearance=[CSTabBarGlassItemAppearance new];
+        appearance.nativeImages=[NSMapTable weakToStrongObjectsMapTable];
+        appearance.appliedImages=[NSMapTable weakToStrongObjectsMapTable];
+        appearance.nativeTitles=[NSMapTable weakToStrongObjectsMapTable];
+        appearance.appliedTitles=[NSMapTable weakToStrongObjectsMapTable];
+        appearance.hiddenLabels=[NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(item,&CSGlassItemAppearanceKey,appearance,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIImageView *selectedImageView=content.selectedImageView;
+    if (selectedTint && selectedImageView) {
+        UIImage *source=selectedImageView.image;
+        if (source && source==[appearance.appliedImages objectForKey:selectedImageView]) {
+            source=[appearance.nativeImages objectForKey:selectedImageView];
+        }
+        if (source!=appearance.selectedTintSource || ![selectedTint isEqual:appearance.selectedTintColor]) {
+            appearance.selectedTintSource=source;
+            appearance.selectedTintColor=selectedTint;
+            appearance.selectedTintImage=[source imageWithTintColor:selectedTint renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
+        selected=appearance.selectedTintImage;
+    }
+    BOOL changed=appearance.content!=content;
+    for (NSUInteger state=0;state<2 && !changed;state++) {
+        UIImageView *imageView=state ? selectedImageView : content.imageView;
+        UIImage *image=state ? selected : normal;
+        UILabel *label=state ? content.selectedTitleLabel : content.titleLabel;
+        BOOL imageChanged=imageView && (image ? imageView.image!=image : [appearance.appliedImages objectForKey:imageView]!=nil);
+        BOOL titleChanged=label && (title ? ![label.text isEqualToString:title] : [appearance.appliedTitles objectForKey:label]!=nil);
+        BOOL visibilityChanged=label && (preferences.hideText ? !label.hidden : [appearance.hiddenLabels containsObject:label]);
+        changed=imageChanged || titleChanged || visibilityChanged;
+    }
+    if (!changed) return;
+    CSRestoreWeChatGlassItemAppearance(appearance);
+    appearance.content=content;
+    for (NSUInteger state=0;state<2;state++) {
+        UIImageView *imageView=state ? content.selectedImageView : content.imageView;
+        UIImage *image=state ? selected : normal;
+        if (imageView && image && imageView.image!=image) {
+            if (imageView.image) [appearance.nativeImages setObject:imageView.image forKey:imageView];
+            [appearance.appliedImages setObject:image forKey:imageView];
+            imageView.image=image;
+        }
+        UILabel *label=state ? content.selectedTitleLabel : content.titleLabel;
+        if (label && title && ![label.text isEqualToString:title]) {
+            [appearance.nativeTitles setObject:label.text ?: NSNull.null forKey:label];
+            [appearance.appliedTitles setObject:title forKey:label];
+            label.text=title;
+        }
+        if (label && preferences.hideText && !label.hidden) {
+            [appearance.hiddenLabels addObject:label];
+            label.hidden=YES;
+        }
+    }
+}
+
+static void CSRefreshWeChatGlassItemAppearance(MMTabBarItemView *item) {
+    for (UIView *ancestor=item.superview;ancestor;ancestor=ancestor.superview) {
+        if (!CSWeChatGlassBar((id)ancestor)) continue;
+        if (!CSTabBarIsNativeGlassBar(ancestor)) return;
+        NSUInteger index=[CSItems((id)ancestor) indexOfObjectIdenticalTo:item];
+        if (index<4) CSApplyWeChatGlassItemAppearance(item,index);
+        return;
+    }
+}
+
 static NSUInteger CSItemIndex(MMTabBar *bar, MMTabBarItemView *item) {
     return CSModernBar(bar) ? [CSItems(bar) indexOfObjectIdenticalTo:item] : [bar.items indexOfObjectIdenticalTo:item.item];
 }
@@ -285,8 +416,7 @@ static void CSRemoveCapsule(CSTabBarState *s) {
     s.capsule=nil; s.capsuleHost=nil;
 }
 static void CSApplySelectionMaterial(CSTabBarMaterialView *capsule, CSTabBarPreferences *p, UITraitCollection *traits) {
-    CSTabBarMaterial material=p.clickEffect==CSTabBarClickEffectCapsule ? p.material : CSTabBarMaterialStandard;
-    [capsule applySelectionMaterial:material cornerRadius:capsule.layer.cornerRadius traitCollection:traits color:p.indicatorColor];
+    [capsule applySelectionMaterial:CSTabBarMaterialStandard cornerRadius:capsule.layer.cornerRadius traitCollection:traits color:p.indicatorColor];
 }
 static void CSCopyCapsulePresentation(CSTabBarMaterialView *source, CSTabBarMaterialView *target, UITraitCollection *traits) {
     CALayer *visible=source.layer.presentationLayer;
@@ -321,16 +451,11 @@ static void CSLiquidSettle(CSTabBarState *s, BOOL animated) {
     }
 }
 static void CSReconcileClickEffect(CSTabBarState *s) {
-    BOOL visible=CSFeedbackVisible(s);
-    if (!visible) {
-        CSInvalidateFeedback(s);
-        [s.systemGlass invalidateInteraction];
-    }
-    s.systemGlass.userInteractionEnabled=visible && s.bar.userInteractionEnabled;
+    if (!CSFeedbackVisible(s)) CSInvalidateFeedback(s);
 }
 static void CSReconcileCapsule(CSTabBarState *s, BOOL allowAnimation) {
     CSTabBarPreferences *p=CSTabBarPreferences.current;
-    if (s.systemGlass || !s.applied || !s.geometryApplied || !p.enabled || p.clickEffect==CSTabBarClickEffectNone ||
+    if (!s.applied || !s.geometryApplied || !p.enabled || p.clickEffect==CSTabBarClickEffectNone ||
         !s.surface || s.swipeCount!=4) { CSRemoveCapsule(s); return; }
     BOOL initial=!s.capsule || s.renderedEffect!=p.clickEffect;
     if (initial) {
@@ -356,7 +481,7 @@ void CSTabBarSelectionDidChange(MMTabBarController *controller) {
     // Our synchronous native selection may relayout; keep the pressed geometry.
     if (s.selecting) return;
     if (s.touchActive) CSResetSwipe(s);
-    if (s && !s.depth && !s.applying) { CSRefreshSystemGlass(s); CSReconcileCapsule(s,YES); }
+    if (s && !s.depth && !s.applying) CSReconcileCapsule(s,YES);
 }
 static void CSRestoreItem(MMTabBarItemView *item) {
     CSTabBarItemState *s=objc_getAssociatedObject(item,&CSItemStateKey);
@@ -556,7 +681,6 @@ static void CSUpdateVisibleInset(CSTabBarState *s) {
     else CSUpdateInset(s);
 }
 static void CSRestoreGeometry(CSTabBarState *s) {
-    CSRestoreSystemItems(s);
     if (!s.geometryApplied) return;
     s.geometryApplied=NO;
     for (MMTabBarItemView *item in CSItems(s.bar)) CSRestoreItem(item);
@@ -579,10 +703,8 @@ static void CSRestoreVisuals(CSTabBarState *s) {
 static void CSStop(CSTabBarState *s) {
     if (!s) return;
     CSResetSwipe(s); s.swipeCount=0;
-    s.functionActionGeneration++; s.functionActionPending=NO;
     CSInvalidateFeedback(s);
     CSRemoveCapsule(s);
-    CSRemoveSystemGlass(s);
     CSReconcileHaptic(s);
     CSRestoreVisuals(s); CSRestoreInset(s);
     [s.halo removeAnimationForKey:CSOutwardAnimationKey];
@@ -697,15 +819,14 @@ static void CSRenderSurface(CSTabBarState *s, UIView *container) {
     s.surface.hidden=NO;
     CSSetFrame(s.surface,s.floatingRect); CSSetFrame(s.material,s.surface.bounds);
     CGFloat radius=p.borderStyle==0 ? CGRectGetHeight(s.floatingRect)/2 : MIN(p.cornerRadius,CGRectGetHeight(s.floatingRect)/2);
-    [s.material applyMaterial:p.material cornerRadius:radius traitCollection:bar.traitCollection];
+    [s.material applyMaterial:CSTabBarMaterialStandard cornerRadius:radius traitCollection:bar.traitCollection];
     if (s.renderedPreferences==p && CGSizeEqualToSize(s.renderedSize,s.surface.bounds.size) && s.renderedStyle==bar.traitCollection.userInterfaceStyle && s.renderedNativeBackground==s.nativeBackground) {
         CSEnsureBorderAnimation(s);
         return;
     }
     s.renderedPreferences=p; s.renderedNativeBackground=s.nativeBackground; s.renderedSize=s.surface.bounds.size; s.renderedStyle=bar.traitCollection.userInterfaceStyle;
-    BOOL glass=p.material==CSTabBarMaterialLiquidGlass;
-    s.material.hidden=!glass && p.backgroundColor!=nil;
-    s.surface.backgroundColor=glass ? UIColor.clearColor : (p.backgroundColor ?: s.nativeBackground ?: CSNativeBackground(bar).backgroundColor ?: UIColor.clearColor);
+    s.material.hidden=p.backgroundColor!=nil;
+    s.surface.backgroundColor=p.backgroundColor ?: s.nativeBackground ?: CSNativeBackground(bar).backgroundColor ?: UIColor.clearColor;
     s.surface.layer.cornerRadius=radius;
     s.border.frame=s.surface.bounds;
     CGFloat line=p.borderColor ? p.borderWidth : 0;
@@ -746,17 +867,15 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
     CSSetFrame(s.functionMaterial,s.functionButton.bounds);
     CGFloat radius=MIN(s.functionRect.size.width,s.functionRect.size.height)/2;
     s.functionButton.layer.cornerRadius=radius;
-    BOOL glass=p.material==CSTabBarMaterialLiquidGlass;
-    CGFloat line=glass ? 0 : p.functionBorderWidth;
+    CGFloat line=p.functionBorderWidth;
     s.functionMaterial.edgeHighlightWidth=line;
-    BOOL interactiveGlass=CSTabBarConfigureFunctionGlass(s.functionButton,glass && !s.snapshotSource);
-    if (!interactiveGlass) [s.functionMaterial applyMaterial:p.material cornerRadius:radius traitCollection:s.bar.traitCollection];
-    s.functionMaterial.hidden=interactiveGlass || (!glass && p.functionBackgroundColor!=nil);
+    [s.functionMaterial applyMaterial:CSTabBarMaterialStandard cornerRadius:radius traitCollection:s.bar.traitCollection];
+    s.functionMaterial.hidden=p.functionBackgroundColor!=nil;
     // A snapshot inherits the live native material, independently of the main
     // surface's custom background and the snapshot's temporary background.
     MMTabBar *nativeBar=s.snapshotSource ?: s.bar;
     CSTabBarState *nativeState=s.snapshotSource ? CSState(s.snapshotSource,NO) : s;
-    s.functionButton.backgroundColor=glass ? UIColor.clearColor : (p.functionBackgroundColor ?: nativeState.nativeBackground ?: CSNativeBackground(nativeBar).backgroundColor ?: UIColor.clearColor);
+    s.functionButton.backgroundColor=p.functionBackgroundColor ?: nativeState.nativeBackground ?: CSNativeBackground(nativeBar).backgroundColor ?: UIColor.clearColor;
     BOOL dark=s.bar.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     UIColor *foreground=[(p.functionIconColor ?: [UIColor colorWithRed:dark?1:0 green:dark?1:0 blue:dark?1:0 alpha:1]) resolvedColorWithTraitCollection:s.bar.traitCollection];
     BOOL changedColor=!s.renderedFunctionColor || !CGColorEqualToColor(s.renderedFunctionColor.CGColor,foreground.CGColor);
@@ -789,126 +908,12 @@ static BOOL CSNativeControlAvailable(CSTabBarState *s, NSUInteger index) {
     if (index>=s.buttons.count) return NO;
     UIControl *button=(UIControl *)s.buttons[index].button;
     UIView *item=s.buttons[index].item;
-    NSNumber *savedItem=[s.systemHidden objectForKey:item];
-    if (!button.enabled || (savedItem ? savedItem.boolValue : item.hidden)) return NO;
+    if (!button.enabled || item.hidden) return NO;
     for (UIView *view=button;view && view!=s.bar;view=view.superview) {
-        NSNumber *saved=[s.systemHidden objectForKey:view];
-        if ((saved ? saved.boolValue : view.hidden) || view.alpha<.01 || !view.userInteractionEnabled) return NO;
+        if (view.hidden || view.alpha<.01 || !view.userInteractionEnabled) return NO;
     }
     return button && [button isDescendantOfView:s.bar];
 }
-// Align the independent action to UIKit's settled item row rather than the
-// external canvas. The native bridge normalizes its visible row to the configured
-// size, and the centered action follows the actual disabled spacer.
-static void CSAlignSystemFunction(CSTabBarState *s) {
-    if (!s.systemGlass || !s.applied || !s.geometryApplied || s.configuredFunctionRect.size.width<=0) return;
-    CGRect row=[s.systemGlass convertRect:s.systemGlass.itemContentRect toView:s.bar];
-    if (!isfinite(row.origin.x) || !isfinite(row.origin.y) || !isfinite(row.size.width) ||
-        !isfinite(row.size.height) || row.size.width<=0 || row.size.height<=0) return;
-    CGRect frame=s.configuredFunctionRect;
-    frame.origin.y=CGRectGetMidY(row)-frame.size.height/2;
-    if (s.systemCentered && s.systemGlass.itemFrames.count==5) {
-        CGRect middle=[s.systemGlass convertRect:s.systemGlass.itemFrames[2].CGRectValue toView:s.bar];
-        frame.origin.x=CGRectGetMidX(middle)-frame.size.width/2;
-    }
-    if (CGRectEqualToRect(s.functionRect,frame) && CGRectEqualToRect(s.functionButton.frame,frame)) return;
-    s.functionRect=frame;
-    CSRenderFunction(s,s.bar);
-    if (!s.applying && !s.insetDeferred) CSUpdateVisibleInset(s);
-}
-// Copy WeChat's models into UIKit, retaining the host controls only as action
-// targets. The floating provider, liquid lens and touch tracking stay native.
-static void CSRefreshSystemGlass(CSTabBarState *s) {
-    if (!s.systemGlass) return;
-    NSArray<MMTabBarItemView *> *views=CSItems(s.bar);
-    if (views.count!=4 || s.buttons.count!=4) return;
-    CSTabBarPreferences *p=CSTabBarPreferences.current;
-    NSMutableArray<UITabBarItem *> *copies=[NSMutableArray arrayWithCapacity:5];
-    UIColor *tint=p.selectedIconColor;
-    UIColor *iconTint=[p.selectedIconColor resolvedColorWithTraitCollection:s.bar.traitCollection];
-    if (s.systemIconTint!=iconTint && ![s.systemIconTint isEqual:iconTint]) {
-        s.systemIconTint=iconTint;
-        s.systemTintedIcons=[NSMapTable weakToStrongObjectsMapTable];
-    }
-    for (NSUInteger i=0;i<4;i++) {
-        if (s.systemCentered && i==2) {
-            UITabBarItem *spacer=[UITabBarItem new];
-            spacer.enabled=NO; spacer.isAccessibilityElement=NO;
-            [copies addObject:spacer];
-        }
-        MMTabBarItemView *view=views[i];
-        UITabBarItem *source=view.item;
-        CSTabBarItemState *appearance=objc_getAssociatedObject(view,&CSItemStateKey);
-        UITabBarItem *copy=[UITabBarItem new];
-        copy.title=[p titleAtIndex:i] ?: source.title ?: appearance.text ?: view.textLabel.text;
-        UIImage *normal=[p iconAtIndex:i selected:NO];
-        UIImage *selected=[p iconAtIndex:i selected:YES];
-        copy.image=normal ? (normal.renderingMode==UIImageRenderingModeAlwaysOriginal ? normal : [normal imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]) : (source.image ?: appearance.image);
-        copy.selectedImage=selected ? (selected.renderingMode==UIImageRenderingModeAlwaysOriginal ? selected : [selected imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal]) : (source.selectedImage ?: copy.image);
-        if (!selected && iconTint && copy.selectedImage) {
-            UIImage *base=copy.selectedImage;
-            UIImage *tinted=[s.systemTintedIcons objectForKey:base];
-            if (!tinted) {
-                tinted=[base imageWithTintColor:iconTint renderingMode:UIImageRenderingModeAlwaysOriginal];
-                if (tinted) [s.systemTintedIcons setObject:tinted forKey:base];
-            }
-            copy.selectedImage=tinted;
-        }
-        copy.badgeValue=source.badgeValue; copy.badgeColor=source.badgeColor;
-        copy.enabled=source.enabled && CSNativeControlAvailable(s,i);
-        copy.tag=source.tag;
-        copy.accessibilityLabel=source.accessibilityLabel ?: copy.title;
-        copy.accessibilityHint=source.accessibilityHint;
-        copy.accessibilityValue=source.accessibilityValue;
-        copy.accessibilityIdentifier=source.accessibilityIdentifier;
-        copy.isAccessibilityElement=YES;
-        for (NSNumber *state in @[@(UIControlStateNormal),@(UIControlStateSelected)]) {
-            UIControlState value=state.unsignedIntegerValue;
-            [copy setTitleTextAttributes:[source titleTextAttributesForState:value] forState:value];
-            [copy setBadgeTextAttributes:[source badgeTextAttributesForState:value] forState:value];
-        }
-        if (!tint && i==s.controller.selectedIndex) tint=view.textLabel.textColor;
-        [copies addObject:copy];
-    }
-    NSUInteger selected=s.controller.selectedIndex;
-    if (s.systemCentered && selected>=2) selected++;
-    if (!tint) tint=[UIColor colorWithRed:7.0/255 green:193.0/255 blue:96.0/255 alpha:1];
-    [s.systemGlass updateWithItems:copies selectedIndex:selected hideTitles:p.hideText tintColor:tint];
-    if (s.snapshotSource) s.systemGlass.tabBar.userInteractionEnabled=NO;
-}
-static void CSReconcileSystemGlass(CSTabBarState *s, NSArray *items, NSArray *buttons) {
-    CSTabBarPreferences *p=CSTabBarPreferences.current;
-    BOOL native=p.material==CSTabBarMaterialLiquidGlass && p.clickEffect==CSTabBarClickEffectCapsule && s.controller.selectedIndex<4 && [CSTabBarSystemGlass isAvailable];
-    if (!native) { CSRemoveSystemGlass(s); return; }
-    if (!s.systemGlass) {
-        s.systemGlass=[[CSTabBarSystemGlass alloc] initWithFrame:s.floatingRect];
-        if (!s.systemGlass) return;
-        s.systemGlass.layer.name=@"cs.tabbar.systemGlass";
-        __weak CSTabBarState *weakState=s;
-        s.systemGlass.selectionHandler=^(NSUInteger index) { CSSystemDidSelect(weakState,index); };
-        s.systemGlass.contentLayoutHandler=^{ CSAlignSystemFunction(weakState); };
-    }
-    s.systemGlass.userInteractionEnabled=!s.snapshotSource;
-    s.systemGlass.tabBar.userInteractionEnabled=!s.snapshotSource;
-    s.systemCentered=p.structure==CSTabBarStructureCentered;
-    CSSetFrame(s.systemGlass,s.floatingRect);
-    if (s.systemGlass.superview!=s.bar) [s.bar addSubview:s.systemGlass];
-    CSRefreshSystemGlass(s);
-    [s.systemGlass layoutIfNeeded];
-    CSAlignSystemFunction(s);
-    if (!s.systemHidden) s.systemHidden=[NSMapTable weakToStrongObjectsMapTable];
-    for (NSArray *collection in @[items,buttons]) {
-        for (UIView *view in collection) {
-            if (![s.systemHidden objectForKey:view]) [s.systemHidden setObject:@(view.hidden) forKey:view];
-            view.hidden=YES;
-        }
-    }
-    s.surface.hidden=YES;
-    // WeChat may reinsert its controls during layout. UIKit remains above them.
-    if (s.bar.subviews.lastObject!=s.systemGlass) [s.bar addSubview:s.systemGlass];
-    CSRemoveCapsule(s);
-}
-// Match Neo's non-native-glass resting frame. The input slots stay native-sized.
 static CGRect CSLiquidRestingFrame(CGRect slot, CGRect content, BOOL underline) {
     CGRect frame;
     if (underline) {
@@ -932,7 +937,7 @@ static void CSCacheSwipeGeometry(CSTabBarState *s, NSArray *items, NSArray *butt
     if (geometryChanged) CSResetSwipe(s);
     s.swipeCount=4; s.swipeItemGeneration=s.itemGeneration; s.swipeStyleGeneration=s.styleGeneration;
     s.swipeBarBounds=s.bar.bounds; s.swipeFloatingRect=s.floatingRect;
-    BOOL tracks=!s.snapshotSource && !s.systemGlass && CSFeedbackRequested();
+    BOOL tracks=!s.snapshotSource && CSFeedbackRequested();
     if (!tracks && s.trackingControls.count) {
         for (UIControl *control in s.trackingControls) [control removeFromSuperview];
         s.trackingControls=nil;
@@ -962,6 +967,18 @@ static void CSCacheSwipeGeometry(CSTabBarState *s, NSArray *items, NSArray *butt
 }
 
 void CSTabBarUpdate(MMTabBar *bar) {
+    if (CSWeChatGlassBar(bar)) {
+        CSTabBarWeChatGlassUpdate(bar);
+        if (CSTabBarIsNativeGlassBar(bar)) {
+            if (!CSBars) CSBars=[NSHashTable weakObjectsHashTable];
+            [CSBars addObject:bar];
+            NSArray<MMTabBarItemView *> *items=CSItems(bar);
+            if (items.count==4) {
+                for (NSUInteger index=0;index<items.count;index++) CSApplyWeChatGlassItemAppearance(items[index],index);
+            }
+        }
+        return;
+    }
     CSTabBarState *s=CSState(bar,CSTabBarPreferences.current.enabled);
     if (!s || s.depth || s.applying) {
         return;
@@ -1025,7 +1042,7 @@ void CSTabBarUpdate(MMTabBar *bar) {
     }
     if (![bar.backgroundColor isEqual:UIColor.clearColor]) bar.backgroundColor=UIColor.clearColor;
     bar.clipsToBounds=NO;
-    s.floatingRect=CSRect(layout.mainRect); s.functionRect=CSRect(layout.actionRect); s.configuredFunctionRect=s.functionRect; s.applied=YES; s.geometryApplied=YES;
+    s.floatingRect=CSRect(layout.mainRect); s.functionRect=CSRect(layout.actionRect); s.applied=YES; s.geometryApplied=YES;
     NSMutableArray *buttonStates=[NSMutableArray array];
     CSReconcileHaptic(s);
     for (NSUInteger i=0;i<items.count;i++) {
@@ -1047,7 +1064,6 @@ void CSTabBarUpdate(MMTabBar *bar) {
     }
     s.buttons=buttonStates;
     [CATransaction begin]; [CATransaction setDisableActions:YES]; CSRenderSurface(s,bar); CSRenderFunction(s,bar); [CATransaction commit];
-    CSReconcileSystemGlass(s,items,buttons);
     // Hidden/detached bars retain their styled appearance for native transition snapshots.
     // They must not retain ownership of a page's scroll inset or receive touches.
     CSTabBarControllerLayout *scope=objc_getAssociatedObject(s.controller,&CSControllerLayoutKey);
@@ -1067,9 +1083,9 @@ UIView *CSTabBarStyleSnapshot(MMTabBar *bar, UIView *nativeSnapshot) {
     if (CSModernBar(bar)) {
         // Modern navigation retains the returned WCTabBarView as a tab bar and
         // queries its native contracts (including _isTranslucent) during a push.
-        // Keep that object and class even for native glass; a plain UIView image
-        // wrapper makes the scanner transition send an unsupported selector.
-        if (!CSHasNativeClass(nativeSnapshot,@"WCTabBarView") || CSItems((id)nativeSnapshot).count!=4) return nativeSnapshot;
+        // Preserve that object and its native transition selectors.
+        if (CSWeChatGlassBar((id)nativeSnapshot) || !CSHasNativeClass(nativeSnapshot,@"WCTabBarView") ||
+            CSItems((id)nativeSnapshot).count!=4) return nativeSnapshot;
         CSTabBarState *copy=[CSTabBarState new];
         copy.bar=(id)nativeSnapshot; copy.controller=s.controller; copy.snapshotSource=bar;
         copy.backgroundHidden=[NSMapTable weakToStrongObjectsMapTable];
@@ -1078,21 +1094,6 @@ UIView *CSTabBarStyleSnapshot(MMTabBar *bar, UIView *nativeSnapshot) {
         CSTabBarUpdate((id)nativeSnapshot);
         if (s.capsule && copy.capsule) CSCopyCapsulePresentation(s.capsule,copy.capsule,bar.traitCollection);
         return nativeSnapshot;
-    }
-    if (s.systemGlass) {
-        UIView *glass=[s.systemGlass snapshotAfterScreenUpdates:NO];
-        if (!glass) return nativeSnapshot;
-        UIView *snapshot=[[UIView alloc] initWithFrame:nativeSnapshot.frame];
-        snapshot.bounds=nativeSnapshot.bounds; snapshot.backgroundColor=UIColor.clearColor;
-        snapshot.userInteractionEnabled=NO; snapshot.clipsToBounds=NO;
-        glass.frame=s.systemGlass.frame; glass.userInteractionEnabled=NO;
-        [snapshot addSubview:glass];
-        if (s.functionButton && !s.functionButton.hidden) {
-            UIView *function=[s.functionButton snapshotViewAfterScreenUpdates:NO];
-            function.frame=s.functionButton.frame; function.userInteractionEnabled=NO;
-            if (function) [snapshot addSubview:function];
-        }
-        return snapshot;
     }
     // WeChat 8.0.78 snapshots each item into a direct UIImageView and independently adds
     // a full-width blur and hairline. Reuse those native pixels (including badges), but
@@ -1137,7 +1138,7 @@ void CSTabBarBeginLayout(MMTabBar *bar) {
 void CSTabBarEndLayout(MMTabBar *bar) {
     CSTabBarState *s=CSState(bar,NO);
     if (s.depth) s.depth--;
-    if (!s.depth) CSTabBarUpdate(bar);
+    if (!s.depth && !CSWeChatGlassBar(bar)) CSTabBarUpdate(bar);
 }
 void CSTabBarInvalidateItemGeneration(MMTabBar *bar) {
     CSTabBarState *s=CSState(bar,NO);
@@ -1171,6 +1172,8 @@ void CSTabBarBeginControllerLayout(MMTabBarController *controller) {
     });
 }
 void CSTabBarBeginItemUpdate(MMTabBarItemView *item) {
+    CSTabBarGlassItemAppearance *appearance=objc_getAssociatedObject(item,&CSGlassItemAppearanceKey);
+    if (appearance && appearance.depth++==0) CSRestoreWeChatGlassItemAppearance(appearance);
     CSTabBarItemState *s=objc_getAssociatedObject(item,&CSItemStateKey);
     if (!s) return; // Ordinary native item updates do no work until this instance is styled.
     if (s.depth++==0) CSRestoreItem(item);
@@ -1180,16 +1183,19 @@ void CSTabBarInvalidateItemAppearance(MMTabBarItemView *item) {
     s.overlay=nil;
 }
 void CSTabBarEndItemUpdate(MMTabBarItemView *item) {
+    CSTabBarGlassItemAppearance *appearance=objc_getAssociatedObject(item,&CSGlassItemAppearanceKey);
+    if (appearance.depth) appearance.depth--;
+    if (!appearance.depth) CSRefreshWeChatGlassItemAppearance(item);
     CSTabBarItemState *s=objc_getAssociatedObject(item,&CSItemStateKey);
     if (s.depth) s.depth--;
     if (!s.depth && s.bar) {
         CSApplyItem(item,s.bar);
         CSTabBarState *host=CSState(s.bar,NO);
-        if (!host.depth && !host.applying) { CSRefreshSystemGlass(host); CSReconcileCapsule(host,YES); }
+        if (!host.depth && !host.applying) CSReconcileCapsule(host,YES);
     }
 }
 static BOOL CSLiquidCanTrack(CSTabBarState *s) {
-    return s && !s.systemGlass && s.swipeCount==4 && !s.snapshotSource && s.applied && s.geometryApplied &&
+    return s && s.swipeCount==4 && !s.snapshotSource && s.applied && s.geometryApplied &&
         s.bar.userInteractionEnabled && CSFeedbackRequested() && CSFeedbackVisible(s);
 }
 static NSInteger CSLiquidIndex(CSTabBarState *s, CGPoint point, BOOL strict) {
@@ -1260,7 +1266,6 @@ static void CSLiquidUpdate(CSTabBarState *s, CGPoint point, BOOL animated) {
             [UIView performWithoutAnimation:changes];
         }
     }
-    // Compatibility path only. Native glass receives the entire UIKit gesture.
 }
 void CSTabBarTouchBegin(MMTabBar *bar, CGPoint pointInBar) {
     CSTabBarState *s=CSState(bar,NO);
@@ -1300,26 +1305,6 @@ static BOOL CSLiquidHandleFirstTabTap(CSTabBarState *s) {
     }
     return YES;
 }
-static void CSSystemDidSelect(CSTabBarState *s, NSUInteger nativeIndex) {
-    if (!s.systemGlass || !CSFeedbackVisible(s) || !s.bar.userInteractionEnabled || s.selecting) return;
-    if (s.systemCentered && nativeIndex==2) { CSRefreshSystemGlass(s); return; }
-    NSUInteger index=s.systemCentered && nativeIndex>2 ? nativeIndex-1 : nativeIndex;
-    if (index>=4 || !CSNativeControlAvailable(s,index) || !((UITabBarItem *)s.bar.items[index]).enabled) {
-        CSRefreshSystemGlass(s); return;
-    }
-    BOOL repeat=s.controller.selectedIndex==index;
-    s.gestureSelectedIndex=NSNotFound;
-    CSReconcileHaptic(s);
-    CSLiquidSelect(s,(NSInteger)index);
-    BOOL firstTabHandled=index==0 && CSLiquidHandleFirstTabTap(s);
-    if (repeat && !firstTabHandled) {
-        s.selecting=YES;
-        @try { [(UIControl *)s.buttons[index].button sendActionsForControlEvents:UIControlEventTouchUpInside]; }
-        @finally { s.selecting=NO; }
-    }
-    // A native host may reject selection. Keep UIKit in sync with its decision.
-    CSRefreshSystemGlass(s);
-}
 void CSTabBarTouchEnd(MMTabBar *bar, CGPoint pointInBar) {
     CSTabBarState *s=CSState(bar,NO);
     if (!s.touchActive) return;
@@ -1352,6 +1337,7 @@ void CSTabBarTouchCancel(MMTabBar *bar) {
     CSLiquidSettle(s,YES);
 }
 BOOL CSTabBarContainsPoint(MMTabBar *bar, CGPoint point, BOOL *handled) {
+    if (CSWeChatGlassBar(bar)) return CSTabBarWeChatGlassContainsPoint(bar,point,handled);
     CSTabBarState *s=CSState(bar,NO);
     *handled=s.applied && CSTabBarPreferences.current.enabled;
     if (!*handled || bar.hidden || bar.alpha<.01 || !bar.userInteractionEnabled) return NO;
@@ -1360,13 +1346,14 @@ BOOL CSTabBarContainsPoint(MMTabBar *bar, CGPoint point, BOOL *handled) {
     return s.functionRect.size.width>0 && [[UIBezierPath bezierPathWithRoundedRect:s.functionRect cornerRadius:MIN(s.functionRect.size.width,s.functionRect.size.height)/2] containsPoint:point];
 }
 UIView *CSTabBarHitTest(MMTabBar *bar, CGPoint point, UIEvent *event, BOOL *handled) {
+    if (CSWeChatGlassBar(bar)) {
+        *handled=NO;
+        return nil;
+    }
     CSTabBarState *s=CSState(bar,NO);
     if (!CSTabBarContainsPoint(bar,point,handled)) return nil;
     if (s.functionRect.size.width>0 && CGRectContainsPoint(s.functionRect,point)) {
         return [s.functionButton hitTest:[bar convertPoint:point toView:s.functionButton] withEvent:event];
-    }
-    if (s.systemGlass) {
-        return [s.systemGlass hitTest:[bar convertPoint:point toView:s.systemGlass] withEvent:event];
     }
     for (UIControl *control in s.trackingControls.reverseObjectEnumerator) {
         NSUInteger index=[s.trackingControls indexOfObjectIdenticalTo:control];
@@ -1389,36 +1376,7 @@ UIView *CSTabBarHitTest(MMTabBar *bar, CGPoint point, UIEvent *event, BOOL *hand
     if (self.snapshotSource || !self.applied || !self.geometryApplied || !p.enabled || p.structure==CSTabBarStructureClassic ||
         bar.hidden || bar.alpha<.01 || !bar.userInteractionEnabled || !self.functionButton.window ||
         self.functionButton.window!=bar.window || self.controller.viewIfLoaded.window!=bar.window) return;
-    BOOL nativeButton=self.functionButton.configuration!=nil;
-    BOOL hasNativeBar=self.systemGlass!=nil;
-    if (!hasNativeBar && !nativeButton) {
-        [CSQuickPanelActionRouter performActionWithIdentifier:p.functionAction fromViewController:(UIViewController *)self.controller];
-        return;
-    }
-    if (self.functionActionPending) return;
-    self.functionActionPending=YES;
-    NSUInteger generation=++self.functionActionGeneration;
-    NSUInteger selected=self.controller.selectedIndex;
-    NSString *action=[p.functionAction copy];
-    __weak CSTabBarState *weakState=self;
-    __weak CSTabBarSystemGlass *glass=self.systemGlass;
-    __weak UIWindow *window=bar.window;
-    __weak MMTabBarController *controller=self.controller;
-    // Release any main-bar lens tracking and let UIKit finish the button event
-    // before a push or presentation can rebuild the view hierarchy.
-    [self.systemGlass invalidateInteraction];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        CSTabBarState *state=weakState;
-        if (!state || state.functionActionGeneration!=generation) return;
-        state.functionActionPending=NO;
-        CSTabBarPreferences *current=CSTabBarPreferences.current;
-        if ((hasNativeBar && !glass) || state.systemGlass!=glass || (state.functionButton.configuration!=nil)!=nativeButton ||
-            state.controller!=controller || !CSFeedbackVisible(state) ||
-            !state.bar.userInteractionEnabled || state.bar.window!=window || state.functionButton.window!=window ||
-            controller.viewIfLoaded.window!=window || controller.selectedIndex!=selected ||
-            ![current.functionAction isEqualToString:action] || current.structure==CSTabBarStructureClassic) return;
-        [CSQuickPanelActionRouter performActionWithIdentifier:action fromViewController:(UIViewController *)controller];
-    });
+    [CSQuickPanelActionRouter performActionWithIdentifier:p.functionAction fromViewController:(UIViewController *)self.controller];
 }
 @end
 
@@ -1426,6 +1384,7 @@ static atomic_bool CSPreferencesPending;
 static void CSRefreshPreferences(void) {
     CSRequestMainRefresh(&CSPreferencesPending, ^{
         [CSTabBarPreferences reload];
+        CSTabBarWeChatGlassPreferencesDidChange();
         for (MMTabBar *bar in CSBars.allObjects) {
             CSTabBarState *s=CSState(bar,NO); CSStop(s);
             [bar setNeedsLayout];
@@ -1441,7 +1400,6 @@ static void CSResumeVisibleAnimations(void) {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (MMTabBar *bar in CSBars.allObjects) {
         CSTabBarState *s=CSState(bar,NO);
-        CSRefreshSystemGlass(s);
         CSReconcileClickEffect(s);
         CSReconcileCapsule(s,NO);
         if (s.applied && s.geometryApplied) CSEnsureBorderAnimation(s);

@@ -38,6 +38,15 @@ int main(void) { @autoreleasepool {
     }
     [defaults removeObjectForKey:CSGroupRegionCornerPercentKey];
     Check(!CSGroupRegionCornerPercent(defaults),@"reset restores the default rather than imposing a fixed ratio");
+    Check(!CSGroupRegionHorizontalInset(defaults),@"an absent inset preserves the inherited margins");
+    for (NSNumber *inset in @[@0,@15.5,@30]) {
+        [defaults setObject:inset forKey:CSGroupRegionHorizontalInsetKey];
+        Check([CSGroupRegionHorizontalInset(defaults) isEqual:inset],@"the override preserves zero and fractional points");
+    }
+    for (id invalid in @[@YES,@NO,@"zero",@(-0.01),@30.01,@(NAN),@(INFINITY)]) {
+        [defaults setObject:invalid forKey:CSGroupRegionHorizontalInsetKey];
+        Check(!CSGroupRegionHorizontalInset(defaults),@"invalid overrides use the inherited margins");
+    }
     [defaults removePersistentDomainForName:suite];
     printf("Group page preferences: %lu checks, %lu failures\n",(unsigned long)checks,(unsigned long)failures);
     return failures ? 1 : 0;

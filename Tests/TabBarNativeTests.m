@@ -141,7 +141,7 @@ static NSProcessInfoThermalState testThermalState=NSProcessInfoThermalStateNomin
 #import "TabBarStructureTests.h"
 #import "TabBarFunctionColorTests.h"
 #import "TabBarMaterialTests.h"
-#import "TabBarSystemGlassTests.h"
+#import "TabBarWeChatGlassTests.h"
 #import "TabBarStableUpdateTests.h"
 int main(int argc,const char *argv[]) { @autoreleasepool {
     NSString *suite=[@"com.wechatimprove.test.tabbar." stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -326,7 +326,7 @@ int main(int argc,const char *argv[]) { @autoreleasepool {
         TestTabBarStructures(controller,bar,items,buttons,suite);
         TestTabBarFunctionColors(suite);
         TestTabBarMaterials(suite);
-        TestTabBarSystemGlass(suite);
+        TestTabBarWeChatGlass(suite);
         TestTabBarStableUpdates(suite);
         // Border pulses must never tint a transparent bar interior or animate its background.
         [isolated setDouble:0 forKey:kTabBarBgColorAlphaKey];

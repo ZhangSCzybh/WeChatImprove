@@ -8,6 +8,7 @@
 @property(nonatomic, weak) id testOwner;
 - (void)didMoveToSuperview;
 - (void)traitCollectionDidChange:(UITraitCollection *)previous;
+- (void)setNeedsDisplay;
 @end
 @interface UIViewController (StyleTest)
 - (void)viewWillAppear:(BOOL)animated;

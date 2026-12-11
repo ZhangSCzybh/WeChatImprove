@@ -1,7 +1,7 @@
 #import "../Controllers/CSBackupBootstrap.h"
 #import "CSTabBarNativeAdapter.h"
 #import "CSTabBarSwipeSwitcher.h"
-#import "CSTabBarSystemGlass.h"
+#import "CSTabBarWeChatGlass.h"
 
 // Keep native navigation, badge content, keyboard handling and visibility decisions intact.
 %hook MMTabBar
@@ -182,26 +182,76 @@
 %end
 
 
-// Same scoped floating visual-provider entry point used by WCTabBarGlass.
-// Every unrelated system tab bar retains its original UIKit provider.
-%group CSNativeSystemGlassDesign
-%hook UITabBar
-+ (Class)_visualProviderClassForTabBar:(UITabBar *)bar {
-    Class provider=[CSTabBarSystemGlass visualProviderClassForTabBar:bar];
-    if (provider) return provider;
-    return %orig;
+%group CSWeChatGlassTabBar
+%hook WCLiquidGlassTabBarItemContentView
+- (void)layoutSubviews {
+    %orig;
+    CSTabBarLayoutWeChatGlassItemIcons((UIView *)self);
+}
+%end
+
+%hook WCTabBarController
+- (CGRect)tabBarFrame {
+    return CSTabBarWeChatGlassFrame(self,%orig);
+}
+- (void)updateTabBarLayout {
+    %orig;
+    CSTabBarUpdate((id)self.tabBarView);
+}
+%end
+
+%hook WCLiquidGlassTabBarView
+- (void)updateGeometry {
+    %orig;
+    CSTabBarWeChatGlassDidUpdateGeometry(self);
+}
+- (void)layoutItemViews {
+    %orig;
+    CSTabBarUpdate((id)self);
+}
+- (CGPoint)selectionPosition {
+    return CSTabBarWeChatGlassSelectionPosition(self,%orig);
+}
+- (CGFloat)itemWidth {
+    return CSTabBarWeChatGlassItemWidth(self,%orig);
+}
+- (CGFloat)clampedTrackingPosition {
+    return CSTabBarWeChatGlassTrackingPosition(self,%orig);
+}
+- (NSUInteger)indexAtPoint:(CGPoint)point {
+    return CSTabBarWeChatGlassIndexAtPoint(self,point,%orig(point));
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    BOOL handled=NO;
+    UIView *hit=CSTabBarWeChatGlassHitTest(self,point,event,&handled);
+    return handled ? hit : %orig(point,event);
+}
+- (UIView *)snapshotViewAfterScreenUpdates:(BOOL)afterUpdates {
+    return CSTabBarWeChatGlassSnapshot(self,%orig(afterUpdates));
+}
+- (void)didMoveToWindow {
+    %orig;
+    CSTabBarUpdate((id)self);
+}
+- (void)setHidden:(BOOL)hidden {
+    %orig(hidden);
+    CSTabBarUpdate((id)self);
 }
 %end
 %end
 
 %ctor {
-    if (@available(iOS 26.0, *)) { %init(CSNativeSystemGlassDesign); }
     CSBackupWhenReady(^{
         CSTabBarInstallObservers();
         CSTabBarSwipeInstallObservers();
         %init;
         if (NSClassFromString(@"WCTabBarView") && NSClassFromString(@"WCTabBarController")) {
             %init(CSModernTabBar);
+        }
+        if (@available(iOS 26.0, *)) {
+            if (NSClassFromString(@"WCLiquidGlassTabBarView") && NSClassFromString(@"WCTabBarController")) {
+                %init(CSWeChatGlassTabBar);
+            }
         }
     });
 }

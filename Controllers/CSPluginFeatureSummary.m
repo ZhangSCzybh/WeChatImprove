@@ -155,7 +155,7 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"tabbar", @"standard", @[@"com.wechat.enhance.tabbar_style.enabled"]],
         @[@"quick_panel", @"standard", @[@"com.wechat.enhance.quick_panel.enabled"]],
         @[@"attachments", @"standard", @[@"com.wechat.tweak.chat.attachment.layout.enabled"]],
-        @[@"input", @"standard", @[@"com.wechat.enhance.inputText.enabled", @"com.wechat.enhance.inputText.roundedCorners", @"com.wechat.enhance.inputText.border.enabled", @"com.wechat.enhance.inputText.gesture.enabled", @"com.wechat.enhance.inputText.liquidGlass.enabled"]],
+        @[@"input", @"standard", @[@"com.wechat.enhance.inputText.enabled", @"com.wechat.enhance.inputText.gesture.enabled"]],
         @[@"groups", @"standard", @[@"com.wechat.enhance.chat_group.enabled"]],
         @[@"message_time", @"standard", @[@"com.wechat.enhance.messageTime.enabled"]],
         @[@"background_blur", @"legacy", @[@"com.wechat.tweak.background.blur.enabled"]],
@@ -176,18 +176,8 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
     id statisticsEnabled=reader(@"standard", CSMessageStatisticsEnabledKey);
     states[@"message_statistics"]=@([statisticsEnabled isKindOfClass:NSNumber.class] && [statisticsEnabled isEqual:@YES]);
     if (![states[@"input"] boolValue]) {
-        states[@"input"]=@(CSInputTextWidthPercent(reader(@"standard", CSInputTextWidthPercentPreference))>0 ||
-                           CSInputTextBaseHeight(reader(@"standard", CSInputTextBaseHeightPreference))>0 ||
-                           CSInputTextVoicePlaceholder(reader(@"standard", CSInputTextVoicePlaceholderPreference)).length>0 ||
+        states[@"input"]=@(CSInputTextVoicePlaceholder(reader(@"standard", CSInputTextVoicePlaceholderPreference)).length>0 ||
                            IsArchivedColor(reader(@"standard", @"com.wechat.enhance.inputText.backgroundColor")));
-    }
-    if (![states[@"input"] boolValue]) {
-        for (NSString *key in CSInputTextIconSizePreferences()) {
-            if (CSInputTextIconSize(reader(@"standard", key))>0) {
-                states[@"input"]=@YES;
-                break;
-            }
-        }
     }
 
     NSMutableArray *cleanKeys=[NSMutableArray array];

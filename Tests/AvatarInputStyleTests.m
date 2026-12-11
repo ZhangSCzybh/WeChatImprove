@@ -1,10 +1,9 @@
 #import <UIKit/UIKit.h>
 #import "CSAvatarRotation.h"
-#import "CSInputTextDimensions.h"
 #import "CSInputTextStyle.h"
-#import "CSTabBarMaterialView.h"
 #import <objc/runtime.h>
 #import <assert.h>
+#import <math.h>
 
 static NSUInteger checks;
 #define Check(condition) do { checks++; if (!(condition)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#condition); abort(); } } while(0)
@@ -35,6 +34,14 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
 - (void)setBorderWidth:(CGFloat)value { self.styleWrites++;[super setBorderWidth:value]; }
 - (void)setBorderColor:(CGColorRef)value { self.styleWrites++;[super setBorderColor:value]; }
 @end
+// Inject invalid host-side observations without relying on QuartzCore accepting
+// NaN or infinity in its production cornerRadius setter.
+@interface TestNativeCornerLayer : CALayer
+@property(nonatomic) CGFloat observedCornerRadius;
+@end
+@implementation TestNativeCornerLayer
+- (CGFloat)cornerRadius { return self.observedCornerRadius; }
+@end
 @interface TestNativeInner : NSObject
 @property(nonatomic,strong) UIColor *placeHolderColor;
 @property(nonatomic) BOOL placeholderMultiLine;
@@ -45,6 +52,8 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
 @property(nonatomic,strong) UIView *iconBackroundView, *textMaskView;
 @property(nonatomic,strong) UIImageView *staticIcon, *preparingIcon, *activeIcon;
 @property(nonatomic) NSUInteger nativeTaps;
+@property(nonatomic) BOOL writesNativeHitFrame;
+@property(nonatomic) CGRect nativeHitFrame;
 - (void)handleNativeTap;
 @end
 @implementation TestNativeDictation
@@ -66,6 +75,10 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
     return self;
 }
 - (void)handleNativeTap { self.nativeTaps++; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.writesNativeHitFrame) self.iconButton.frame = self.nativeHitFrame;
+}
 @end
 @interface TestNativeInput : UIView
 @property(nonatomic,strong) UIImageView *backgroundView;
@@ -75,7 +88,10 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
 @property(nonatomic,strong) TestNativeInner *textView;
 @property(nonatomic) NSUInteger writes,nativeLayouts,nativeMoves,nativeAdjustments;
 @property(nonatomic) double textViewMinHeight,textViewOriginHeight;
+@property(nonatomic) BOOL keepHeightWhenTextChange, shouldDisableAdjustSize, bShowingTranslateTool;
+@property(nonatomic, copy) void (^duringContentSizeChange)(void);
 @property(nonatomic) CGFloat dictationGlyphShiftY;
+@property(nonatomic) CGFloat nativeShownDictationY;
 @property(nonatomic,copy) NSString *typedText;
 @property(nonatomic) NSRange selectedRange;
 - (void)setPlaceHolderColor:(UIColor *)color;
@@ -83,8 +99,11 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
 - (void)setPlaceholder:(NSString *)text animated:(BOOL)animated;
 - (void)setAttributedPlaceholder:(NSAttributedString *)text animated:(BOOL)animated;
 - (void)resetTextViewOriginHeight:(double)height;
+- (void)changeContentSize;
 - (CGSize)adjustSize;
 - (void)refreshDictationIconPosition;
+- (void)showDictationIcon:(BOOL)show animated:(BOOL)animated;
+- (void)recoverDictationIconTemporary;
 @end
 @implementation TestNativeInput
 - (instancetype)init { if ((self=[super init])) { self.layer=[CountingLayer layer];_textView=[TestNativeInner new];_textView.placeHolderColor=[UIColor colorWithWhite:.3 alpha:1];_placeHolder=@"Native"; }return self; }
@@ -104,12 +123,28 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
     self.nativeAdjustments++;
     return CGSizeMake(CGRectGetWidth(self.frame), MAX(self.textViewOriginHeight, self.textViewMinHeight));
 }
+- (void)changeContentSize {
+    if (self.duringContentSizeChange) self.duringContentSizeChange();
+}
 - (void)refreshDictationIconPosition {
     TestNativeDictation *dictation = self.dictationIcon;
     if (!dictation) return;
     for (UIImageView *glyph in @[dictation.staticIcon, dictation.preparingIcon, dictation.activeIcon]) {
         glyph.center = CGPointMake(glyph.center.x, glyph.center.y + self.dictationGlyphShiftY);
     }
+}
+- (void)showDictationIcon:(BOOL)show animated:(BOOL)animated {
+    self.dictationIcon.hidden = !show;
+    if (!show) return;
+    CGRect frame = self.dictationIcon.frame;
+    frame.origin.y = self.nativeShownDictationY;
+    self.dictationIcon.frame = frame;
+}
+- (void)recoverDictationIconTemporary {
+    self.dictationIcon.hidden = NO;
+    CGRect frame = self.dictationIcon.frame;
+    frame.origin.y = self.nativeShownDictationY;
+    self.dictationIcon.frame = frame;
 }
 @end
 @interface TestNativeTool : UIView {
@@ -120,7 +155,7 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
 @property(nonatomic,strong) UIView *fakeTextBackgroundView;
 @property(nonatomic,strong) UIButton *recordButton, *expressionButton, *inputModeChangeButton, *attachmentButton;
 @property(nonatomic) NSUInteger nativeUpdates;
-@property(nonatomic) CGFloat nativeInputWidth, extraLineHeight, nativeBottomInset;
+@property(nonatomic) CGFloat nativeInputWidth, extraLineHeight, nativeBottomInset, nativeHeightInset;
 @property(nonatomic) unsigned long long positionMode;
 @property(nonatomic,copy) void (^duringRecordingFade)(void);
 - (double)getDefaultTextViewHeight;
@@ -140,7 +175,7 @@ static void Pump(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTim
     self.nativeUpdates++;
     if (self.nativeInputWidth > 0) {
         double baseline = [self getDefaultTextViewHeight];
-        CGFloat textHeight = MAX(self.textView.textViewOriginHeight, self.textView.textViewMinHeight) + self.extraLineHeight;
+        CGFloat textHeight = MAX(self.textView.textViewOriginHeight, self.textView.textViewMinHeight) + self.extraLineHeight + self.nativeHeightInset;
         self.textView.frame = CGRectMake(50, 8, self.nativeInputWidth, textHeight);
         self.recordButton.frame = CGRectMake(50, 8, self.nativeInputWidth, baseline);
         CGFloat growth = self.recordButton.hidden ? textHeight - baseline : 0;
@@ -252,24 +287,24 @@ static void TestInputs(CountingDefaults *defaults,UIWindow *window) {
     [chat viewWillAppear:NO];[view layoutSubviews];Check([view.placeHolder isEqual:@"Native"]);Check(view.writes==0);
     InputSet(defaults,@"enabled",@YES);InputSet(defaults,@"roundedCorners",@YES);InputSet(defaults,@"border.enabled",@YES);InputSet(defaults,@"content",@"Custom");
     NSData *color=[NSKeyedArchiver archivedDataWithRootObject:[UIColor colorWithWhite:.8 alpha:1] requiringSecureCoding:YES error:NULL];Check(color!=nil);InputSet(defaults,@"color",color);InputSet(defaults,@"alpha",@0);
-    CSInputTextStylePreferencesChanged();Pump();Check([view.placeHolder isEqual:@"Custom"]);Check(view.textView.placeHolderColor.alpha==0);Check(view.textView.placeholderMultiLine);Check(view.layer.cornerRadius==18);Check(view.layer.borderWidth==1);
+    CSInputTextStylePreferencesChanged();Pump();Check([view.placeHolder isEqual:@"Custom"]);Check(view.textView.placeHolderColor.alpha==0);Check(view.textView.placeholderMultiLine);Check(view.layer.cornerRadius==4);Check(view.layer.borderWidth==2);
     NSAttributedString *cached=view.attributePlaceholder;NSUInteger reads=defaults.reads,decodeCount=decodes,fonts=CSStyleTestFonts,writes=view.writes,layerWrites=((CountingLayer*)view.layer).styleWrites,resolutions=CSStyleTestColorResolutions;
     for(NSUInteger i=0;i<10000;i++) { [view layoutSubviews];[tool layoutSubviews];[tool updateToolViewHeight:NO]; }
     Check(defaults.reads==reads);Check(decodes==decodeCount);Check(CSStyleTestFonts==fonts);Check(view.writes==writes);Check(((CountingLayer*)view.layer).styleWrites==layerWrites);Check(view.attributePlaceholder==cached);Check(view.nativeLayouts==10001);Check(tool.nativeUpdates==20000);
     Check(CSStyleTestColorResolutions==resolutions);
     Check([view.typedText isEqual:@"未发送内容"]);Check(NSEqualRanges(view.selectedRange,NSMakeRange(2,1)));
-    for(NSUInteger i=0;i<1000;i++)Post(NSUserDefaultsDidChangeNotification,defaults);Pump();Check(defaults.reads-reads==20);Check(decodes==decodeCount);Check(view.writes==writes);
+    for(NSUInteger i=0;i<1000;i++)Post(NSUserDefaultsDidChangeNotification,defaults);Pump();Check(defaults.reads-reads==8);Check(decodes==decodeCount);Check(view.writes==writes);
     [view setPlaceholder:@"新原生占位" animated:YES];Check([view.placeHolder isEqual:@"Custom"]);Check([view.attributePlaceholder.string isEqual:@"Custom"]);
     NSAttributedString *nativeAttributed=[[NSAttributedString alloc] initWithString:@"原生富文本"];
     [view setAttributedPlaceholder:nativeAttributed animated:YES];Check([view.attributePlaceholder.string isEqual:@"Custom"]);
     TestNativeInner *newInner=[TestNativeInner new];newInner.placeHolderColor=nativeColor;view.textView=newInner;[view layoutSubviews];Check(view.textView.placeholderMultiLine);Check(view.textView.placeHolderColor.alpha==0);
     UIColor *laterNativeColor=[UIColor colorWithWhite:.1 alpha:1];[view setPlaceHolderColor:laterNativeColor];[view setPlaceHolderMultiLine:NO];Check(view.textView.placeholderMultiLine);
-    UITraitCollection *dark=[UITraitCollection new];dark.userInterfaceStyle=UIUserInterfaceStyleDark;view.traitCollection=dark;[view traitCollectionDidChange:nil];Check(CGColorGetComponents(view.layer.borderColor)[0]>.6);Check(CSStyleTestColorResolutions==resolutions+1);
-    view.layer.cornerRadius=6;view.layer.borderWidth=3;[view layoutSubviews];Check(view.layer.cornerRadius==18);Check(view.layer.borderWidth==1);
+    UITraitCollection *dark=[UITraitCollection new];dark.userInterfaceStyle=UIUserInterfaceStyleDark;view.traitCollection=dark;[view traitCollectionDidChange:nil];Check(CGColorEqualToColor(view.layer.borderColor,nativeBorder.CGColor));Check(CSStyleTestColorResolutions==resolutions);
+    view.layer.cornerRadius=6;view.layer.borderWidth=3;[view layoutSubviews];Check(view.layer.cornerRadius==6);Check(view.layer.borderWidth==3);
     InputSet(defaults,@"enabled",@NO);InputSet(defaults,@"roundedCorners",@NO);InputSet(defaults,@"border.enabled",@NO);CSInputTextStylePreferencesChanged();Pump();
     Check([view.placeHolder isEqual:@"新原生占位"]);Check([view.attributePlaceholder isEqual:nativeAttributed]);Check(view.textView.placeHolderColor==laterNativeColor);Check(!view.textView.placeholderMultiLine);Check(view.layer.cornerRadius==6);Check(!view.clipsToBounds);Check(view.layer.borderWidth==3);Check(CGColorEqualToColor(view.layer.borderColor,nativeBorder.CGColor));
     writes=view.writes;[view layoutSubviews];Check(view.writes==writes);
-    InputSet(defaults,@"border.enabled",@YES);CSInputTextStylePreferencesChanged();Pump();Check(view.layer.borderWidth==1);Check(view.layer.cornerRadius==6);Check([view.placeHolder isEqual:@"新原生占位"]);
+    InputSet(defaults,@"border.enabled",@YES);CSInputTextStylePreferencesChanged();Pump();Check(view.layer.borderWidth==3);Check(view.layer.cornerRadius==6);Check([view.placeHolder isEqual:@"新原生占位"]);
     InputSet(defaults,@"enabled",@YES);InputSet(defaults,@"color",[@"bad archive" dataUsingEncoding:NSUTF8StringEncoding]);InputSet(defaults,@"content",@"Updated");CSInputTextStylePreferencesChanged();Pump();Check([view.placeHolder isEqual:@"Updated"]);decodeCount=decodes;[view layoutSubviews];Check(decodes==decodeCount);
     MMGrowTextView *unrelated=[MMGrowTextView new];[window addSubview:unrelated];[unrelated layoutSubviews];Check([unrelated.placeHolder isEqual:@"Native"]);Check(unrelated.writes==0);
     [chat viewWillDisappear:NO];Check([view.placeHolder isEqual:@"新原生占位"]);Check(view.layer.borderWidth==3);[chat viewWillAppear:NO];Check([view.placeHolder isEqual:@"Updated"]);
@@ -282,587 +317,89 @@ static void TestInputs(CountingDefaults *defaults,UIWindow *window) {
     // Notification delivery must return while the main thread is occupied.
     reads=defaults.reads;dispatch_semaphore_t finished=dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{ for(NSUInteger i=0;i<1000;i++)Post(NSUserDefaultsDidChangeNotification,nil);dispatch_semaphore_signal(finished); });
-    Check(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC))==0);Check(defaults.reads==reads);Pump();Check(defaults.reads-reads==20);
+    Check(dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC))==0);Check(defaults.reads==reads);Pump();Check(defaults.reads-reads==8);
     [chat.view removeFromSuperview];[unrelated removeFromSuperview];
 }
 
-static NSArray<CSTabBarMaterialView *> *VisibleGlass(UIView *row) {
-    NSMutableArray<CSTabBarMaterialView *> *surfaces=[NSMutableArray array];
-    for (UIView *view in row.subviews) {
-        if ([view isKindOfClass:CSTabBarMaterialView.class] && !view.hidden) {
-            [surfaces addObject:(CSTabBarMaterialView *)view];
-        }
+static void TestInputRetiredAppearance(CountingDefaults *defaults, UIWindow *window) {
+    InputSet(defaults,@"enabled",@NO);
+    InputSet(defaults,@"roundedCorners",@YES);
+    InputSet(defaults,@"cornerRadius",@24);
+    InputSet(defaults,@"border.enabled",@YES);
+    InputSet(defaults,@"border.width",@4);
+    InputSet(defaults,@"liquidGlass.enabled",@YES);
+    InputSet(defaults,@"dimensions.widthPercent",@80);
+    InputSet(defaults,@"dimensions.baseHeight",@56);
+    for (NSString *icon in @[@"modeSize", @"microphoneSize", @"emojiSize", @"attachmentSize"]) {
+        InputSet(defaults,[@"icons." stringByAppendingString:icon],@32);
     }
-    return surfaces;
-}
+    InputSet(defaults,@"voicePlaceholder",@"自定义语音占位");
+    UIColor *customColor=[UIColor colorWithWhite:.8 alpha:1];
+    InputSet(defaults,@"backgroundColor",[NSKeyedArchiver archivedDataWithRootObject:customColor
+        requiringSecureCoding:YES error:NULL]);
+    NSDictionary *savedDefaults=[defaults.values copy];
+    CSInputTextStylePreferencesChanged();
+    Pump();
 
-static CSTabBarMaterialView *GlassAtPoint(UIView *row, CGPoint point) {
-    for (CSTabBarMaterialView *surface in VisibleGlass(row)) {
-        if (CGRectContainsPoint(surface.frame,point)) return surface;
-    }
-    return nil;
-}
-
-static UIButton *InputIconButton(CGRect frame, NSString *symbol) {
-    UIButton *button = [[MMUIButton alloc] initWithFrame:frame];
-    UIImage *artwork = [UIImage systemImageNamed:symbol];
-    artwork.size = CGSizeMake(24, 24);
-    [button setImage:artwork forState:UIControlStateNormal];
-    button.imageView.frame = CGRectMake((CGRectGetWidth(frame) - 24) / 2, (CGRectGetHeight(frame) - 24) / 2, 24, 24);
-    return button;
-}
-
-static CGFloat InputButtonDisplayedIconWidth(UIButton *button) {
-    return CGRectGetWidth([button.imageView convertRect:button.imageView.bounds toView:button]);
-}
-
-static CGRect CenteredIconFrame(UIImageView *glyph, UIView *row) {
-    CGRect bounds = glyph.bounds;
-    return [glyph convertRect:CGRectInset(bounds, (CGRectGetWidth(bounds) - glyph.image.size.width) / 2,
-                                         (CGRectGetHeight(bounds) - glyph.image.size.height) / 2) toView:row];
-}
-
-static void TestInputGlass(CountingDefaults *defaults, UIWindow *window) {
-    Check([CSInputTextLiquidGlassEnabledKey isEqual:Key(@"liquidGlass.enabled")]);
-    Check([CSInputTextBackgroundColorKey isEqual:Key(@"backgroundColor")]);
     BaseMsgContentViewController *chat=[BaseMsgContentViewController new];
     chat.view=[[UIView alloc] initWithFrame:window.bounds];
-    chat.view.safeAreaInsets=(UIEdgeInsets){0,0,24,0};
     chat.view.testOwner=chat;
     [window addSubview:chat.view];
-    MMInputToolView *tool=[MMInputToolView new];
-    tool.frame=CGRectMake(0,CGRectGetHeight(chat.view.bounds)-104,390,80);
+    MMInputToolView *tool=[[MMInputToolView alloc] initWithFrame:CGRectMake(0,749,390,95)];
     [chat.view addSubview:tool];
-    UIView *row=[[UIView alloc] initWithFrame:tool.bounds];
-    [tool addSubview:row];
-    tool.toolView=row;
-    UIView *keyboardBackdrop = [[UIView alloc] initWithFrame:CGRectMake(0,80,390,24)];
-    tool->m_keyboardBackgroundView = keyboardBackdrop;
-    [tool addSubview:keyboardBackdrop];
-    UIBlurEffect *originalBlur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    UIVisualEffectView *nativeBackdropBlur = [[UIVisualEffectView alloc] initWithEffect:originalBlur];
-    nativeBackdropBlur.frame = row.bounds;
-    nativeBackdropBlur.tag = 102289;
-    [row addSubview:nativeBackdropBlur];
-    UIVisualEffectView *unrelatedBlur = [[UIVisualEffectView alloc] initWithEffect:originalBlur];
-    unrelatedBlur.frame = row.bounds;
-    unrelatedBlur.tag = 102290;
-    [row addSubview:unrelatedBlur];
-    MMGrowTextView *input=[MMGrowTextView new];
-    input.frame=CGRectMake(50,8,236,38);
-    input.typedText=@"正在写的草稿";
-    input.selectedRange=NSMakeRange(1,2);
-    input.backgroundView=[[UIImageView alloc] initWithFrame:input.bounds];
-    [input addSubview:input.backgroundView];
-    tool.textView=input;
-    tool.fakeTextBackgroundView=[[UIView alloc] initWithFrame:input.frame];
-    tool.recordButton=[[MMTransparentButton alloc] initWithFrame:CGRectMake(50,8,236,38)];
-    tool.recordButton.hidden=YES;
-    tool.inputModeChangeButton=[[UIButton alloc] initWithFrame:CGRectMake(8,8,36,38)];
-    tool.expressionButton=[[UIButton alloc] initWithFrame:CGRectMake(288,8,36,38)];
-    tool.attachmentButton=[[UIButton alloc] initWithFrame:CGRectMake(334,8,36,38)];
-    for (UIView *target in @[tool.fakeTextBackgroundView,input,tool.recordButton,tool.inputModeChangeButton,
-                              tool.expressionButton,tool.attachmentButton]) [row addSubview:target];
-
-    UIColor *nativeFill=[UIColor colorWithWhite:.94 alpha:1];
-    UIColor *nativeBorder=[UIColor colorWithWhite:.2 alpha:1];
-    UIColor *nativeBackdrop=[UIColor colorWithWhite:.82 alpha:1];
-    row.backgroundColor=nativeBackdrop;
-    input.backgroundColor=nativeFill;
-    tool.recordButton.backgroundColor=nativeFill;
-    UIImage *idleRecordingImage=[UIImage systemImageNamed:@"native-record-button-white-background"];
-    UIImage *pressedRecordingImage=[UIImage systemImageNamed:@"native-record-button-pressed-background"];
-    [tool.recordButton setBackgroundImage:idleRecordingImage forState:UIControlStateNormal];
-    [tool.recordButton setBackgroundImage:pressedRecordingImage forState:UIControlStateHighlighted];
-    UILabel *recordLabel=[[UILabel alloc] initWithFrame:tool.recordButton.bounds];
-    recordLabel.text=@"按住 说话";
-    [tool.recordButton addSubview:recordLabel];
-    input.layer.borderColor=nativeBorder.CGColor;
-    input.layer.borderWidth=2;
-    InputSet(defaults,@"enabled",@NO);
-    InputSet(defaults,@"border.enabled",@YES);
-    InputSet(defaults,@"border.width",@3);
-    [chat viewWillAppear:NO];
-    [tool layoutSubviews];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(VisibleGlass(row).count==0 && input.layer.borderWidth==3);
-    Check(!nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-
-    UIColor *desiredColor=[UIColor colorWithRed:.72 green:.62 blue:.95 alpha:1];
-    NSData *archived=[NSKeyedArchiver archivedDataWithRootObject:desiredColor requiringSecureCoding:YES error:NULL];
-    Check(archived!=nil);
-    [defaults setObject:archived forKey:CSInputTextBackgroundColorKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor,desiredColor.CGColor));
-    Check(nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-    Check(nativeBackdropBlur.effect == originalBlur && unrelatedBlur.effect == originalBlur);
-    nativeBackdropBlur.hidden = NO;
-    [tool layoutSubviews];
-    Check(nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-    Check(CGColorEqualToColor(input.backgroundColor.CGColor,nativeFill.CGColor));
-    UIView *safeAreaFill=tool.subviews.lastObject;
-    Check(safeAreaFill!=row && CGRectEqualToRect(safeAreaFill.frame,CGRectMake(0,80,390,24)));
-    Check(!safeAreaFill.userInteractionEnabled && CGColorEqualToColor(safeAreaFill.backgroundColor.CGColor,desiredColor.CGColor));
-    [tool bringSubviewToFront:keyboardBackdrop];
-    Check(tool.subviews.lastObject == keyboardBackdrop);
-    [tool layoutSubviews];
-    Check(tool.subviews.lastObject == safeAreaFill && !keyboardBackdrop.hidden);
-    [tool setInputMode:1 animated:NO];
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor,desiredColor.CGColor));
-    Check(CGColorEqualToColor(tool.recordButton.backgroundColor.CGColor,nativeFill.CGColor));
-    Check(tool.recordButton.currentBackgroundImage==idleRecordingImage);
-    [tool setInputMode:0 animated:NO];
-
-    [defaults setObject:@YES forKey:CSInputTextLiquidGlassEnabledKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    CSTabBarMaterialView *center=GlassAtPoint(row,input.center);
-    Check(center && VisibleGlass(row).count==3);
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor,desiredColor.CGColor));
-    Check(nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-    Check(GlassAtPoint(row,tool.expressionButton.center)==center);
-    Check(GlassAtPoint(row,tool.inputModeChangeButton.center)!=center);
-    Check(GlassAtPoint(row,tool.attachmentButton.center)!=center);
-    Check([row.subviews indexOfObject:center]<[row.subviews indexOfObject:input]);
-    Check(input.layer.borderWidth==0 && input.backgroundView.hidden && tool.fakeTextBackgroundView.hidden);
-    for (CSTabBarMaterialView *surface in VisibleGlass(row)) {
-        Check(!surface.userInteractionEnabled && !surface.contentView.userInteractionEnabled);
-        Check([surface hitTest:CGPointMake(10,10) withEvent:nil]==nil);
-    }
-    for (NSUInteger repeat=0; repeat<8; repeat++) [tool layoutSubviews];
-    Check(GlassAtPoint(row,input.center)==center && VisibleGlass(row).count==3);
-    Check([input.typedText isEqual:@"正在写的草稿"] && NSEqualRanges(input.selectedRange,NSMakeRange(1,2)));
-
-    [tool setInputMode:1 animated:YES];
-    CSTabBarMaterialView *voice=GlassAtPoint(row,tool.recordButton.center);
-    CSTabBarMaterialView *emoji=GlassAtPoint(row,tool.expressionButton.center);
-    Check(voice && emoji && voice!=emoji && VisibleGlass(row).count==4);
-    Check([row.subviews indexOfObject:voice]<[row.subviews indexOfObject:tool.recordButton]);
-    Check(tool.recordButton.userInteractionEnabled && [tool.recordButton hitTest:CGPointMake(10,10) withEvent:nil]==tool.recordButton);
-    Check(tool.recordButton.currentBackgroundImage==nil);
-    Check(tool.fakeTextBackgroundView.hidden);
-    Check([recordLabel.text isEqual:@"按住 说话"] && !recordLabel.hidden);
-    tool.recordButton.highlighted=YES;
-    [tool layoutSubviews];
-    Check(tool.recordButton.currentBackgroundImage==pressedRecordingImage);
-    tool.recordButton.highlighted=NO;
-    Check(tool.recordButton.currentBackgroundImage==nil);
-    UIImage *updatedRecordingImage=[UIImage systemImageNamed:@"next-native-record-button-background"];
-    UIColor *updatedNativeFill=[UIColor colorWithWhite:.91 alpha:1];
-    __block BOOL sampledRecordingFade = NO;
-    __weak TestNativeTool *transitioningTool = tool;
-    tool.duringRecordingFade = ^{
-        TestNativeTool *currentTool = transitioningTool;
-        UIButton *recordButton = currentTool.recordButton;
-        sampledRecordingFade = YES;
-        Check(!recordButton.hidden && recordButton.alpha == 0);
-        Check(recordButton.currentBackgroundImage == nil);
-        Check(CGColorEqualToColor(recordButton.backgroundColor.CGColor, UIColor.clearColor.CGColor));
-        [recordButton setBackgroundImage:updatedRecordingImage forState:UIControlStateNormal];
-        recordButton.backgroundColor = updatedNativeFill;
-        [currentTool layoutSubviews];
-        Check(recordButton.currentBackgroundImage == nil);
-        Check(CGColorEqualToColor(recordButton.backgroundColor.CGColor, UIColor.clearColor.CGColor));
-    };
-    [tool setInputMode:0 animated:YES];
-    Check(sampledRecordingFade && tool.recordButton.hidden && tool.recordButton.currentBackgroundImage == nil);
-    [tool setInputMode:1 animated:NO];
-    Check(tool.recordButton.currentBackgroundImage==nil);
-    voice=GlassAtPoint(row,tool.recordButton.center);
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor,desiredColor.CGColor));
-    CSTestReduceTransparencyEnabled=YES;
-    Post(UIAccessibilityReduceTransparencyStatusDidChangeNotification,nil);
-    Pump();
-    Check(voice.effect==nil && !voice.usingNativeGlass);
-    CSTestReduceTransparencyEnabled=NO;
-    Post(UIAccessibilityReduceTransparencyStatusDidChangeNotification,nil);
-    Pump();
-    Check(voice.effect!=nil);
-
-    [defaults setObject:@NO forKey:CSInputTextLiquidGlassEnabledKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(VisibleGlass(row).count==0 && CGColorEqualToColor(tool.recordButton.backgroundColor.CGColor,updatedNativeFill.CGColor));
-    Check(tool.recordButton.currentBackgroundImage==updatedRecordingImage);
-    tool.recordButton.highlighted=YES;
-    Check(tool.recordButton.currentBackgroundImage==pressedRecordingImage);
-    tool.recordButton.highlighted=NO;
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor,desiredColor.CGColor));
-    [tool setInputMode:0 animated:NO];
-    Check(input.layer.borderWidth==3);
-    Check(CGColorEqualToColor(input.backgroundColor.CGColor,nativeFill.CGColor));
-    Check(!input.backgroundView.hidden && !tool.fakeTextBackgroundView.hidden);
-    Check([[defaults objectForKey:Key(@"border.width")] integerValue]==3);
-
-    [defaults removeObjectForKey:CSInputTextBackgroundColorKey];
-    [defaults setObject:@YES forKey:CSInputTextLiquidGlassEnabledKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(VisibleGlass(row).count==3 && CGColorEqualToColor(row.backgroundColor.CGColor,nativeBackdrop.CGColor));
-    Check(safeAreaFill.superview==nil);
-    Check(!nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-
-    nativeBackdropBlur.hidden = YES;
-    [defaults setObject:archived forKey:CSInputTextBackgroundColorKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    [defaults removeObjectForKey:CSInputTextBackgroundColorKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(nativeBackdropBlur.hidden && !unrelatedBlur.hidden);
-    nativeBackdropBlur.hidden = NO;
-    [defaults setObject:archived forKey:CSInputTextBackgroundColorKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(nativeBackdropBlur.hidden && safeAreaFill.superview == tool);
-
-    [tool setInputMode:1 animated:NO];
-    [tool.recordButton setBackgroundImage:nil forState:UIControlStateNormal];
-    Check(tool.recordButton.currentBackgroundImage==nil);
-    [chat viewWillDisappear:NO];
-    Check(VisibleGlass(row).count==0 && input.layer.borderWidth==2);
-    Check(!nativeBackdropBlur.hidden && !unrelatedBlur.hidden && safeAreaFill.superview == nil);
-    Check(CGColorEqualToColor(row.backgroundColor.CGColor, nativeBackdrop.CGColor));
-    [defaults removeObjectForKey:CSInputTextBackgroundColorKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(tool.recordButton.currentBackgroundImage==nil && !tool.fakeTextBackgroundView.hidden);
-    Check(CGColorEqualToColor(input.layer.borderColor,nativeBorder.CGColor));
-    [chat.view removeFromSuperview];
-}
-
-static void TestInputToolbarIcons(CountingDefaults *defaults, UIWindow *window) {
-    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
-    chat.view = [[UIView alloc] initWithFrame:window.bounds];
-    chat.view.testOwner = chat;
-    [window addSubview:chat.view];
-    MMInputToolView *tool = [[MMInputToolView alloc] initWithFrame:CGRectMake(0, 770, 390, 74)];
-    [chat.view addSubview:tool];
-    chat.toolView = tool;
-    UIView *row = [[UIView alloc] initWithFrame:tool.bounds];
-    [tool addSubview:row];
-    tool.toolView = row;
-    MMGrowTextView *input = [[MMGrowTextView alloc] initWithFrame:CGRectMake(50, 8, 236, 38)];
-    TestNativeDictation *dictation = [[TestNativeDictation alloc] initWithFrame:CGRectMake(194, 0, 36, 38)];
-    UIColor *backdrop = [UIColor colorWithWhite:.87 alpha:1];
-    dictation.iconBackroundView.backgroundColor = backdrop;
-    input.dictationIcon = dictation;
-    [input addSubview:dictation];
-    tool.textView = input;
-    tool.recordButton = [[MMTransparentButton alloc] initWithFrame:input.frame];
-    tool.recordButton.hidden = YES;
-    [tool.recordButton setTitle:@"按住说话" forState:UIControlStateNormal];
-    [tool.recordButton setTitle:@"松开结束" forState:UIControlStateHighlighted];
-    [tool.recordButton setTitle:@"录音不可用" forState:UIControlStateDisabled];
-    tool.inputModeChangeButton = InputIconButton(CGRectMake(8, 8, 36, 38), @"waveform");
-    tool.expressionButton = InputIconButton(CGRectMake(288, 8, 36, 38), @"face.smiling");
-    tool.attachmentButton = InputIconButton(CGRectMake(334, 8, 36, 38), @"plus.circle");
-    UIImage *nativePlus = tool.attachmentButton.currentImage;
-    UIImage *nativePressedPlus = [UIImage systemImageNamed:@"highlighted.circle"];
-    [tool.attachmentButton setImage:nativePressedPlus forState:UIControlStateHighlighted];
-    for (UIView *control in @[input, tool.recordButton, tool.inputModeChangeButton,
-                              tool.expressionButton, tool.attachmentButton]) [row addSubview:control];
-    [chat viewWillAppear:NO];
-    [tool layoutSubviews];
-    CGRect modeFrame = tool.inputModeChangeButton.frame;
-    CGRect emojiFrame = tool.expressionButton.frame;
-    CGRect attachmentFrame = tool.attachmentButton.frame;
-    Check(InputButtonDisplayedIconWidth(tool.inputModeChangeButton) == 24);
-    Check(InputButtonDisplayedIconWidth(tool.expressionButton) == 24);
-    Check(InputButtonDisplayedIconWidth(tool.attachmentButton) == 24);
-    Check([tool.attachmentButton.currentImage.sourceImage.path isEqual:@"plus"]);
-    Check(tool.attachmentButton.currentImage.renderingMode == UIImageRenderingModeAlwaysOriginal);
-    Check(tool.attachmentButton.currentImage.appliedTint != nil);
-    Check([[tool.attachmentButton imageForState:UIControlStateHighlighted].sourceImage.path isEqual:@"plus"]);
-    Check([tool.expressionButton.currentImage.path isEqual:@"face.smiling"]);
-    UIImage *latestNativePlus = [UIImage systemImageNamed:@"plus.circle.fill"];
-    [tool.attachmentButton setImage:latestNativePlus forState:UIControlStateNormal];
-    Check(latestNativePlus != nativePlus && [tool.attachmentButton.currentImage.sourceImage.path isEqual:@"plus"]);
-    Check(dictation.textMaskView.hidden);
-    Check(CGColorEqualToColor(dictation.iconBackroundView.backgroundColor.CGColor, UIColor.clearColor.CGColor));
-    Check(VisibleGlass(dictation).count == 0);
-    CSTabBarMaterialView *sharedGlass = GlassAtPoint(row, input.center);
-    Check(sharedGlass && !sharedGlass.userInteractionEnabled);
-    CGRect micGlyphFrame = [dictation.staticIcon convertRect:dictation.staticIcon.bounds toView:row];
-    Check(CGRectContainsRect(sharedGlass.frame, micGlyphFrame));
-    Check(GlassAtPoint(row, tool.expressionButton.center) == sharedGlass);
-    CGFloat compactShift = dictation.staticIcon.transform.tx;
-    Check(compactShift > 0);
-    input.dictationGlyphShiftY = 12;
-    [input refreshDictationIconPosition];
-    Check(dictation.staticIcon.transform.tx == 0);
-    input.dictationGlyphShiftY = -12;
-    [input refreshDictationIconPosition];
-    Check(dictation.staticIcon.transform.tx == compactShift);
-    Check(VisibleGlass(dictation).count == 0);
-
-    // WeChat's microphone can draw a centered image in a view the size of its hit slot.
-    UIImageView *emojiGlyph = tool.expressionButton.imageView;
-    NSArray<UIImageView *> *paddedGlyphs = @[dictation.staticIcon, dictation.preparingIcon, dictation.activeIcon, emojiGlyph];
-    NSMutableArray<NSValue *> *usualGlyphFrames = [NSMutableArray array];
-    UIImage *usualEmojiArtwork = emojiGlyph.image;
-    CGRect micHitFrame = dictation.iconButton.frame;
-    for (UIImageView *glyph in paddedGlyphs) {
-        [usualGlyphFrames addObject:[NSValue valueWithCGRect:glyph.frame]];
-        UIImage *image = [UIImage systemImageNamed:@"native-padded-glyph"];
-        image.size = CGSizeMake(24, 24);
-        glyph.image = image;
-        glyph.contentMode = UIViewContentModeCenter;
-        glyph.transform = CGAffineTransformIdentity;
-        glyph.frame = glyph == emojiGlyph ? tool.expressionButton.bounds : micHitFrame;
-    }
-    CGFloat nativeVisibleGap = CGRectGetMinX(CenteredIconFrame(emojiGlyph, row)) -
-                               CGRectGetMaxX(CenteredIconFrame(dictation.staticIcon, row));
-    [tool layoutSubviews];
-    CGFloat visibleGap = CGRectGetMinX(CenteredIconFrame(emojiGlyph, row)) -
-                         CGRectGetMaxX(CenteredIconFrame(dictation.staticIcon, row));
-    Check(visibleGap > 0 && visibleGap < nativeVisibleGap);
-    Check(CGRectEqualToRect(dictation.iconButton.frame, micHitFrame));
-    Check(CGRectEqualToRect(tool.expressionButton.frame, emojiFrame));
-    for (NSUInteger index = 0; index < paddedGlyphs.count; index++) {
-        UIImageView *glyph = paddedGlyphs[index];
-        glyph.image = glyph == emojiGlyph ? usualEmojiArtwork : nil;
-        glyph.contentMode = UIViewContentModeScaleToFill;
-        glyph.frame = [usualGlyphFrames[index] CGRectValue];
-    }
-    [tool layoutSubviews];
-
-    CGRect micHitBounds = dictation.iconButton.bounds;
-    [dictation.iconButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-    Check(dictation.nativeTaps == 1);
-
-    [defaults setObject:@18 forKey:CSInputTextModeIconSizePreference];
-    [defaults setObject:@21 forKey:CSInputTextMicrophoneIconSizePreference];
-    [defaults setObject:@30 forKey:CSInputTextEmojiIconSizePreference];
-    [defaults setObject:@33 forKey:CSInputTextAttachmentIconSizePreference];
-    [defaults setObject:@"  按住留言  " forKey:CSInputTextVoicePlaceholderPreference];
-    UIColor *sharedColor = [UIColor colorWithRed:.22 green:.47 blue:.68 alpha:.8];
-    NSData *sharedColorData = [NSKeyedArchiver archivedDataWithRootObject:sharedColor requiringSecureCoding:YES error:NULL];
-    Check(sharedColorData != nil);
-    InputSet(defaults, @"enabled", @NO);
-    InputSet(defaults, @"fontSize", @23);
-    InputSet(defaults, @"bold", @YES);
-    InputSet(defaults, @"color", sharedColorData);
-    InputSet(defaults, @"alpha", @.35);
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(InputButtonDisplayedIconWidth(tool.inputModeChangeButton) == 18);
-    Check(InputButtonDisplayedIconWidth(tool.expressionButton) == 30);
-    Check(InputButtonDisplayedIconWidth(tool.attachmentButton) == 33);
-    Check(CGRectEqualToRect(tool.inputModeChangeButton.bounds, (CGRect){.size = modeFrame.size}));
-    Check(CGRectEqualToRect(tool.expressionButton.bounds, (CGRect){.size = emojiFrame.size}));
-    Check(CGRectEqualToRect(tool.attachmentButton.bounds, (CGRect){.size = attachmentFrame.size}));
-    Check(CGRectEqualToRect(dictation.iconButton.bounds, micHitBounds));
-    for (UIImageView *icon in @[dictation.staticIcon, dictation.preparingIcon, dictation.activeIcon]) {
-        Check(CGRectGetWidth([icon convertRect:icon.bounds toView:dictation]) == 21);
-    }
-    Check([tool.recordButton.currentTitle isEqual:@"按住说话"]);
-    [tool setInputMode:1 animated:NO];
-    [tool layoutSubviews];
-    Check(InputButtonDisplayedIconWidth(tool.inputModeChangeButton) == 18);
-    Check(InputButtonDisplayedIconWidth(tool.expressionButton) == 30);
-    Check(InputButtonDisplayedIconWidth(tool.attachmentButton) == 33);
-    Check(input.hidden);
-    Check(VisibleGlass(dictation).count == 0);
-    CSTabBarMaterialView *voiceGlass = GlassAtPoint(row, tool.recordButton.center);
-    Check(voiceGlass && GlassAtPoint(row, tool.expressionButton.center) != voiceGlass);
-    Check(VisibleGlass(row).count == 4);
-    Check([tool.recordButton.currentTitle isEqual:@"按住留言"]);
-    NSAttributedString *customVoice = tool.recordButton.currentAttributedTitle;
-    Check([customVoice.string isEqual:@"按住留言"]);
-    UIFont *voiceFont = [customVoice attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
-    UIColor *voiceColor = [customVoice attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
-    Check(voiceFont.lineHeight == 23 && voiceFont.testBold);
-    Check(CGColorEqualToColor(voiceColor.CGColor, [sharedColor colorWithAlphaComponent:.35].CGColor));
-    [tool.recordButton setTitle:@"原生文字更新" forState:UIControlStateNormal];
-    Check([tool.recordButton.currentTitle isEqual:@"按住留言"]);
-    tool.recordButton.highlighted = YES;
-    Check([tool.recordButton.currentTitle isEqual:@"松开结束"]);
-    Check(tool.recordButton.currentAttributedTitle == nil);
-    tool.recordButton.highlighted = NO;
-    Check([tool.recordButton.currentAttributedTitle isEqual:customVoice]);
-    tool.recordButton.enabled = NO;
-    Check([tool.recordButton.currentTitle isEqual:@"录音不可用"]);
-    Check(tool.recordButton.currentAttributedTitle == nil);
-    tool.recordButton.enabled = YES;
-    Check([tool.recordButton.currentAttributedTitle isEqual:customVoice]);
-    NSAttributedString *nativeVoice = [[NSAttributedString alloc] initWithString:@"原生主题更新"
-                                                                      attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:19]}];
-    [tool.recordButton setAttributedTitle:nativeVoice forState:UIControlStateNormal];
-    Check([tool.recordButton.currentAttributedTitle isEqual:customVoice]);
-
-    for (NSString *key in CSInputTextIconSizePreferences()) [defaults removeObjectForKey:key];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(InputButtonDisplayedIconWidth(tool.inputModeChangeButton) == 24);
-    Check(InputButtonDisplayedIconWidth(tool.expressionButton) == 24);
-    Check(InputButtonDisplayedIconWidth(tool.attachmentButton) == 24);
-    customVoice = tool.recordButton.currentAttributedTitle;
-    Check([customVoice.string isEqual:@"按住留言"]);
-    NSAttributedString *nativeVoiceDuringFade = [[NSAttributedString alloc] initWithString:@"淡出时的主题文字"
-                                                                                  attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:18]}];
-    __block BOOL sampledTitleFade = NO;
-    __weak TestNativeTool *transitioningTool = tool;
-    tool.duringRecordingFade = ^{
-        UIButton *recordButton = transitioningTool.recordButton;
-        sampledTitleFade = YES;
-        Check(!recordButton.hidden && recordButton.alpha == 0);
-        Check([recordButton.currentTitle isEqual:@"按住留言"]);
-        Check([recordButton.currentAttributedTitle isEqual:customVoice]);
-        [recordButton setTitle:@"淡出时的原生文字" forState:UIControlStateNormal];
-        [recordButton setAttributedTitle:nativeVoiceDuringFade forState:UIControlStateNormal];
-        Check([recordButton.currentTitle isEqual:@"按住留言"]);
-        Check([recordButton.currentAttributedTitle isEqual:customVoice]);
-    };
-    [tool setInputMode:0 animated:YES];
-    Check(sampledTitleFade && tool.recordButton.hidden);
-    Check([tool.recordButton.currentTitle isEqual:@"按住留言"]);
-    Check([tool.recordButton.currentAttributedTitle isEqual:customVoice]);
-    [tool setInputMode:1 animated:NO];
-    Check([tool.recordButton.currentTitle isEqual:@"按住留言"]);
-    [tool setInputMode:0 animated:NO];
-    [defaults removeObjectForKey:CSInputTextVoicePlaceholderPreference];
-    [defaults setObject:@NO forKey:CSInputTextLiquidGlassEnabledKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check([tool.recordButton.currentTitle isEqual:@"淡出时的原生文字"]);
-    Check([tool.recordButton.currentAttributedTitle isEqual:nativeVoiceDuringFade]);
-    Check(tool.attachmentButton.currentImage == latestNativePlus);
-    Check([tool.attachmentButton imageForState:UIControlStateHighlighted] == nativePressedPlus);
-    [tool setInputMode:0 animated:NO];
-    Check(!dictation.textMaskView.hidden);
-    Check(dictation.iconBackroundView.backgroundColor == backdrop);
-    Check(VisibleGlass(dictation).count == 0);
-    Check(CGRectGetWidth([dictation.staticIcon convertRect:dictation.staticIcon.bounds toView:dictation]) == 24);
-    [dictation.iconButton sendActionsForControlEvents:UIControlEventTouchUpInside];
-    Check(dictation.nativeTaps == 2);
-    [chat viewWillDisappear:NO];
-    [chat.view removeFromSuperview];
-}
-
-static void TestInputDimensions(CountingDefaults *defaults, UIWindow *window) {
-    Check([CSInputTextWidthPercentKey isEqual:Key(@"dimensions.widthPercent")]);
-    Check([CSInputTextBaseHeightKey isEqual:Key(@"dimensions.baseHeight")]);
-    BaseMsgContentViewController *chat = [BaseMsgContentViewController new];
-    chat.view = [[UIView alloc] initWithFrame:window.bounds];
-    chat.view.testOwner = chat;
-    [window addSubview:chat.view];
-
-    MMInputToolView *tool = [[MMInputToolView alloc] initWithFrame:CGRectMake(0, 740, 390, 104)];
-    [chat.view addSubview:tool];
-    UIView *toolbar = [[UIView alloc] initWithFrame:tool.bounds];
+    UIView *toolbar=[[UIView alloc] initWithFrame:tool.bounds];
+    UIColor *nativeColor=[UIColor colorWithWhite:.2 alpha:1];
+    toolbar.backgroundColor=nativeColor;
     [tool addSubview:toolbar];
-    tool.toolView = toolbar;
-    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 50)];
-    [toolbar addSubview:row];
-    tool.toolPanelView = row;
-    tool.nativeBottomInset = 24;
-    CGRect nativeFrame = CGRectMake(50, 8, 236, 40);
-    tool.nativeInputWidth = CGRectGetWidth(nativeFrame);
-    MMGrowTextView *input = [[MMGrowTextView alloc] initWithFrame:nativeFrame];
-    input.textViewOriginHeight = 38;
-    input.textViewMinHeight = 40;
-    input.typedText = @"草稿保留";
-    input.selectedRange = NSMakeRange(1, 1);
-    tool.textView = input;
-    tool.recordButton = [[MMTransparentButton alloc] initWithFrame:CGRectMake(50, 8, 236, 38)];
-    tool.recordButton.hidden = YES;
-    tool.inputModeChangeButton = [[UIButton alloc] initWithFrame:CGRectMake(8, 8, 36, 38)];
-    tool.expressionButton = [[UIButton alloc] initWithFrame:CGRectMake(288, 8, 36, 38)];
-    tool.attachmentButton = [[UIButton alloc] initWithFrame:CGRectMake(334, 8, 36, 38)];
-    for (UIView *target in @[input, tool.recordButton, tool.inputModeChangeButton,
-                             tool.expressionButton, tool.attachmentButton]) [row addSubview:target];
-    CGRect modeButtonFrame = tool.inputModeChangeButton.frame;
-    CGRect expressionFrame = tool.expressionButton.frame;
-    CGRect attachmentFrame = tool.attachmentButton.frame;
+    tool.toolView=toolbar;
+    UIVisualEffectView *nativeGlass=[[UIVisualEffectView alloc] initWithEffect:[UIGlassEffect new]];
+    nativeGlass.tag=102289;
+    [toolbar addSubview:nativeGlass];
+    UIVisualEffectView *nativeBlur=[[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    nativeBlur.tag=nativeGlass.tag;
+    [toolbar addSubview:nativeBlur];
+    MMGrowTextView *grow=[MMGrowTextView new];
+    grow.frame=CGRectMake(48,8,250,38);
+    grow.layer.cornerRadius=4;
+    grow.layer.borderWidth=1;
+    grow.textViewMinHeight=38;
+    [toolbar addSubview:grow];
+    tool.textView=grow;
+    MMTransparentButton *record=[[MMTransparentButton alloc] initWithFrame:grow.frame];
+    [record setTitle:@"按住说话" forState:UIControlStateNormal];
+    UIImage *nativeArtwork=[UIImage new];
+    [record setBackgroundImage:nativeArtwork forState:UIControlStateNormal];
+    [toolbar addSubview:record];
+    tool.recordButton=record;
+    UIButton *attachment=[[UIButton alloc] initWithFrame:CGRectMake(350,8,32,32)];
+    [attachment setImage:nativeArtwork forState:UIControlStateNormal];
+    [toolbar addSubview:attachment];
+    tool.attachmentButton=attachment;
+    CGRect growFrame=grow.frame;
+    CGRect recordFrame=record.frame;
+    NSUInteger subviews=toolbar.subviews.count;
+
     [chat viewWillAppear:NO];
-    [tool updateToolViewHeight:NO];
-    Check([tool getDefaultTextViewHeight] == 38 && CGRectEqualToRect(input.frame, nativeFrame));
-    Check(CGRectGetHeight(row.frame) == 52 && CGRectGetHeight(toolbar.frame) == 76);
-
-    [defaults setObject:@75 forKey:CSInputTextWidthPercentKey];
-    [defaults setObject:@52 forKey:CSInputTextBaseHeightKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    [tool updateToolViewHeight:NO];
-    Check([tool getDefaultTextViewHeight] == 38 && input.textViewMinHeight == 52);
-    Check(input.textViewOriginHeight == 52 && input.nativeAdjustments > 0);
-    Check(CGRectGetWidth(input.frame) == 177 && CGRectGetHeight(input.frame) == 52);
-    Check(CGRectGetHeight(row.frame) == 64 && CGRectGetHeight(toolbar.frame) == 88);
-    Check(CGRectGetMidX(input.frame) == CGRectGetMidX(nativeFrame));
-    Check(CGRectEqualToRect(tool.inputModeChangeButton.frame, modeButtonFrame));
-    Check(CGRectEqualToRect(tool.expressionButton.frame, expressionFrame));
-    Check(CGRectEqualToRect(tool.attachmentButton.frame, attachmentFrame));
-    CSTabBarMaterialView *typingGlass = GlassAtPoint(row, input.center);
-    Check(typingGlass && CGRectEqualToRect(typingGlass.frame, input.frame));
-
-    CGRect customFrame = input.frame;
-    for (NSUInteger repeat = 0; repeat < 10; repeat++) [tool layoutSubviews];
-    Check(CGRectEqualToRect(input.frame, customFrame));
-    Check([input.typedText isEqual:@"草稿保留"] && NSEqualRanges(input.selectedRange, NSMakeRange(1, 1)));
-
-    tool.extraLineHeight = 28;
+    [tool layoutSubviews];
     [tool updateToolViewHeight:YES];
-    Check(CGRectGetWidth(input.frame) == 177 && CGRectGetHeight(input.frame) == 80);
-    Check(CGRectGetHeight(row.frame) == 92 && CGRectGetHeight(toolbar.frame) == 116);
-    Check(CGRectEqualToRect(typingGlass.frame, input.frame));
-    [tool setInputMode:1 animated:YES];
-    Check(CGRectGetWidth(tool.recordButton.frame) == 177 && CGRectGetHeight(tool.recordButton.frame) == 52);
-    Check(CGRectGetHeight(row.frame) == 64 && CGRectGetHeight(toolbar.frame) == 88);
-    __block NSUInteger resizeCallbacks = 0;
-    [tool updateToolViewHeight:YES withAnimationBlock:^{
-        resizeCallbacks++;
-        Check(CGRectGetHeight(row.frame) == 64 && CGRectGetHeight(toolbar.frame) == 88);
-    }];
-    Check(resizeCallbacks == 1);
-    tool.positionMode = 1;
-    [tool updateToolViewHeight:NO];
-    Check(CGRectGetHeight(row.frame) == 64 && CGRectGetHeight(toolbar.frame) == 74);
-    tool.positionMode = 0;
-    [tool updateToolViewHeight:NO];
-    Check(CGRectGetHeight(row.frame) == 64 && CGRectGetHeight(toolbar.frame) == 88);
-    CSTabBarMaterialView *voiceGlass = GlassAtPoint(row, tool.recordButton.center);
-    Check(voiceGlass && CGRectEqualToRect(voiceGlass.frame, tool.recordButton.frame));
-    [tool setInputMode:0 animated:YES];
-    Check(CGRectGetWidth(input.frame) == 177 && CGRectGetHeight(input.frame) == 80);
-    Check(CGRectGetHeight(row.frame) == 92 && CGRectGetHeight(toolbar.frame) == 116);
-
-    tool.nativeInputWidth = 208;
-    [tool updateToolViewHeight:NO];
-    Check(CGRectGetWidth(input.frame) == 156 && CGRectGetHeight(input.frame) == 80);
-    NSUInteger adjustments = input.nativeAdjustments;
-    [defaults setObject:@32 forKey:CSInputTextBaseHeightKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    [tool updateToolViewHeight:NO];
-    Check([tool getDefaultTextViewHeight] == 38 && input.textViewMinHeight == 32);
-    Check(input.textViewOriginHeight == 32 && input.nativeAdjustments > adjustments);
-    Check(CGRectGetWidth(input.frame) == 156 && CGRectGetHeight(input.frame) == 60);
-    Check(CGRectGetHeight(row.frame) == 72 && CGRectGetHeight(toolbar.frame) == 96);
-    [tool setInputMode:1 animated:NO];
-    Check(CGRectGetHeight(row.frame) == 44 && CGRectGetHeight(toolbar.frame) == 68);
-    Check(CGRectGetHeight(tool.recordButton.frame) == 32);
-    [tool setInputMode:0 animated:NO];
-
-    [defaults removeObjectForKey:CSInputTextWidthPercentKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check(CGRectEqualToRect(input.frame, CGRectMake(50, 8, 208, 60)));
-
-    adjustments = input.nativeAdjustments;
-    [defaults removeObjectForKey:CSInputTextBaseHeightKey];
-    CSInputTextStylePreferencesChanged();
-    Pump();
-    Check([tool getDefaultTextViewHeight] == 38 && input.textViewMinHeight == 40);
-    Check(input.textViewOriginHeight == 38 && input.nativeAdjustments > adjustments);
-    Check(CGRectEqualToRect(input.frame, CGRectMake(50, 8, 208, 68)));
-    Check(CGRectGetHeight(row.frame) == 80 && CGRectGetHeight(toolbar.frame) == 104);
-    [tool setInputMode:1 animated:NO];
-    Check(CGRectGetHeight(row.frame) == 50 && CGRectGetHeight(toolbar.frame) == 74);
-    Check(CGRectGetHeight(tool.recordButton.frame) == 38);
+    Check([grow.placeHolder isEqual:@"Native"]);
+    Check(grow.layer.cornerRadius==4 && grow.layer.borderWidth==1 && grow.textViewMinHeight==38);
+    Check(CGRectEqualToRect(grow.frame,growFrame) && CGRectEqualToRect(record.frame,recordFrame));
+    Check([record backgroundImageForState:UIControlStateNormal]==nativeArtwork);
+    Check([attachment imageForState:UIControlStateNormal]==nativeArtwork);
+    Check(!nativeGlass.hidden && nativeBlur.hidden && toolbar.subviews.count==subviews);
+    Check(CGColorEqualToColor(toolbar.backgroundColor.CGColor,customColor.CGColor));
+    Check([[record titleForState:UIControlStateNormal] isEqual:@"自定义语音占位"]);
+    [record setHighlighted:YES];
+    Check([[record titleForState:UIControlStateNormal] isEqual:@"按住说话"]);
+    [record setHighlighted:NO];
+    Check([[record titleForState:UIControlStateNormal] isEqual:@"自定义语音占位"]);
     [chat viewWillDisappear:NO];
+    Check([[record titleForState:UIControlStateNormal] isEqual:@"按住说话"]);
+    Check(toolbar.backgroundColor==nativeColor);
+    Check(!nativeGlass.hidden && !nativeBlur.hidden);
+    Check([savedDefaults isEqual:defaults.values]);
     [chat.view removeFromSuperview];
 }
 
@@ -871,9 +408,9 @@ int main(void) { @autoreleasepool {
     Method decode=class_getClassMethod(NSKeyedUnarchiver.class,@selector(unarchivedObjectOfClass:fromData:error:));decodeOriginal=method_setImplementation(decode,(IMP)CountDecode);
     CountingDefaults *avatarDefaults=[CountingDefaults new],*inputDefaults=[CountingDefaults new];
     UIWindow *window=[[UIWindow alloc] initWithFrame:CGRectMake(0,0,390,844)];window.windowScene=[UIWindowScene new];
-    TestAvatars(avatarDefaults,window);TestInputs(inputDefaults,window);TestInputGlass(inputDefaults,window);
-    TestInputDimensions(inputDefaults,window);
-    TestInputToolbarIcons(inputDefaults,window);
+    TestAvatars(avatarDefaults,window);
+    TestInputs(inputDefaults,window);
+    TestInputRetiredAppearance(inputDefaults,window);
     method_setImplementation(thermalMethod,thermalOriginal);method_setImplementation(decode,decodeOriginal);
     printf("PASS: %lu avatar/input production runtime + extracted hook checks; 20,000 avatar updates and 30,000 input callbacks without repeated hot-path reads/rebuilds/writes; host doubles only\n",(unsigned long)checks);
 } return 0; }

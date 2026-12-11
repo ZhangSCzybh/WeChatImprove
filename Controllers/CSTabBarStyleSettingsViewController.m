@@ -8,6 +8,7 @@
 #import "CSTabBarPreferences.h"
 #import "CSTabBarGeometry.h"
 #import "CSTabBarPreviewView.h"
+#import "CSTabBarWeChatGlass.h"
 #import "CSQuickPanelPreferences.h"
 
 typedef NS_ENUM(NSInteger, TabBarIconType) {
@@ -24,7 +25,6 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 @property (nonatomic, strong) CSSettingItem *hideTextItem;
 @property (nonatomic, strong) CSSettingItem *swipeSwitchItem;
 @property (nonatomic, strong) CSSettingItem *previewItem, *structureItem, *functionActionItem;
-@property (nonatomic, strong) CSSettingItem *materialItem;
 @property (nonatomic, strong) CSSettingItem *functionGapItem, *functionSizeItem, *centerButtonScaleItem;
 @property (nonatomic, strong) CSSettingItem *functionBackgroundColorItem, *functionIconColorItem;
 @property (nonatomic, strong) CSSettingItem *functionBorderWidthItem;
@@ -33,7 +33,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 @property (nonatomic, strong) UISegmentedControl *structureControl;
 @property (nonatomic, strong) UILabel *previewCaption;
 @property (nonatomic) CSTabBarStructure structure;
-@property (nonatomic) CSTabBarMaterial material;
+@property (nonatomic) BOOL weChatGlassActive;
 @property (nonatomic, copy) NSString *functionAction;
 @property (nonatomic) CGFloat functionGap, functionSize, centerButtonScale;
 @property (nonatomic) CGFloat functionBorderWidth;
@@ -110,7 +110,19 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [CSSettingTableViewCell registerToTableView:self.tableView];
     
     [self loadCurrentSettings];
+    self.weChatGlassActive = CSTabBarWeChatGlassIsHomeActive();
     [self setupData];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // UIKit can still request sections from the previous layout during a push.
+    BOOL active = CSTabBarWeChatGlassIsHomeActive();
+    if (self.weChatGlassActive == active) return;
+    self.weChatGlassActive = active;
+    [self rebuildSections];
+    [self refreshStylePreview];
+    [self.tableView reloadData];
 }
 
 - (void)loadCurrentSettings {
@@ -118,7 +130,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     CSTabBarPreferences *p=CSTabBarPreferences.current;
     self.tabBarStyleEnabled=p.enabled; self.hideText=p.hideText;
     self.swipeSwitch=p.swipeSwitch;
-    self.structure=p.structure; self.material=p.material; self.functionAction=p.functionAction;
+    self.structure=p.structure; self.functionAction=p.functionAction;
     self.functionGap=p.functionGap; self.functionSize=p.functionSize; self.centerButtonScale=p.centerButtonScale;
     self.functionBorderWidth=p.functionBorderWidth;
     self.cornerRadius=p.cornerRadius; self.positionOffset=p.lift; self.scale=p.scale;
@@ -163,8 +175,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (NSString *)functionBorderWidthDetail {
-    return self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原粗细已保留" :
-        [NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
+    return [NSString stringWithFormat:@"%g pt",self.functionBorderWidth];
 }
 
 - (void)saveColorSetting:(BOOL)border {
@@ -178,8 +189,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (void)refreshVisibleItems:(NSArray<CSSettingItem *> *)items {
     for (NSIndexPath *path in self.tableView.indexPathsForVisibleRows) {
-        CSSettingItem *item=self.sections[path.section].items[path.row];
-        if (![items containsObject:item]) continue;
+        CSSettingItem *item=[self itemAtIndexPath:path];
+        if (!item || ![items containsObject:item]) continue;
         CSSettingTableViewCell *cell=[self.tableView cellForRowAtIndexPath:path];
         [cell configureWithItem:item];
         [self applyIndicatorAvailabilityToCell:cell item:item];
@@ -194,9 +205,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (BOOL)isItemUnavailable:(CSSettingItem *)item {
-    return (item==self.indicatorColorItem && self.clickEffect==CSTabBarClickEffectNone) ||
-        (self.material==CSTabBarMaterialLiquidGlass &&
-         (item==self.bgColorItem || item==self.functionBackgroundColorItem || item==self.functionBorderWidthItem));
+    return item==self.indicatorColorItem && self.clickEffect==CSTabBarClickEffectNone;
 }
 
 - (void)saveIndicatorColorSetting {
@@ -242,8 +251,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         UIColor *color=background.boolValue ? self.functionBackgroundColor : self.functionIconColor;
         CSSettingItem *item=background.boolValue ? self.functionBackgroundColorItem : self.functionIconColorItem;
         CGFloat red=0,green=0,blue=0,alpha=0;
-        item.detail=background.boolValue && self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原颜色已保留" :
-            color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
+        item.detail=color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
             [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f",red*255,green*255,blue*255,alpha*100] : @"原生默认";
     }
 }
@@ -260,7 +268,6 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)showFunctionColorOptions:(BOOL)background {
-    if (background && self.material==CSTabBarMaterialLiquidGlass) return;
     NSString *title=background ? @"功能键背景颜色" : @"功能键图标颜色";
     NSString *message=background ? @"默认使用微信原生底栏背景与材质。自定义后只改变功能键背景，可单独恢复原生默认。" :
         @"默认随微信浅色和深色外观适配。自定义后只改变功能键图标，可单独恢复原生默认。";
@@ -321,8 +328,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     UIColor *color=border ? self.borderColor : self.bgColor;
     CSSettingItem *item=border ? self.borderColorItem : self.bgColorItem;
     CGFloat red=0,green=0,blue=0,alpha=0;
-    item.detail=!border && self.material==CSTabBarMaterialLiquidGlass ? @"玻璃模式暂不应用，原颜色已保留" :
-        color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
+    item.detail=color && [color getRed:&red green:&green blue:&blue alpha:&alpha] ?
         [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f",red*255,green*255,blue*255,alpha*100] :
         (border ? @"点击选择" : @"跟随原生");
     [self refreshVisibleItems:@[item]];
@@ -350,7 +356,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (void)setupData {
     __weak typeof(self) weakSelf = self;
-    self.enableItem = [CSSettingItem switchItemWithTitle:@"启用底栏样式"
+    self.enableItem = [CSSettingItem switchItemWithTitle:@"启用底栏自定义"
                                               iconName:@"rectangle.bottomthird.inset.filled"
                                              iconColor:[UIColor systemBlueColor]
                                             switchValue:self.tabBarStyleEnabled
@@ -539,14 +545,12 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [self.bgColor getRed:&red green:&green blue:&blue alpha:&alpha];
         bgColorDetail = [NSString stringWithFormat:@"R:%.0f G:%.0f B:%.0f A:%.0f", red * 255, green * 255, blue * 255, alpha * 100];
     }
-    if (self.material==CSTabBarMaterialLiquidGlass) bgColorDetail=@"玻璃模式暂不应用，原颜色已保留";
     
     self.bgColorItem = [CSSettingItem itemWithTitle:@"选择背景颜色"
                                          iconName:@"paintpalette.fill"
                                         iconColor:[UIColor systemPinkColor]
                                            detail:bgColorDetail];
     self.bgColorItem.actionBlock = ^{
-        if (weakSelf.material==CSTabBarMaterialLiquidGlass) return;
         UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景颜色" message:nil preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"自定义颜色" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [weakSelf showColorPicker]; }]];
         [alert addAction:[UIAlertAction actionWithTitle:@"跟随原生" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -598,7 +602,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
                                                detail:clickOptions[currentClickOption==NSNotFound ? 0 : currentClickOption]];
     self.clickEffectItem.actionBlock = ^{
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"切换点击特效"
-            message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统支持时使用原生交互。其他样式按下预览，开启左右滑动后松手切换，取消时恢复；动画遵循系统减弱动态效果。"
+            message:@"按下预览选中效果，开启左右滑动后松手切换，取消时恢复。动画遵循系统减弱动态效果。"
             preferredStyle:UIAlertControllerStyleActionSheet];
         for (NSUInteger i = 0; i < clickOptions.count; i++) {
             [alert addAction:[UIAlertAction actionWithTitle:clickOptions[i] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
@@ -750,9 +754,6 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
     self.previewItem=[CSSettingItem itemWithTitle:@"样式预览" iconName:nil iconColor:nil detail:nil];
     self.structureItem=[CSSettingItem itemWithTitle:@"底栏结构" iconName:nil iconColor:nil detail:nil];
-    self.materialItem=[CSSettingItem itemWithTitle:@"背景材质" iconName:@"square.stack.3d.up.fill"
-        iconColor:UIColor.systemTealColor detail:self.material==CSTabBarMaterialLiquidGlass ? @"液态玻璃" : @"现有材质"];
-    self.materialItem.actionBlock=^{ [weakSelf showMaterialPicker]; };
     self.functionActionItem=[CSSettingItem itemWithTitle:@"功能键入口"
         iconName:[CSQuickPanelPreferences symbolNameForActionIdentifier:self.functionAction]
         iconColor:UIColor.systemOrangeColor detail:[CSQuickPanelPreferences titleForActionIdentifier:self.functionAction]];
@@ -769,7 +770,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         inputValue:[NSString stringWithFormat:@"%g",self.functionBorderWidth]
         inputPlaceholder:@"0–6 pt，0 关闭描边，留空恢复默认" valueChangedBlock:^(NSString *value) {
             __strong typeof(weakSelf) strongSelf=weakSelf;
-            if (!strongSelf || strongSelf.material==CSTabBarMaterialLiquidGlass) return;
+            if (!strongSelf) return;
             NSString *text=[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!text.length) {
                 [strongSelf saveValue:nil forKey:kTabBarFunctionBorderWidthKey];
@@ -862,33 +863,6 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)showMaterialPicker {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"背景材质"
-        message:@"液态玻璃配合胶囊时，iOS 26 及以上且系统支持时使用原生底栏，否则使用兼容效果。功能键同步材质；切回现有材质后恢复背景色和描边。"
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf=self;
-    NSArray<NSString *> *titles=@[@"现有材质",@"液态玻璃"];
-    for (NSUInteger index=0;index<titles.count;index++) {
-        [alert addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            typeof(self) strongSelf=weakSelf;
-            if (!strongSelf) return;
-            strongSelf.material=(CSTabBarMaterial)index;
-            strongSelf.materialItem.detail=titles[index];
-            [strongSelf saveValue:@(index) forKey:kTabBarMaterialKey];
-            [strongSelf refreshColorItem:NO];
-            [strongSelf updateFunctionColorDetails];
-            [strongSelf refreshVisibleItems:@[strongSelf.materialItem,strongSelf.functionBackgroundColorItem,strongSelf.functionIconColorItem]];
-        }]];
-    }
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    if (alert.popoverPresentationController) {
-        alert.popoverPresentationController.sourceView=self.view;
-        alert.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);
-        alert.popoverPresentationController.permittedArrowDirections=0;
-    }
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
 - (void)showTabBarDescription {
     NSMutableArray<NSString *> *presets=[NSMutableArray array];
     NSArray<NSString *> *names=self.quickStyleNames;
@@ -898,28 +872,41 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     }
     NSString *message=[NSString stringWithFormat:@"设置即时生效，关闭后仍可配置与预览。未读提示沿用微信，功能键入口独立设置。\n\n快速风格\n%@\n选择风格会应用对应宽度和高度。\n\n尺寸\n宽度支持 60–100%%，留空或输入 0 恢复 90%%；底栏高度与分离功能键大小支持 44–80 pt。旧版宽度在重新调整前保持有效。",[presets componentsJoinedByString:@"\n"]];
     message=[message stringByAppendingString:@"\n\n功能键配色\n背景、图标可分别设色或恢复默认。"];
-    message=[message stringByAppendingString:@"\n\n功能键边框\n现有材质支持 0–6 pt 描边，0 为关闭，留空恢复默认。"];
-    message=[message stringByAppendingString:@"\n\n液态玻璃\n配合胶囊时，iOS 26 及以上且系统支持时使用原生底栏与交互，否则使用兼容效果。玻璃边缘与动画跟随系统，自定义指示器颜色用于其他样式。切回现有材质后恢复背景色和描边；辅助功能跟随系统设置。"];
+    message=[message stringByAppendingString:@"\n\n功能键边框\n支持 0–6 pt 描边，0 为关闭，留空恢复默认。"];
+    if (self.weChatGlassActive) {
+        message=@"当前首页采用微信原生液态玻璃。主底栏的尺寸、背景与切换交互由微信管理。可以配置底栏结构、功能键、图标与文字，玻璃效果以微信首页为准。";
+    }
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"功能说明" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)rebuildSections {
+    BOOL weChatGlass = self.weChatGlassActive;
+    NSArray *structureItems = weChatGlass ? @[self.structureItem] : @[self.structureItem,self.quickStyleItem];
     NSMutableArray *sections=[NSMutableArray arrayWithArray:@[
         [CSSettingSection sectionWithHeader:@"主设置" items:@[self.enableItem]],
         [CSSettingSection sectionWithHeader:@"样式预览" items:@[self.previewItem]],
-        [CSSettingSection sectionWithHeader:@"底栏结构" items:@[self.structureItem,self.quickStyleItem]]]];
+        [CSSettingSection sectionWithHeader:@"底栏结构" items:structureItems]]];
     if (self.structure!=CSTabBarStructureClassic) {
-        NSArray *items=self.structure==CSTabBarStructureSeparated ?
-            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.functionBorderWidthItem,self.functionGapItem,self.functionSizeItem] :
-            @[self.functionActionItem,self.functionBackgroundColorItem,self.functionIconColorItem,self.functionBorderWidthItem,self.centerButtonScaleItem];
+        NSMutableArray *items = [NSMutableArray arrayWithObject:self.functionActionItem];
+        if (!weChatGlass) [items addObject:self.functionBackgroundColorItem];
+        [items addObject:self.functionIconColorItem];
+        if (!weChatGlass) [items addObject:self.functionBorderWidthItem];
+        if (self.structure==CSTabBarStructureSeparated) {
+            [items addObjectsFromArray:@[self.functionGapItem,self.functionSizeItem]];
+        } else {
+            [items addObject:self.centerButtonScaleItem];
+        }
         [sections addObject:[CSSettingSection sectionWithHeader:@"功能键" items:items]];
     }
+    if (!weChatGlass) {
+        [sections addObjectsFromArray:@[
+            [CSSettingSection sectionWithHeader:@"尺寸与位置" items:@[self.contentWidthItem,self.contentHeightItem,self.positionOffsetItem]],
+            [CSSettingSection sectionWithHeader:@"背景与边框" items:@[self.bgColorItem,self.borderStyleItem,self.cornerRadiusItem,self.borderColorItem,self.borderWidthItem,self.borderAnimationItem]],
+            [CSSettingSection sectionWithHeader:@"切换与交互" items:@[self.swipeSwitchItem,self.hapticFeedbackItem,self.clickEffectItem,self.indicatorColorItem]]]];
+    }
     [sections addObjectsFromArray:@[
-        [CSSettingSection sectionWithHeader:@"尺寸与位置" items:@[self.contentWidthItem,self.contentHeightItem,self.positionOffsetItem]],
-        [CSSettingSection sectionWithHeader:@"背景与边框" items:@[self.materialItem,self.bgColorItem,self.borderStyleItem,self.cornerRadiusItem,self.borderColorItem,self.borderWidthItem,self.borderAnimationItem]],
-        [CSSettingSection sectionWithHeader:@"切换与交互" items:@[self.swipeSwitchItem,self.hapticFeedbackItem,self.clickEffectItem,self.indicatorColorItem]],
         [CSSettingSection sectionWithHeader:@"图标自定义" items:@[self.chatIconItem,self.contactsIconItem,self.discoverIconItem,self.meIconItem,self.selectedIconColorItem]],
         [CSSettingSection sectionWithHeader:@"标签与文字" items:@[self.hideTextItem,self.chatTextItem,self.contactsTextItem,self.discoverTextItem,self.meTextItem]],
         [CSSettingSection sectionWithHeader:@"重置" items:@[self.resetItem]],
@@ -929,8 +916,12 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 - (void)refreshStylePreview {
     [CSTabBarPreferences reload];
-    [self.previewView updateWithPreferences:CSTabBarPreferences.current];
-    self.previewCaption.text=self.tabBarStyleEnabled ? @"轻点图标预览选中样式" : @"未启用 · 轻点图标预览样式";
+    [self.previewView updateWithPreferences:CSTabBarPreferences.current weChatGlassActive:self.weChatGlassActive];
+    if (self.weChatGlassActive) {
+        self.previewCaption.text=@"布局示意 · 玻璃效果以微信首页为准";
+    } else {
+        self.previewCaption.text=self.tabBarStyleEnabled ? @"轻点图标预览选中样式" : @"未启用 · 轻点图标预览样式";
+    }
 }
 
 - (void)structureChanged:(UISegmentedControl *)sender {
@@ -1480,16 +1471,32 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 
 #pragma mark - Table view data source
 
+- (CSSettingSection *)sectionAtIndex:(NSInteger)section {
+    NSArray<CSSettingSection *> *sections = self.sections;
+    return (NSUInteger)section < sections.count ? sections[section] : nil;
+}
+
+- (CSSettingItem *)itemAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.length != 2) return nil;
+    NSArray<CSSettingItem *> *items = [self sectionAtIndex:indexPath.section].items;
+    return (NSUInteger)indexPath.row < items.count ? items[indexPath.row] : nil;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return self.sections.count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.sections[section].items.count;
+    return [self sectionAtIndex:section].items.count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    CSSettingItem *item = self.sections[indexPath.section].items[indexPath.row];
+    CSSettingItem *item = [self itemAtIndexPath:indexPath];
+    if (!item) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        cell.userInteractionEnabled = NO;
+        return cell;
+    }
     if (item==self.previewItem) return [self previewCellForTableView:tableView];
     if (item==self.structureItem) return [self structureCellForTableView:tableView];
     CSSettingTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:[CSSettingTableViewCell reuseIdentifier] forIndexPath:indexPath];
@@ -1500,9 +1507,9 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    CSSettingItem *item = [self itemAtIndexPath:indexPath];
+    if (!item) return;
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    
-    CSSettingItem *item = self.sections[indexPath.section].items[indexPath.row];
     if ([self isItemUnavailable:item]) return;
     
     // 处理inputItem的点击
@@ -1555,11 +1562,12 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return self.sections[section].header;
+    return [self sectionAtIndex:section].header;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    CSSettingItem *item=self.sections[indexPath.section].items[indexPath.row];
+    CSSettingItem *item=[self itemAtIndexPath:indexPath];
+    if (!item) return UITableViewAutomaticDimension;
     if (item==self.previewItem) return 152;
     if (item==self.structureItem) return 64;
     return UITableViewAutomaticDimension;
@@ -1621,10 +1629,12 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    NSString *header=self.sections[section].header;
-    if ([header isEqualToString:@"主设置"]) return @"设置即时生效；关闭后仍可配置与预览。";
-    if ([header isEqualToString:@"背景与边框"]) return @"液态玻璃配合胶囊时，系统支持则使用原生底栏，否则使用兼容效果。切回现有材质后恢复背景色和描边。";
-    if ([self.sections[section].items containsObject:self.structureItem]) {
+    CSSettingSection *settingSection = [self sectionAtIndex:section];
+    NSString *header=settingSection.header;
+    if ([header isEqualToString:@"主设置"]) {
+        return self.weChatGlassActive ? @"当前首页使用微信原生液态玻璃。开启后可自定义结构、功能键、图标与文字。" : @"设置即时生效，关闭后仍可配置与预览。";
+    }
+    if ([settingSection.items containsObject:self.structureItem]) {
         if (self.structure==CSTabBarStructureSeparated) return @"四个页面入口与功能键分离排列。";
         if (self.structure==CSTabBarStructureCentered) return @"功能键居中，两侧各保留两个页面入口。";
         return @"经典悬浮沿用原有四入口布局。";

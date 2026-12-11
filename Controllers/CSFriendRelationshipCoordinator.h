@@ -12,6 +12,7 @@ FOUNDATION_EXPORT BOOL CSFriendRelationshipCategoryAllowsBatchDeletion(CSFriendR
 @property(nonatomic, readonly) BOOL running;
 @property(nonatomic, readonly) NSUInteger completedCount;
 @property(nonatomic, readonly) NSUInteger totalCount;
+@property(nonatomic, readonly) BOOL hasRecheckableResults;
 @property(nonatomic, copy, readonly) NSArray<NSNumber *> *categoryCounts;
 @property(nonatomic, copy, readonly) NSString *pauseReason;
 @end
@@ -28,6 +29,11 @@ FOUNDATION_EXPORT BOOL CSFriendRelationshipCategoryAllowsBatchDeletion(CSFriendR
 - (NSArray<NSString *> *)eligibleContactNames;
 - (BOOL)isEligibleContactName:(NSString *)name;
 - (NSString *)displayNameForContact:(NSString *)name;
+- (nullable NSDictionary *)visibleResultForContact:(NSString *)name;
+- (BOOL)removeResultForContact:(NSString *)name
+                       category:(CSFriendRelationshipStatus)category
+                        account:(NSString *)account
+                          epoch:(NSUInteger)epoch;
 /// Deletes eligible contacts from the confirmed page snapshot on the main queue.
 - (void)deleteContacts:(NSArray<NSString *> *)names
               category:(CSFriendRelationshipStatus)category

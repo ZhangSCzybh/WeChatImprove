@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static NSUInteger checks, captures, amountCaptures, executions, modernInitializers, wrongGetters;
+static NSUInteger checks, captures, amountCaptures, executions, modernInitializers, wrongGetters, templateAssignments;
 static BOOL captureAllowed = YES, requestsAllowed = YES, constructorFails, constructorThrows, constructorUnusable;
 static BOOL lastPerformedAmount;
 static NSUInteger accountEpoch = 1;
@@ -97,6 +97,14 @@ void CSClownPerformEdit(id request) { executions++; lastPerformedAmount = ((Clow
 static BOOL WrongInitializer(__unused id object, __unused SEL selector, __unused id title, __unused id icon, __unused id target, __unused SEL action) {
     modernInitializers++;
     return YES;
+}
+static void SetTemplateIcon(id item, __unused SEL selector, _Bool value) {
+    CHECK(value);
+    CHECK([[(MMMenuItem *)item title] hasPrefix:@"修改"]);
+    templateAssignments++;
+}
+static void WrongTemplateSetter(__unused id item, __unused SEL selector, __unused id value) {
+    CHECK(NO);
 }
 static id TestSharedPreferences(__unused id cls, __unused SEL selector) { return testPreferences; }
 static void Drain(void) {
@@ -304,6 +312,8 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     if (modern || wrongModern) CHECK(class_addMethod(MMMenuItem.class, modernSelector,
         modern ? method_getImplementation(modernMethod) : (IMP)WrongInitializer,
         modern ? method_getTypeEncoding(modernMethod) : "B@:@@@:"));
+    if (modern || wrongModern) CHECK(class_addMethod(MMMenuItem.class, NSSelectorFromString(@"setPrefersTemplateIcon:"),
+        modern ? (IMP)SetTemplateIcon : (IMP)WrongTemplateSetter, modern ? "v@:B" : "v@:@"));
     NSString *suite = [@"wechat-clown-menu-tests-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
     testPreferences = [[CSClownPreferences alloc] initWithDefaults:defaults];
@@ -311,8 +321,11 @@ int main(int argc, const char *argv[]) { @autoreleasepool {
     IMP original = method_setImplementation(singleton, (IMP)TestSharedPreferences);
     TestMenus(defaults);
     CHECK(modern ? modernInitializers > 0 : modernInitializers == 0);
+    CHECK(modern ? templateAssignments > 0 : templateAssignments == 0);
     NSUInteger originalChecks = checks;
+    NSUInteger templateAssignmentsBeforeAmount = templateAssignments;
     TestAmountMenus(defaults);
+    CHECK(modern ? templateAssignments > templateAssignmentsBeforeAmount : templateAssignments == 0);
     method_setImplementation(singleton, original);
     [defaults removePersistentDomainForName:suite];
     printf("Clown menu (%s): %lu checks passed (%lu original, %lu amount)\n", modern ? "modern" : wrongModern ? "wrong-modern" : "legacy",

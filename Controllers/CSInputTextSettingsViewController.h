@@ -6,6 +6,5 @@
 
 @property (nonatomic, strong) NSArray<CSSettingSection *> *sections;
 @property (nonatomic, strong) UIColor *textColor;
-@property (nonatomic, strong) UIColor *borderColor;
 
 @end

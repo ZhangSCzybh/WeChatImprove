@@ -9,7 +9,7 @@ import sys,re
 root,out=map(Path,sys.argv[1:])
 s=(root/'Hooks/InputTextHooks.xm').read_text()
 result=[]
-for name,parent in [('BaseMsgContentViewController','UIViewController'),('MMGrowTextView','TestNativeInput'),('MMInputToolView','TestNativeTool'),('MMTransparentButton','UIButton'),('MMUIButton','UIButton')]:
+for name,parent in [('BaseMsgContentViewController','UIViewController'),('MMGrowTextView','TestNativeInput'),('MMInputToolView','TestNativeTool'),('MMTransparentButton','UIButton')]:
     body=s.split('%hook '+name+'\n')[1].split('%end')[0]
     if name=='BaseMsgContentViewController':
         for sel in ['viewWillAppear','viewWillDisappear']:
@@ -18,19 +18,15 @@ for name,parent in [('BaseMsgContentViewController','UIViewController'),('MMGrow
         replacements=['[super layoutSubviews];','[super didMoveToWindow];','[super didMoveToSuperview];','[super traitCollectionDidChange:previous];',
           '[super setPlaceHolder:text];','[super setAttributePlaceholder:text];','[super setPlaceHolderColor:color];','[super setPlaceHolderMultiLine:multiline];',
           '[super setPlaceholder:text animated:animated];','[super setAttributedPlaceholder:text animated:animated];',
-          '[super refreshDictationIconPosition];']
+          ]
         for r in replacements: body=body.replace('%orig;',r,1)
     elif name=='MMInputToolView':
-        def replace_animated_height(method):
-            return (method.group().replace('%orig;', '[super updateToolViewHeight:animated withAnimationBlock:animation];')
-                    .replace('%orig(animated, resize);','[super updateToolViewHeight:animated withAnimationBlock:resize];'))
-        body=re.sub(r'- \(void\)updateToolViewHeight:\(BOOL\)animated withAnimationBlock:[\s\S]*?\n\}',replace_animated_height,body)
         for r in ['[super layoutSubviews];','[super didMoveToWindow];','[super updateToolViewHeight:animated];','[super onWillAppear];','[super onViewDidInit];','[super setInputMode:mode animated:animated];']:body=body.replace('%orig;',r,1)
     else:
         def replace_button_setter(method):
             selector=method.group(1)
             return re.sub(r'%orig\((.*),\s*state\);',rf'[super {selector}:\1 forState:state];',method.group())
-        body=re.sub(r'- \(void\)(setBackgroundImage|setImage|setTitle|setAttributedTitle):[^\n]+\n[\s\S]*?\n\}',replace_button_setter,body)
+        body=re.sub(r'- \(void\)(setTitle|setAttributedTitle):[^\n]+\n[\s\S]*?\n\}',replace_button_setter,body)
         def replace_button_state_setter(method):
             selector,argument=method.group(1,2)
             return method.group().replace('%orig;',f'[super {selector}:{argument}];')
@@ -54,6 +50,5 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror \
   -I"$project_dir/Tests/StyleUIKit" -I"$project_dir/Controllers" -I"$test_dir" \
   "$project_dir/Tests/TabBarUIKit/TabBarUIKit.m" "$project_dir/Tests/StyleUIKit/StyleUIKit.m" \
   "$project_dir/Controllers/CSAvatarRotation.m" "$project_dir/Controllers/CSInputTextStyle.m" \
-  "$project_dir/Controllers/CSTabBarMaterialView.m" \
   "$project_dir/Tests/AvatarInputStyleTests.m" -o "$test_dir/tests"
 "$test_dir/tests"

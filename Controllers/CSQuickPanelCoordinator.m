@@ -6,7 +6,6 @@
 #import "CSQuickPanelBackgroundView.h"
 #import "CSBackupBootstrap.h"
 #import "CSTabBarNativeAdapter.h"
-#import "CSTabBarSystemGlass.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/runtime.h>
 
@@ -105,17 +104,12 @@ static BOOL CSQPActiveSource(UIViewController *source) {
 - (void)reset {[super reset];self.trackedTouch=nil;self.origin=CGPointZero;}
 @end
 
-// UIKit's native lens has its own private recognizers. Observe an upward
-// swipe alongside only those recognizers, without delaying horizontal tracking.
-static CSTabBarSystemGlass *CSQPSystemGlass(UIView *view) {
-    for (UIView *child in view.subviews) {
-        if (CSQPHasNativeClass(child,CSTabBarSystemGlass.class)) return (id)child;
-    }
-    return nil;
+static BOOL CSQPIsWeChatGlassBar(UIView *bar) {
+    return CSQPHasNativeClass(bar,NSClassFromString(@"WCLiquidGlassTabBarView"));
 }
 static BOOL CSQPIsNativeGlassGesture(UIView *bar, UIGestureRecognizer *gesture) {
-    CSTabBarSystemGlass *glass=CSQPSystemGlass(bar);
-    return glass && gesture.view && (gesture.view==glass || [gesture.view isDescendantOfView:glass]);
+    return CSQPIsWeChatGlassBar(bar) && gesture.view &&
+        (gesture.view==bar || [gesture.view isDescendantOfView:bar]);
 }
 static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     BOOL handled=NO;
@@ -218,7 +212,11 @@ static BOOL CSQPHomePointInside(UIView *bar, CGPoint point) {
     if (!CSQPActiveSource(source)) return;
     // Cancel only after a real upward swipe wins. The native tab bar must not
     // commit a late touch-up selection underneath the newly opened panel.
-    if (!self.chat) [CSQPSystemGlass(self.targetView) invalidateInteraction];
+    UIView *bar=self.targetView;
+    SEL cancel=NSSelectorFromString(@"cancelInteraction");
+    if (!self.chat && CSQPIsWeChatGlassBar(bar) && [bar respondsToSelector:cancel]) {
+        ((void (*)(id,SEL))[bar methodForSelector:cancel])(bar,cancel);
+    }
     [CSQuickPanelCoordinator.shared showFromController:source preview:NO fromHomeBar:!self.chat];
 }
 @end

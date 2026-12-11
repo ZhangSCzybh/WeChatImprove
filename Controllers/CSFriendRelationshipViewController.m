@@ -1,5 +1,6 @@
 #import "CSFriendRelationshipViewController.h"
 #import "CSFriendRelationshipCoordinator.h"
+#import "CSFriendRelationshipNativeAdapter.h"
 #import "CSFriendRelationshipProgressOverlay.h"
 #import "CSSettingTableViewCell.h"
 #import "CSNativeContactPicker.h"
@@ -20,8 +21,8 @@ static void CSFriendPageAlert(UIViewController *page, NSString *title, NSString 
     [page presentViewController:alert animated:YES completion:nil];
 }
 
-static void CSFriendConfirmDeletion(UIViewController *page, NSString *message, void (^confirm)(void)) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"批量删除好友" message:message preferredStyle:UIAlertControllerStyleAlert];
+static void CSFriendConfirmDeletion(UIViewController *page, NSString *title, NSString *message, void (^confirm)(void)) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"删除好友" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
@@ -30,10 +31,10 @@ static void CSFriendConfirmDeletion(UIViewController *page, NSString *message, v
     [page presentViewController:alert animated:YES completion:nil];
 }
 
-static void CSFriendShowDeletionResult(UIViewController *page, NSUInteger removed, NSUInteger remaining, NSError *error) {
+static void CSFriendShowDeletionResult(UIViewController *page, NSString *title, NSUInteger removed, NSUInteger remaining, NSError *error) {
     NSString *summary = [NSString stringWithFormat:@"已删除 %lu 位，未删除 %lu 位。", (unsigned long)removed, (unsigned long)remaining];
     if (error.localizedDescription.length) summary = [summary stringByAppendingFormat:@"\n%@", error.localizedDescription];
-    CSFriendPageAlert(page, @"批量删除好友", summary);
+    CSFriendPageAlert(page, title, summary);
 }
 
 static CSSettingItem *CSFriendRow(NSString *title, NSString *icon, UIColor *color, NSString *detail, void (^action)(void)) {
@@ -115,9 +116,8 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     CSFriendRelationshipCoordinator *manager = CSFriendRelationshipCoordinator.shared;
     if (self.category != CSFriendRelationshipStatusMutual &&
         CSFriendPageIsCurrent(self.account, self.epoch) && [manager.accountID isEqual:self.account]) {
-        NSDictionary *results = manager.results;
         for (NSString *name in manager.targets) {
-            NSDictionary *result = results[name];
+            NSDictionary *result = [manager visibleResultForContact:name];
             if (!result || ![manager isEligibleContactName:name]) continue;
             CSFriendRelationshipStatus status = [result[@"status"] integerValue];
             if (status == self.category || (self.category == CSFriendRelationshipStatusUnknown && status == CSFriendRelationshipStatusSkipped))
@@ -134,21 +134,21 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     button.title = self.deleting ? @"删除中…" : @"批量删除";
     button.enabled = self.names.count > 0 && !self.deleting;
 }
-- (BOOL)canStartBatchDeletion {
+- (BOOL)canActOnResults {
     return CSFriendRelationshipCategoryAllowsBatchDeletion(self.category) && !self.deleting &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
         CSFriendPageIsCurrent(self.account, self.epoch) && CSSettingsCanPresentFrom(self);
 }
 - (void)confirmBatchDeletion {
-    if (![self canStartBatchDeletion]) return;
+    if (![self canActOnResults]) return;
     NSArray<NSString *> *selection = [self.names copy];
     if (!selection.count) return;
     NSString *message = [NSString stringWithFormat:@"将从微信通讯录中删除此页的 %lu 位好友。删除后如需恢复，请重新添加。", (unsigned long)selection.count];
     __weak typeof(self) weakSelf = self;
-    CSFriendConfirmDeletion(self, message, ^{ [weakSelf deleteContacts:selection]; });
+    CSFriendConfirmDeletion(self, @"批量删除好友", message, ^{ [weakSelf deleteContacts:selection title:@"批量删除好友"]; });
 }
-- (void)deleteContacts:(NSArray<NSString *> *)selection {
-    if (![self canStartBatchDeletion]) return;
+- (void)deleteContacts:(NSArray<NSString *> *)selection title:(NSString *)title {
+    if (![self canActOnResults]) return;
     self.deleting = YES;
     [self updateDeleteButton];
     __weak typeof(self) weakSelf = self;
@@ -160,19 +160,81 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
             if (!page.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             [page refresh];
             if (!CSFriendPageIsCurrent(page.account, page.epoch)) return;
-            CSFriendShowDeletionResult(page, removed, remaining, error);
+            CSFriendShowDeletionResult(page, title, removed, remaining, error);
         }];
+}
+- (BOOL)canActOnContact:(NSString *)name result:(NSDictionary *)result {
+    if (!result || ![self canActOnResults]) return NO;
+    CSFriendRelationshipCoordinator *manager = CSFriendRelationshipCoordinator.shared;
+    return [manager.accountID isEqual:self.account] && [manager visibleResultForContact:name] == result &&
+        [result[@"status"] integerValue] == self.category && [manager isEligibleContactName:name];
+}
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
+    if (path.row >= self.names.count || ![self canActOnResults]) return nil;
+    NSString *name = self.names[path.row];
+    NSDictionary *result = [CSFriendRelationshipCoordinator.shared visibleResultForContact:name];
+    if (![self canActOnContact:name result:result]) return nil;
+    __weak typeof(self) weakSelf = self;
+
+    UIContextualAction *jump = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"跳转"
+        handler:^(__unused UIContextualAction *action, __unused UIView *source, void (^finish)(BOOL)) {
+            finish(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) page = weakSelf;
+                if (![page canActOnContact:name result:result]) return;
+                __block BOOL opened = NO;
+                CSBackupPerformAtAccountEpoch(page.epoch, ^{
+                    opened = CSFriendRelationshipNativeOpenConversation(name, page.navigationController);
+                });
+                if (!opened && CSFriendPageIsCurrent(page.account, page.epoch))
+                    CSFriendPageAlert(page, @"跳转会话", @"当前无法打开该好友的会话。");
+            });
+        }];
+    jump.backgroundColor = UIColor.systemBlueColor;
+
+    UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"移除"
+        handler:^(__unused UIContextualAction *action, __unused UIView *source, void (^finish)(BOOL)) {
+            finish(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) page = weakSelf;
+                if (![page canActOnContact:name result:result]) return;
+                [CSFriendRelationshipCoordinator.shared removeResultForContact:name category:page.category account:page.account epoch:page.epoch];
+            });
+        }];
+    remove.backgroundColor = UIColor.systemGrayColor;
+
+    UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"删除"
+        handler:^(__unused UIContextualAction *action, __unused UIView *source, void (^finish)(BOOL)) {
+            finish(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) page = weakSelf;
+                if (![page canActOnContact:name result:result]) return;
+                NSString *displayName = [CSFriendRelationshipCoordinator.shared displayNameForContact:name];
+                NSString *message = [NSString stringWithFormat:@"从微信通讯录中删除「%@」？", displayName];
+                CSFriendConfirmDeletion(page, @"删除好友", message, ^{
+                    typeof(self) confirmedPage = weakSelf;
+                    if ([confirmedPage canActOnContact:name result:result])
+                        [confirmedPage deleteContacts:@[name] title:@"删除好友"];
+                });
+            });
+        }];
+
+    UISwipeActionsConfiguration *configuration = [UISwipeActionsConfiguration configurationWithActions:@[delete, remove, jump]];
+    configuration.performsFirstActionWithFullSwipe = NO;
+    return configuration;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.names.count; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (!CSFriendPageIsCurrent(self.account, self.epoch)) return @"微信账号已变化，请返回重新进入。";
-    return self.names.count ? @"点按好友查看检测详情。" : @"暂无可显示的检测结果。";
+    if (!self.names.count) return @"暂无可显示的检测结果。";
+    return CSFriendRelationshipCategoryAllowsBatchDeletion(self.category)
+        ? @"点按查看检测详情，左滑可跳转、移除或删除。" : @"点按好友查看检测详情。";
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     CSFriendRelationshipCoordinator *manager = CSFriendRelationshipCoordinator.shared;
     NSString *name = self.names[path.row];
     CSSettingItem *item = CSFriendRow([manager displayNameForContact:name], @"person.crop.circle", UIColor.systemBlueColor,
-        manager.results[name][@"detail"], ^{});
+        [manager visibleResultForContact:name][@"detail"], ^{});
     return CSFriendCell(tableView, path, item);
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
@@ -181,7 +243,8 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     CSFriendRelationshipCoordinator *manager = CSFriendRelationshipCoordinator.shared;
     NSString *name = self.names[path.row];
     if (![manager.accountID isEqual:self.account] || ![manager isEligibleContactName:name]) { [self refresh]; return; }
-    NSDictionary *result = manager.results[name];
+    NSDictionary *result = [manager visibleResultForContact:name];
+    if (!result) { [self refresh]; return; }
     NSMutableArray *lines = [NSMutableArray arrayWithObject:result[@"detail"] ?: @"结果待复查"];
     NSString *code = result[@"code"];
     if ([code isKindOfClass:NSString.class] && code.length) [lines addObject:[NSString stringWithFormat:@"返回码 %@", code]];
@@ -275,7 +338,7 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     if (running) [controls addObject:CSFriendRow(@"暂停检测", @"pause.fill", UIColor.systemOrangeColor, nil, ^{ [CSFriendRelationshipCoordinator.shared pause]; })];
     else if (valid && visibleTotal > completed)
         [controls addObject:CSFriendRow(@"继续检测", @"play.circle", UIColor.systemGreenColor, nil, ^{ [weakSelf resume]; })];
-    if (valid && !running && counts[1].unsignedIntegerValue + counts[2].unsignedIntegerValue + counts[3].unsignedIntegerValue)
+    if (own && !running && snapshot.hasRecheckableResults)
         [controls addObject:CSFriendRow(@"复查异常结果", @"arrow.clockwise", UIColor.systemOrangeColor, nil, ^{ [weakSelf recheck]; })];
     NSArray *titles = @[@"互为好友", @"被删除或拉黑", @"账号或支付异常", @"待复查"];
     NSArray *icons = @[@"checkmark.circle.fill", @"person.crop.circle.badge.xmark", @"exclamationmark.triangle.fill", @"questionmark.circle"];
@@ -341,7 +404,7 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
     if (!selection.count) return;
     NSString *message = [NSString stringWithFormat:@"将从微信通讯录中删除所选的 %lu 位好友。删除后如需恢复，请重新添加。", (unsigned long)selection.count];
     __weak typeof(self) weakSelf = self;
-    CSFriendConfirmDeletion(self, message, ^{ [weakSelf deleteSelectedContacts:selection]; });
+    CSFriendConfirmDeletion(self, @"批量删除好友", message, ^{ [weakSelf deleteSelectedContacts:selection]; });
 }
 - (void)deleteSelectedContacts:(NSArray<NSString *> *)selection {
     if (![self canUseSelectedDeletion]) return;
@@ -355,7 +418,7 @@ static CSSettingTableViewCell *CSFriendCell(UITableView *table, NSIndexPath *pat
             page.deletingSelectedContacts = NO;
             if (!page.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
             [page refresh];
-            if ([page isCurrent]) CSFriendShowDeletionResult(page, removed, remaining, error);
+            if ([page isCurrent]) CSFriendShowDeletionResult(page, @"批量删除好友", removed, remaining, error);
         }];
 }
 - (void)confirmStart:(NSArray<NSString *> *)names {

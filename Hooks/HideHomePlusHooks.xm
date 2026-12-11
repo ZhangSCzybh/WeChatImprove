@@ -1,0 +1,132 @@
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import "CSBackupBootstrap.h"
+#import "CSUICleanPreferences.h"
+
+@interface NewMainFrameViewController : UIViewController
+- (void)setRightBarButtonItems:(NSArray<UIBarButtonItem *> *)items animated:(BOOL)animated;
+@end
+
+@interface NewMainFrameRightTopMenuBtn : UIView
+@property(nonatomic, readonly, weak) id delegate;
+@property(nonatomic, readonly) UIView *m_addButton;
+@end
+
+@interface WCUIConfig : NSObject
++ (BOOL)isLiquidGlassRedesignEnabled;
+@end
+
+static BOOL CSHomePlusHidden;
+static char CSHomePlusHiddenByPluginKey;
+static NSHashTable<NewMainFrameRightTopMenuBtn *> *CSHomePlusWrappers;
+static NSMapTable<NewMainFrameViewController *, NSArray<UIBarButtonItem *> *> *CSHomePlusNativeItems;
+
+static BOOL CSHomePlusIsOwner(id owner) {
+    return [owner isKindOfClass:NSClassFromString(@"NewMainFrameViewController")];
+}
+
+static BOOL CSHomePlusUsesGlass(void) {
+    Class config=NSClassFromString(@"WCUIConfig");
+    return [config respondsToSelector:@selector(isLiquidGlassRedesignEnabled)] && [config isLiquidGlassRedesignEnabled];
+}
+
+static void CSHomePlusUpdateWrapper(NewMainFrameRightTopMenuBtn *wrapper) {
+    if (![wrapper respondsToSelector:@selector(m_addButton)] || ![wrapper respondsToSelector:@selector(delegate)]) return;
+    UIView *button=wrapper.m_addButton;
+    if (![button isKindOfClass:UIView.class]) return;
+    if (CSHomePlusHidden && CSHomePlusIsOwner(wrapper.delegate)) {
+        if (!button.hidden) {
+            objc_setAssociatedObject(button,&CSHomePlusHiddenByPluginKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            button.hidden=YES;
+        }
+    } else if (objc_getAssociatedObject(button,&CSHomePlusHiddenByPluginKey)) {
+        objc_setAssociatedObject(button,&CSHomePlusHiddenByPluginKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        button.hidden=NO;
+    }
+}
+
+static NSArray<UIBarButtonItem *> *CSHomePlusFilteredItems(NSArray<UIBarButtonItem *> *items, id owner, BOOL glass) {
+    if (!CSHomePlusHidden || !glass || !CSHomePlusIsOwner(owner)) return items;
+    Class wrapperClass=NSClassFromString(@"NewMainFrameRightTopMenuBtn");
+    NSMutableArray<UIBarButtonItem *> *filtered=nil;
+    for (UIBarButtonItem *item in items) {
+        NewMainFrameRightTopMenuBtn *wrapper=(id)item.customView;
+        if ([wrapper isKindOfClass:wrapperClass] && [wrapper respondsToSelector:@selector(delegate)] && wrapper.delegate==owner) {
+            if (!filtered) filtered=[items mutableCopy];
+            [filtered removeObjectIdenticalTo:item];
+        }
+    }
+    return filtered ?: items;
+}
+
+static UIView *CSHomePlusFilterHit(NewMainFrameRightTopMenuBtn *wrapper, UIView *hit) {
+    if (CSHomePlusHidden && CSHomePlusIsOwner(wrapper.delegate) && hit==wrapper.m_addButton) return nil;
+    return hit;
+}
+
+static void CSHomePlusReload(void) {
+    BOOL hidden=[NSUserDefaults.standardUserDefaults boolForKey:CSHideHomePlusEnabledKey];
+    if (hidden==CSHomePlusHidden) return;
+    CSHomePlusHidden=hidden;
+    for (NewMainFrameRightTopMenuBtn *wrapper in CSHomePlusWrappers.allObjects) CSHomePlusUpdateWrapper(wrapper);
+    if (!CSHomePlusUsesGlass()) return;
+    for (NewMainFrameViewController *owner in CSHomePlusNativeItems.keyEnumerator.allObjects) {
+        [owner setRightBarButtonItems:[CSHomePlusNativeItems objectForKey:owner] animated:NO];
+    }
+}
+
+static void CSHomePlusSettingsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{ CSHomePlusReload(); });
+}
+
+%group CSHomePlusNavigation
+%hook NewMainFrameViewController
+- (void)setRightBarButtonItems:(NSArray<UIBarButtonItem *> *)items animated:(BOOL)animated {
+    BOOL glass=CSHomePlusUsesGlass();
+    if (glass && items.count) [CSHomePlusNativeItems setObject:[items copy] forKey:self];
+    else [CSHomePlusNativeItems removeObjectForKey:self];
+    %orig(CSHomePlusFilteredItems(items,self,glass),animated);
+}
+%end
+
+%hook NewMainFrameRightTopMenuBtn
+- (void)setDelegate:(id)delegate {
+    %orig(delegate);
+    if (CSHomePlusIsOwner(delegate)) [CSHomePlusWrappers addObject:self];
+    else [CSHomePlusWrappers removeObject:self];
+    CSHomePlusUpdateWrapper(self);
+}
+
+- (void)setM_addButton:(UIView *)button {
+    UIView *previous=self.m_addButton;
+    if (previous!=button && objc_getAssociatedObject(previous,&CSHomePlusHiddenByPluginKey)) {
+        objc_setAssociatedObject(previous,&CSHomePlusHiddenByPluginKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        previous.hidden=NO;
+    }
+    %orig(button);
+    CSHomePlusUpdateWrapper(self);
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    return CSHomePlusFilterHit(self,%orig(point,event));
+}
+%end
+%end
+
+%ctor {
+    CSBackupWhenReady(^{
+        if (!NSClassFromString(@"NewMainFrameViewController") || !NSClassFromString(@"NewMainFrameRightTopMenuBtn")) return;
+        CSHomePlusWrappers=[NSHashTable weakObjectsHashTable];
+        CSHomePlusNativeItems=[NSMapTable weakToStrongObjectsMapTable];
+        CSHomePlusReload();
+        %init(CSHomePlusNavigation);
+        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        for (NSString *name in @[@"com.wechat.tweak.local_settings_changed",@"CSPreferencesDidRestoreNotification"]) {
+            [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+                CSHomePlusReload();
+            }];
+        }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,CSHomePlusSettingsChanged,
+                                       CFSTR("com.wechat.tweak.settings_changed"),NULL,CFNotificationSuspensionBehaviorDeliverImmediately);
+    });
+}

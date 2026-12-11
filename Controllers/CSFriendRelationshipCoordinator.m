@@ -31,6 +31,7 @@ static NSError *CSFriendError(NSString *detail) {
 @property(nonatomic, readwrite) BOOL running;
 @property(nonatomic, readwrite) NSUInteger completedCount;
 @property(nonatomic, readwrite) NSUInteger totalCount;
+@property(nonatomic, readwrite) BOOL hasRecheckableResults;
 @property(nonatomic, copy, readwrite) NSArray<NSNumber *> *categoryCounts;
 @property(nonatomic, copy, readwrite) NSString *pauseReason;
 @end
@@ -172,7 +173,8 @@ static NSError *CSFriendError(NSString *detail) {
         if (!result) continue;
         completed++;
         NSUInteger category = MIN([result[@"status"] unsignedIntegerValue], (NSUInteger)3);
-        counts[category]++;
+        if (category != CSFriendRelationshipStatusMutual) snapshot.hasRecheckableResults = YES;
+        if (![result[@"excludedFromResultList"] isEqual:@YES]) counts[category]++;
     }
     snapshot.completedCount = completed;
     snapshot.totalCount = total;
@@ -242,6 +244,32 @@ static NSError *CSFriendError(NSString *detail) {
     }
     return name;
 }
+- (NSDictionary *)visibleResultForContact:(NSString *)name {
+    NSDictionary *result = self.results[name];
+    return [result[@"excludedFromResultList"] isEqual:@YES] ? nil : result;
+}
+- (BOOL)removeResultForContact:(NSString *)name
+                       category:(CSFriendRelationshipStatus)category
+                        account:(NSString *)account
+                          epoch:(NSUInteger)epoch {
+    [self refreshAccount];
+    if (![self accountValid] || self.epoch != epoch || ![self.accountID isEqual:account] ||
+        !CSFriendRelationshipCategoryAllowsBatchDeletion(category) || ![self isEligibleContactName:name]) return NO;
+    __block BOOL removed = NO;
+    CSBackupPerformAtAccountEpoch(epoch, ^{
+        NSDictionary *result = [self visibleResultForContact:name];
+        if (![result[@"status"] isEqual:@(category)]) return;
+        NSMutableDictionary *hiddenResult = [result mutableCopy];
+        hiddenResult[@"excludedFromResultList"] = @YES;
+        NSMutableDictionary *rows = [self.results mutableCopy];
+        rows[name] = [hiddenResult copy];
+        self.results = rows;
+        [self save];
+        removed = YES;
+    });
+    if (removed) [self notify];
+    return removed;
+}
 - (void)deleteNextContact:(NSEnumerator<NSString *> *)names
                  manager:(id)manager
                    epoch:(NSUInteger)epoch
@@ -256,7 +284,7 @@ static NSError *CSFriendError(NSString *detail) {
         @try {
             accountCurrent = [self accountValid];
             NSDictionary *row = rows[name];
-            if (!accountCurrent || (rows && (!row || self.results[name] != row))) return;
+            if (!accountCurrent || (rows && (!row || [self visibleResultForContact:name] != row))) return;
             id contact = [self eligibleContactForName:name manager:manager];
             if (contact) deleted = CSFriendRelationshipNativeDeleteContact(manager, contact);
         } @catch (__unused NSException *exception) {}
@@ -296,7 +324,7 @@ static NSError *CSFriendError(NSString *detail) {
     if (category) {
         rows = [NSMutableDictionary dictionary];
         for (NSString *name in uniqueNames) {
-            NSDictionary *row = self.results[name];
+            NSDictionary *row = [self visibleResultForContact:name];
             if (row && [row[@"status"] isEqual:category]) rows[name] = row;
         }
     }

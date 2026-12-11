@@ -248,7 +248,7 @@ static void GroupRegionBackgroundTests(void) {
     UIColor *color=[UIColor colorWithRed:.2 green:.3 blue:.4 alpha:.5];
     CGRect regionBounds=CGRectMake(2,3,390,52);
 
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,color);
     Check(CGRectEqualToRect(background.frame,regionBounds) && [background.backgroundColor isEqual:color] &&
           !background.hidden && !background.layer.mask && !background.userInteractionEnabled,
           @"group background fills its existing bounds when list corners are disabled");
@@ -256,46 +256,59 @@ static void GroupRegionBackgroundTests(void) {
     [configuration saveNumber:12 forKey:kListCornerRadiusKey];
     [configuration saveNumber:18 forKey:kListLeftMarginKey];
     [configuration saveNumber:26 forKey:kListRightMarginKey];
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,color);
     Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) &&
           Near(background.layer.cornerRadius,12) && !Rounded(background,CGPointMake(1,1)) &&
           !Rounded(background,CGPointMake(345,51)),
           @"group background follows the configured left and right insets and rounds all corners");
 
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@50,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,@0,color);
+    Check(CGRectEqualToRect(background.frame,regionBounds) && Near(background.layer.cornerRadius,12),
+          @"an explicit zero uses full width and preserves the inherited radius");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@50,@20.5,color);
+    Check(CGRectEqualToRect(background.frame,CGRectMake(22.5,3,349,52)) && Near(background.layer.cornerRadius,13),
+          @"a custom inset replaces both card margins independently of custom rounding");
+
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@50,nil,color);
     Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) && Near(background.layer.cornerRadius,13),
           @"the custom ratio overrides only the list radius and retains the card margins");
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@0,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@0,nil,color);
     Check(CGRectEqualToRect(background.frame,CGRectMake(20,3,346,52)) && !background.layer.mask && Near(background.layer.cornerRadius,0),
           @"zero percent uses a rectangular group background inside the card margins");
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,color);
     Check(Near(background.layer.cornerRadius,12), @"clearing the override restores the list radius");
     CAShapeLayer *mask=(id)background.layer.mask;
     CGPathRef path=mask.path;
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,UIColor.whiteColor);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,UIColor.whiteColor);
     Check(background.layer.mask==mask && mask.path==path && [background.backgroundColor isEqual:UIColor.whiteColor],
           @"color changes reuse the existing mask and path");
     [configuration saveNumber:30 forKey:kListCornerRadiusKey];
-    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,48,16),configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,48,16),configuration.snapshot,nil,nil,color);
     Check(!background.hidden && Near(background.frame.size.width,4) && Near(background.layer.cornerRadius,2),
           @"narrow group backgrounds clamp the radius to the physical content");
-    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,30,16),configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,30,16),configuration.snapshot,nil,nil,color);
     Check(background.hidden,@"group background is hidden when insets consume all the width");
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,nil);
     Check(background.hidden,@"clearing the group background color hides only its background");
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,color);
     Check(!background.hidden && Near(background.layer.cornerRadius,26) && background.layer.mask==mask,
           @"valid bounds and color restore the rounded background");
 
     [configuration saveEnabled:NO];
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,nil,color);
     Check(CGRectEqualToRect(background.frame,regionBounds) && !background.layer.mask &&
           !background.layer.masksToBounds && Near(background.layer.cornerRadius,0),
           @"disabling list corners restores the rectangular group background");
-    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@100,color);
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,nil,@30,color);
+    Check(CGRectEqualToRect(background.frame,CGRectMake(32,3,330,52)) && Near(background.layer.cornerRadius,0),
+          @"the explicit inset applies with list corners disabled");
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,11,52),configuration.snapshot,nil,@30,color);
+    Check(!background.hidden && CGRectEqualToRect(background.frame,CGRectMake(5,0,1,52)),
+          @"a narrow preview keeps a symmetric drawable region");
+    CSListApplyGroupRegionBackground(background,regionBounds,configuration.snapshot,@100,nil,color);
     Check(CGRectEqualToRect(background.frame,regionBounds) && Near(background.layer.cornerRadius,26),
           @"custom rounding works at full width when list corners are off");
-    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,11,52),configuration.snapshot,@100,color);
+    CSListApplyGroupRegionBackground(background,CGRectMake(0,0,11,52),configuration.snapshot,@100,nil,color);
     Check(Near(background.layer.cornerRadius,5.5), @"the shortest side determines the maximum in narrow bounds");
     Check(CGRectEqualToRect(tab.frame,tabFrame) && tab.userInteractionEnabled &&
           !tab.layer.mask && !region.layer.mask && region.subviews.firstObject==background,

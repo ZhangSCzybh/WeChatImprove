@@ -150,8 +150,16 @@ static id CSClownMakeMenuItem(CSClownMenuInvocation *invocation, unsigned long l
         if (icon && CSClownMenuSignature(item, NSSelectorFromString(@"setIconImage:"), "v", @[@"@"])) {
             ((void (*)(id, SEL, id))objc_msgSend)(item, NSSelectorFromString(@"setIconImage:"), icon);
         }
-        return item;
     } @catch (__unused NSException *exception) { return nil; }
+    // The glass menu applies WeChat's own foreground color to the template.
+    // The original image remains white for the classic renderer.
+    SEL templateSetter = NSSelectorFromString(@"setPrefersTemplateIcon:");
+    @try {
+        if (CSClownMenuSignature(item, templateSetter, "v", @[@"B"])) {
+            ((void (*)(id, SEL, _Bool))objc_msgSend)(item, templateSetter, YES);
+        }
+    } @catch (__unused NSException *exception) {}
+    return item;
 }
 
 @implementation CSClownMenuAdapter

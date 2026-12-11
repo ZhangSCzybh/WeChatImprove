@@ -1,6 +1,8 @@
 #import "CSFriendRelationshipNativeAdapter.h"
 #import "CSMessageNativeActionAdapter.h"
 #import "CSBackupBootstrap.h"
+#import "CSGroupNativeBridge.h"
+#import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
 BOOL CSFriendRelationshipNativeCanDeleteContacts(id manager) {
@@ -23,6 +25,36 @@ BOOL CSFriendRelationshipNativeDeleteContact(id manager, id contact) {
     return !updatedContact || ([name isEqual:CSMessageActionNativeObject(updatedContact, @"m_nsUsrName")] &&
         CSMessageNativeSupports(updatedContact, @"isMyContact", @"B", @[]) &&
         ![CSMessageNativeInvoke(updatedContact, @"isMyContact", @[]) boolValue]);
+}
+
+BOOL CSFriendRelationshipNativeOpenConversation(NSString *name, UINavigationController *navigationController) {
+    if (!NSThread.isMainThread || ![name isKindOfClass:NSString.class] || !name.length ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    UIViewController *source = navigationController.topViewController;
+    if (!source.viewIfLoaded.window || navigationController.transitionCoordinator || source.transitionCoordinator) return NO;
+
+    @try {
+        CSMessageNativeEnvironment *environment = [CSMessageNativeEnvironment new];
+        id logic = [environment serviceNamed:@"MMMsgLogicManager"];
+        NSString *push = @"PushLogicControllerByContact:navigationController:animated:jumpToLocationNode:";
+        if (!CSMessageNativeSupports(logic, push, @"v", @[@"@", @"@", @"B", @"@"])) return NO;
+        Class contactClass = NSClassFromString(@"CContact");
+        if (!contactClass) return NO;
+        id manager = [environment serviceNamed:@"CContactMgr"];
+        id contact = nil;
+        for (NSString *lookup in @[@"getContactByNameFromCache:", @"getContactByNameFromDB:", @"getContactByName:"]) {
+            if (!CSMessageNativeSupports(manager, lookup, @"@", @[@"@"])) continue;
+            contact = CSMessageNativeInvoke(manager, lookup, @[name]);
+            if ([contact isKindOfClass:contactClass] && [name isEqual:CSMessageActionNativeObject(contact, @"m_nsUsrName")]) break;
+            contact = nil;
+        }
+        if (!contact || CSGroupCategoryForContact(contact) != CSGroupRowCategoryPrivate ||
+            navigationController.topViewController != source || !source.viewIfLoaded.window) return NO;
+        CSMessageNativeInvoke(logic, push, @[contact, navigationController, @YES, NSNull.null]);
+        return YES;
+    } @catch (__unused NSException *exception) {
+        return NO;
+    }
 }
 
 @interface CSFriendRelationshipProbe : NSObject

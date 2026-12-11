@@ -89,6 +89,7 @@ static NSMutableArray *factoryInputs;
 @property(nonatomic, weak) id target;
 @property(nonatomic) SEL action;
 @property(nonatomic, strong) id iconImage;
+@property(nonatomic) _Bool prefersTemplateIcon;
 @property(nonatomic) NSInteger linePosition,menuType;
 @end
 @implementation MMMenuItem
@@ -585,6 +586,7 @@ static void TestMenuNoOp(NSUserDefaults *defaults) {
     CSMessageActionMenuAdapter *menu=[[CSMessageActionMenuAdapter alloc] initWithCoordinator:coordinator];
     TestCell *cell=Cell(1); MMMenuItem *native=[[MMMenuItem alloc] initWithTitle:@"native" target:nil action:NULL];
     NSArray *original=@[native], *withRepeat=[menu itemsByAddingActionsForCell:cell items:original]; CHECK(withRepeat.count==2);
+    CHECK(!native.prefersTemplateIcon && ((MMMenuItem *)withRepeat.lastObject).prefersTemplateIcon);
     CHECK([menu itemsByAddingActionsForCell:cell items:withRepeat]==withRepeat);
     [defaults setBool:NO forKey:CSMessageActionRepeatEnabledKey]; [defaults setBool:NO forKey:CSMessageActionVoiceForwardEnabledKey];
     [preferences requestRefresh]; CHECK(Wait(^BOOL{ return !preferences.snapshot.repeatEnabled && !preferences.snapshot.voiceForwardEnabled; }));
@@ -629,6 +631,7 @@ static void TestMenuSnapshots(NSUserDefaults *defaults) {
     cell.wrap=Cell(1).wrap; cell.wrap.m_uiMesLocalID=123; cell.wrap.m_n64MesSvrID=456; [menu itemsByAddingActionsForCell:cell items:@[]];
     CSMessageNativeInvoke(repeat.target,NSStringFromSelector(repeat.action),@[NSNull.null]); Drain(); CHECK(!controller.calls.count);
     TestCell *voice=Cell(34); NSArray *voiceItems=[menu itemsByAddingActionsForCell:voice items:@[]]; CHECK(voiceItems.count==2); CHECK([((MMMenuItem *)voiceItems[0]).title isEqual:@"语音转发"] && [((MMMenuItem *)voiceItems[1]).title isEqual:@"复读"]);
+    CHECK(((MMMenuItem *)voiceItems.firstObject).prefersTemplateIcon);
     TestCell *card=Cell(42); CHECK([menu itemsByAddingActionsForCell:card items:@[]].count==1); CHECK([coordinator canExecuteContext:[coordinator captureContextForCell:card controller:controller bindingGeneration:1] action:CSMessageActionRepeat entry:CSMessageActionEntryGesture]);
 }
 static void TestCoordinator(NSUserDefaults *defaults) {
@@ -1229,6 +1232,7 @@ static void TestImageStickerFeature(NSUserDefaults *defaults) {
     CHECK([menu itemsByAddingActionsForCell:cell items:@[]].count==0);
     [defaults setBool:YES forKey:CSMessageActionImageStickerEnabledKey]; [prefs requestRefresh]; Drain(); CHECK(prefs.snapshot.imageStickerEnabled);
     NSArray *items=[menu itemsByAddingActionsForCell:cell items:@[]]; CHECK(items.count==1); MMMenuItem *item=items.firstObject; CHECK([item.title isEqual:@"添加到表情"] && item.action==NSSelectorFromString(@"cs_handleAddStickerMenuItem:"));
+    CHECK(item.prefersTemplateIcon);
     menuHookAdapter=menu; ImageMessageCellView *nativeCell=[ImageMessageCellView new]; nativeCell.wrap=Cell(3).wrap; nativeCell.nativeItems=@[];
     CHECK(NativeMenuPipeline([nativeCell operationMenuItems],NO).count==1); CHECK(NativeMenuPipeline([nativeCell operationMenuItems],YES).count==0); menuHookAdapter=nil;
     CHECK([menu itemsByAddingActionsForCell:cell items:items].count==1); CHECK([menu itemsByAddingActionsForCell:Cell(1) items:@[]].count==0); CHECK([menu itemsByAddingActionsForCell:Cell(47) items:@[]].count==0);

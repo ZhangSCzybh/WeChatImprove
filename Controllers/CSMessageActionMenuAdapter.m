@@ -92,8 +92,19 @@ static NSString *CSMenuSelector(CSMessageAction action) {
     @try {
         if (CSMessageNativeSupports(allocated,@"initWithTitle:icon:target:action:",@"@",@[@"@",@"@",@"@",@":"])) item=[allocated initWithTitle:title icon:icon target:invocation action:selector];
         else if (CSMessageNativeSupports(allocated,@"initWithTitle:target:action:",@"@",@[@"@",@"@",@":"])) item=[allocated initWithTitle:title target:invocation action:selector];
-        if (item) { objc_setAssociatedObject(item,@selector(itemForCell:action:),invocation,OBJC_ASSOCIATION_RETAIN_NONATOMIC); CSMessageNativeSet(item,@"setIconImage:",icon,NO); CSMessageNativeSet(item,@"setLinePosition:",@0,NO); }
+        if (item) {
+            objc_setAssociatedObject(item,@selector(itemForCell:action:),invocation,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CSMessageNativeSet(item,@"setIconImage:",icon,NO);
+            CSMessageNativeSet(item,@"setLinePosition:",@0,NO);
+        }
     } @catch (__unused NSException *exception) { return nil; }
+    // WeChat's glass renderer tints template icons with its primary glyph
+    // color. Its classic renderer still displays the original white image.
+    @try {
+        if (CSMessageNativeSupports(item,@"setPrefersTemplateIcon:",@"v",@[@"B"])) {
+            CSMessageNativeSet(item,@"setPrefersTemplateIcon:",@YES,NO);
+        }
+    } @catch (__unused NSException *exception) {}
     return item;
 }
 - (NSArray *)itemsByAddingActionsForCell:(id)cell items:(NSArray *)items {

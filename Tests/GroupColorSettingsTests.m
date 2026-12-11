@@ -90,7 +90,7 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 @property(nonatomic,strong) id groupPreferences;
 @property(nonatomic,strong) TestTable *tableView;
 @property(nonatomic,strong) WEColorPreviewView *indicatorColorPreview,*selectedTextColorPreview,*regionBackgroundColorPreview;
-@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem,*regionItem,*regionCornerItem;
+@property(nonatomic,strong) CSSettingItem *indicatorItem,*selectedItem,*regionItem,*regionCornerItem,*regionInsetItem;
 @property(nonatomic) CSGroupColorType currentColorType;
 @property(nonatomic,weak) CSGroupColorPicker *activeColorPicker;
 @property(nonatomic) NSUInteger setups,notifications;
@@ -102,7 +102,7 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
 - (NSString *)colorPreferenceKeyForType:(CSGroupColorType)type;
 - (void)showColorPicker;
 - (void)showRegionBackgroundColorOptions;
-- (void)showRegionCornerPercentPicker;
+- (void)showRegionValuePickerForInset:(BOOL)editsInset;
 - (void)restoreRegionBackgroundColorForKey:(NSString *)key;
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker;
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker;
@@ -118,10 +118,10 @@ static NSString *const kSelectedTextColorDarkKey=@"com.wechat.enhance.chat_group
     NSUserDefaults *defaults=colorDefaults;
 #include "GroupColorSettingsRows.h"
     self.indicatorItem=indicatorColorItem; self.selectedItem=selectedTextColorItem;
-    self.regionItem=regionBackgroundColorItem;self.regionCornerItem=regionCornerItem;
+    self.regionItem=regionBackgroundColorItem;self.regionCornerItem=regionCornerItem;self.regionInsetItem=regionInsetItem;
 }
 - (void)showRegionBackgroundColorOptions {}
-- (void)showRegionCornerPercentPicker {}
+- (void)showRegionValuePickerForInset:(BOOL)editsInset { (void)editsInset; }
 - (void)reloadChatGroupSettings { self.notifications++; }
 @end
 
@@ -198,6 +198,10 @@ int main(void) { @autoreleasepool {
     picker=vc.presentedController;
     Check([picker.preferenceKey isEqual:CSGroupRegionBackgroundColorKey] && [picker.selectedColor.token isEqual:@"gray-0.929-1.0"],@"the light picker starts at the original group header tone");
     Check([vc.regionCornerItem.detail isEqual:@"跟随列表圆角"],@"default group region inherits list radius");
+    Check([vc.regionInsetItem.detail isEqual:@"跟随列表边距"],@"default group region inherits list margins");
+    [colorDefaults setObject:@0 forKey:CSGroupRegionHorizontalInsetKey];
+    [vc setupData];
+    Check([vc.regionInsetItem.detail isEqual:@"0 pt"],@"an explicit zero is visible in the settings row");
     for (NSNumber *percent in @[@0,@50,@100]) {
         [colorDefaults setObject:percent forKey:CSGroupRegionCornerPercentKey];
         [vc setupData];
