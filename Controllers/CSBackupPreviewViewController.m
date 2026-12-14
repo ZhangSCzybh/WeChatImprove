@@ -67,6 +67,22 @@
         return [NSString stringWithFormat:@"恢复 %lu 个任务的名称、会话、消息内容、开关和时间规则；总开关保持关闭，不导入执行记录或待发送状态。请检查后手动开启。",(unsigned long)[change[@"after"][@"value"][@"tasks"] count]];
     }
     NSString *key=change[@"key"];
+    if ([change[@"module"] isEqual:@"message_statistics"]) {
+        NSString *label=@"消息统计开关";
+        if ([key hasPrefix:@"com.wechat.enhance.message_statistics.ai.prompt."]) label=@"AI 总结提示词";
+        else if ([key hasPrefix:@"com.wechat.enhance.message_statistics.ai.connection."]) label=@"AI 总结模型选择";
+        else if ([key hasPrefix:@"com.wechat.enhance.message_statistics.ai.enabled."]) label=@"AI 总结开关";
+        else if ([key hasPrefix:@"com.wechat.enhance.message_statistics.top10_remark."]) label=@"排行显示备注";
+        else if ([key hasPrefix:@"com.wechat.enhance.message_statistics.incoming."]) label=@"会话命令授权及群成员名单";
+        return [([change[@"reset"] boolValue] ? @"重置" : @"恢复") stringByAppendingString:label];
+    }
+    if ([change[@"module"] isEqual:@"friend_check"])
+        return [change[@"reset"] boolValue] ? @"重置好友检测浮窗位置" : @"恢复好友检测浮窗位置";
+    if ([change[@"module"] isEqual:@"home_theme"]) {
+        NSString *label=@{@"com.wechat.enhance.home.icon_background":@"图标底色",
+                          @"com.wechat.enhance.home.disclosure_arrow":@"右侧箭头"}[key];
+        if (label) return [label stringByAppendingString:[change[@"after"][@"value"] boolValue] ? @"将开启" : @"将关闭"];
+    }
     NSDictionary *labels=@{@"com.wechat.enhance.redenvelop.autoReceive":@"自动领取红包",@"com.wechat.enhance.redenvelop.autoReplyEnable":@"红包自动回复",@"kReceiveTransferAutoEnableKey":@"自动收款",@"kReceiveTransferAutoReplyEnableKey":@"收款自动回复",@"com.wechat.enhance.chat_group.account_profiles":@"账号分组和成员"};
     NSString *label=labels[key]?:@"配置项";id before=change[@"before"][@"value"],after=change[@"after"][@"value"];
     if([change[@"reset"] boolValue])return [label stringByAppendingString:@"：恢复未设置状态，使用插件默认值。"];

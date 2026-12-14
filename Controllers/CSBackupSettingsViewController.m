@@ -1,5 +1,8 @@
 #import "CSBackupSettingsViewController.h"
 #import "CSBackupManager.h"
+#import "CSBackupBootstrap.h"
+#import "CSMessageSendAdapter.h"
+#import "CSCloseFriendBridge.h"
 #import "CSBackupPreviewViewController.h"
 #import "CSResetSettingsViewController.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -116,7 +119,7 @@
     CSSettingItem *repair=[self action:@"修复当前的配置" icon:@"wrench.and.screwdriver" color:UIColor.systemOrangeColor block:^{[weakSelf repair];}];
     CSSettingItem *cancel=[self action:@"取消待执行计划" icon:@"xmark.circle" color:UIColor.systemRedColor block:^{[weakSelf confirmCancel];}];
     CSSettingItem *reset=[self action:@"重置设置" icon:@"arrow.counterclockwise.circle" color:UIColor.systemRedColor block:^{[weakSelf.navigationController pushViewController:[[CSResetSettingsViewController alloc]initWithStyle:UITableViewStyleInsetGrouped] animated:YES];}];
-    CSSettingItem *info=[self action:@"功能说明" icon:@"questionmark.circle" color:UIColor.systemGrayColor block:^{[weakSelf message:@"备份配置说明" detail:@"点击“创建备份”保存插件配置、自定义图片、已存档账号分组和当前账号的定时任务。定时任务恢复后总开关关闭，不导入执行记录或待发送状态。仅支持当前 .wcbak 格式。点击备份可预览恢复、导出、重命名、收藏或删除。\n\n备份由你手动创建或从文件导入。修改配置、更新插件、恢复及重置均不额外创建备份，也不按数量清理历史文件。已有历史备份继续保留和管理。恢复或重置前如需保留当前完整配置，请先手动创建备份。\n\n所有备份都提供手动删除入口，包括收藏、信息待确认和无法读取的备份；无法读取的文件可先导出原件或重新检查。恢复事务正在使用的备份需先取消待执行计划或完成恢复、回滚，再删除。“重试恢复”仅处理未完成的恢复事务。\n\n导出文件未加密，可能包含成员、联系人标识和自定义文字；不包含微信消息、登录凭据或支付账本。"]; }];
+    CSSettingItem *info=[self action:@"功能说明" icon:@"questionmark.circle" color:UIColor.systemGrayColor block:^{[weakSelf message:@"备份配置说明" detail:@"点击“创建备份”保存插件配置、自定义图片、已存档账号分组和当前账号的定时任务。日历图片仅保存裁剪结果，备忘录需主动选择包含且仅限原账号恢复。定时任务恢复后总开关关闭，不导入执行记录或待发送状态。仅支持当前 .wcbak 格式。点击备份可预览恢复、导出、重命名、收藏或删除。\n\n备份由你手动创建或从文件导入。修改配置、更新插件、恢复及重置均不额外创建备份，也不按数量清理历史文件。已有历史备份继续保留和管理。恢复或重置前如需保留当前完整配置，请先手动创建备份。\n\n所有备份都提供手动删除入口，包括收藏、信息待确认和无法读取的备份；无法读取的文件可先导出原件或重新检查。恢复事务正在使用的备份需先取消待执行计划或完成恢复、回滚，再删除。“重试恢复”仅处理未完成的恢复事务。\n\n导出文件未加密，可能包含成员、联系人标识和自定义文字；不包含微信消息、登录凭据或支付账本。"]; }];
     self.sections=[@[[CSSettingSection sectionWithHeader:@"备份设置" items:@[create,import]],
                      [CSSettingSection sectionWithHeader:[NSString stringWithFormat:@"本机备份 · %lu 份",(unsigned long)self.records.count] items:backups],
                      [CSSettingSection sectionWithHeader:@"恢复管理" items:@[status,retry,repair,cancel,reset]],
@@ -128,7 +131,7 @@
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
     if(section==0)return @"手动保存当前插件配置和自定义图片。恢复或重置前如需保留当前配置，请先创建备份。";
-    if(section==1)return self.records.count?@"点击备份可预览恢复、分享及管理。历史文件继续保留，所有备份均可手动删除。":@"创建第一份备份，或从文件导入当前格式备份。";
+    if(section==1)return self.records.count?@"点选备份可发送到文件传输助手、预览恢复或管理。长按文件传输助手中的 .wcbak 文件可恢复备份。":@"创建第一份备份，或从文件导入当前格式备份。";
     if(section==2){NSString *failure=CSBackupManager.sharedManager.lastRestoreFailure;return failure.length?[@"上次恢复未完成：\n" stringByAppendingString:failure]:@"恢复和重置在完全退出并重新打开微信后应用，切换前后台不会执行。执行前可取消待处理计划。";}
     return nil;
 }
@@ -193,13 +196,85 @@
     [self setWorking:YES];[CSBackupManager.sharedManager retryPendingWork:^(__unused id value,NSError *error){[self setWorking:NO];if(error)[self message:@"恢复仍待处理" detail:error.localizedDescription];else [self message:@"恢复检查已完成" detail:@"未完成的恢复事务已检查。尚未执行的计划仍需完全退出并重新打开微信；此操作不会创建备份。"];[self.tableView reloadData];}];
 }
 - (void)create {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"创建完整备份" message:@"保存当前插件配置、图片、账号分组和当前账号的定时任务。" preferredStyle:UIAlertControllerStyleAlert];
+    NSUInteger epoch=CSBackupAccountEpoch();
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"创建备份"
+        message:@"保存插件配置和自定义图片。默认不包含备忘录。选择包含时会写入当前账号的备忘录正文，备份文件未加密。"
+        preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@"名称（可留空）";}];
+    __weak UIAlertController *weakAlert=alert;
+    void (^save)(BOOL)=^(BOOL include) {
+        NSString *name=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!name.length) {
+            NSDateFormatter *date=[NSDateFormatter new];
+            date.dateFormat=@"yyyy-MM-dd HH:mm";
+            name=[@"手动备份 " stringByAppendingString:[date stringFromDate:NSDate.date]];
+        }
+        [self setWorking:YES];
+        CSBackupCompletion done=^(__unused id value, NSError *error) {
+            [self setWorking:NO];
+            if (error) [self message:@"保存失败" detail:error.localizedDescription];
+            else [self reload];
+        };
+        if (include) [CSBackupManager.sharedManager create:name includingMemosForEpoch:epoch completion:done];
+        else [CSBackupManager.sharedManager create:name completion:done];
+    };
+    UIAlertAction *standard=[UIAlertAction actionWithTitle:@"保存（不含备忘录）" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(NO);}];
+    [alert addAction:standard];
+    alert.preferredAction=standard;
+    [alert addAction:[UIAlertAction actionWithTitle:@"包含当前账号备忘录并保存" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(YES);}]];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){NSString *name=[alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!name.length){NSDateFormatter *date=[NSDateFormatter new];date.dateFormat=@"yyyy-MM-dd HH:mm";name=[@"手动备份 " stringByAppendingString:[date stringFromDate:NSDate.date]];}[self setWorking:YES];[CSBackupManager.sharedManager create:name completion:^(__unused id value,NSError *error){[self setWorking:NO];if(error)[self message:@"保存失败" detail:error.localizedDescription];else [self reload];}];}]];[self presentViewController:alert animated:YES completion:nil];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)confirmCancel {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"取消待执行计划" message:@"保留当前配置和已有备份。已开始但未完成的事务必须先回滚。" preferredStyle:UIAlertControllerStyleAlert];[alert addAction:[UIAlertAction actionWithTitle:@"返回" style:UIAlertActionStyleCancel handler:nil]];[alert addAction:[UIAlertAction actionWithTitle:@"取消计划" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a){[self setWorking:YES];[CSBackupManager.sharedManager cancelPending:^(__unused id result,NSError *error){[self setWorking:NO];if(error)[self message:@"无法取消" detail:error.localizedDescription];else [self reload];}];}]];[self presentViewController:alert animated:YES completion:nil];
+}
+- (NSString *)fileHelperFilename:(NSString *)name {
+    NSMutableCharacterSet *invalid=[NSCharacterSet.controlCharacterSet mutableCopy];
+    [invalid addCharactersInString:@"/\\:*?\"<>|"];
+    NSString *base=[[name componentsSeparatedByCharactersInSet:invalid] componentsJoinedByString:@"_"];
+    base=[base stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if([base.pathExtension.lowercaseString isEqual:@"wcbak"])base=base.stringByDeletingPathExtension;
+    // Leave room for the extension and for suffixes added by WeChat on other devices.
+    while([base lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>160)
+        base=[base substringToIndex:[base rangeOfComposedCharacterSequenceAtIndex:base.length-1].location];
+    return [NSString stringWithFormat:@"WeChatImprove-%@.wcbak",base.length?base:@"配置备份"];
+}
+- (void)confirmSendSnapshot:(NSDictionary *)snapshot name:(NSString *)name {
+    CSMessageNativeEnvironment *environment=[CSMessageNativeEnvironment new];
+    NSUInteger epoch=CSBackupAccountEpoch();
+    NSString *account=[environment.currentAccountID copy];
+    if(!account.length || CSBackupAccountIsSuspended()){
+        [self message:@"暂时无法发送" detail:@"请在微信账号登录完成后重试。"];return;
+    }
+    NSString *filename=[self fileHelperFilename:name];
+    NSString *message=[NSString stringWithFormat:@"%@\n\n备份未加密，可能包含联系人标识、自定义文字和图片。请在自己的设备上妥善保管。",filename];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"发送到文件传输助手？" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"发送" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if(self.busy)return;
+        [self setWorking:YES];
+        [CSBackupManager.sharedManager encodeSnapshot:snapshot completion:^(NSData *data,NSError *error){
+            [self setWorking:NO];
+            if(!self.viewIfLoaded.window || self.navigationController.topViewController!=self)return;
+            if(error || !data.length){[self message:@"发送失败" detail:error.localizedDescription?:@"备份编码失败。"];return;}
+            BOOL (^current)(void)=^BOOL{
+                return epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended() &&
+                    [environment.currentAccountID isEqual:account] && !CSCloseFriendPluginEntryHidden() &&
+                    UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+            };
+            CSMessageSendAdapter *adapter=[[CSMessageSendAdapter alloc] initWithEnvironment:environment];
+            CSMessagePreparedSend *send=current()?[adapter prepareFileHelperBackup:data filename:filename accountID:account]:nil;
+            send.submissionStillAuthorized=current;
+            if(!send || [send submit]==CSMessageActionSubmissionStateFailedBeforeAcceptance){
+                [self message:@"未发送备份" detail:current()?@"当前微信无法发送此文件，请使用「导出到文件 / 分享」。":@"微信账号或页面状态已变化，请重新选择备份。"];
+                return;
+            }
+            [self message:send.nativeHandoffReturned?@"已提交给微信":@"发送状态未知" detail:@"请在文件传输助手中查看发送结果。"];
+        }];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showRecord:(NSDictionary *)record snapshot:(NSDictionary *)snapshot anchor:(UIView *)anchor {
     NSDateFormatter *date=[NSDateFormatter new];date.dateStyle=NSDateFormatterMediumStyle;date.timeStyle=NSDateFormatterShortStyle;
@@ -208,6 +283,7 @@
     if(record[@"metadataWarning"])message=[message stringByAppendingFormat:@"\n\n%@",record[@"metadataWarning"]];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:record[@"metadata"][@"name"]?:snapshot[@"name"] message:message preferredStyle:UIAlertControllerStyleActionSheet];
     [alert addAction:[UIAlertAction actionWithTitle:@"预览恢复" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self.navigationController pushViewController:[[CSBackupPreviewViewController alloc]initWithSnapshot:snapshot] animated:YES];}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"发送到文件传输助手" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self confirmSendSnapshot:snapshot name:record[@"metadata"][@"name"]?:snapshot[@"name"]];}]];
     [alert addAction:[UIAlertAction actionWithTitle:@"导出到文件 / 分享" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self setWorking:YES];[CSBackupManager.sharedManager exportSnapshot:snapshot completion:^(NSURL *url,NSError *error){[self setWorking:NO];if(error)[self message:@"导出失败" detail:error.localizedDescription];else [self shareURL:url];}];}]];
     if(record[@"metadataWarning"]){
         [alert addAction:[UIAlertAction actionWithTitle:@"确认名称与收藏信息" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self confirmMetadata:record];}]];

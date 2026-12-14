@@ -3,84 +3,7 @@
 static NSUInteger checks;
 #define CHECK(...) do {checks++;if(!(__VA_ARGS__)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#__VA_ARGS__);exit(1);}}while(0)
 
-// Only presentation values and action handlers are modeled. The methods under
-// test below are extracted unchanged from the production settings controller.
-typedef NS_ENUM(NSInteger,UIAlertActionStyle){UIAlertActionStyleDefault,UIAlertActionStyleCancel,UIAlertActionStyleDestructive};
-typedef NS_ENUM(NSInteger,UIAlertControllerStyle){UIAlertControllerStyleActionSheet,UIAlertControllerStyleAlert};
-@interface UIView : NSObject
-@property NSRect bounds;
-@end
-@implementation UIView @end
-@interface UIPopoverPresentationController : NSObject
-@property UIView *sourceView;
-@property NSRect sourceRect;
-@end
-@implementation UIPopoverPresentationController @end
-@interface UINavigationController : NSObject
-@property id pushedController;
-- (void)pushViewController:(id)controller animated:(BOOL)animated;
-@end
-@implementation UINavigationController
-- (void)pushViewController:(id)controller animated:(BOOL)animated{(void)animated;self.pushedController=controller;}
-@end
-@interface UITableView : UIView
-@property UIView *anchor;
-@property NSUInteger reloads;
-- (UIView *)cellForRowAtIndexPath:(NSIndexPath *)path;
-- (void)reloadData;
-@end
-@implementation UITableView
-- (UIView *)cellForRowAtIndexPath:(NSIndexPath *)path{CHECK(path.length==2);return self.anchor;}
-- (void)reloadData{self.reloads++;}
-@end
-@interface NSIndexPath (BackupDeletionUI)
-+ (instancetype)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
-@end
-@implementation NSIndexPath (BackupDeletionUI)
-+ (instancetype)indexPathForRow:(NSInteger)row inSection:(NSInteger)section{NSUInteger values[]={(NSUInteger)section,(NSUInteger)row};return [self indexPathWithIndexes:values length:2];}
-@end
-@interface UIViewController : NSObject
-@property NSString *title;
-@property UIView *view;
-@property UITableView *tableView;
-@property UINavigationController *navigationController;
-@property id presentedViewController;
-@property NSUInteger presentations;
-- (void)presentViewController:(id)controller animated:(BOOL)animated completion:(dispatch_block_t)completion;
-@end
-@implementation UIViewController
-- (instancetype)init{if((self=[super init])){_view=[UIView new];_tableView=[UITableView new];_tableView.anchor=[UIView new];_navigationController=[UINavigationController new];}return self;}
-- (void)presentViewController:(id)controller animated:(BOOL)animated completion:(dispatch_block_t)completion{(void)animated;CHECK(NSThread.isMainThread);self.presentedViewController=controller;self.presentations++;if(completion)completion();}
-@end
-@interface UIAlertAction : NSObject
-@property NSString *title;
-@property UIAlertActionStyle style;
-@property(copy) void (^handler)(UIAlertAction *);
-+ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style handler:(void (^)(UIAlertAction *))handler;
-- (void)activate;
-@end
-@implementation UIAlertAction
-+ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style handler:(void (^)(UIAlertAction *))handler{UIAlertAction *action=[self new];action.title=title;action.style=style;action.handler=handler;return action;}
-- (void)activate{if(self.handler)self.handler(self);}
-@end
-@interface UIAlertController : UIViewController
-@property NSString *message;
-@property UIAlertControllerStyle preferredStyle;
-@property NSMutableArray<UIAlertAction *> *actions;
-@property UIPopoverPresentationController *popoverPresentationController;
-+ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style;
-- (void)addAction:(UIAlertAction *)action;
-@end
-@implementation UIAlertController
-+ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message preferredStyle:(UIAlertControllerStyle)style{UIAlertController *alert=[self new];alert.title=title;alert.message=message;alert.preferredStyle=style;alert.actions=[NSMutableArray array];alert.popoverPresentationController=[UIPopoverPresentationController new];return alert;}
-- (void)addAction:(UIAlertAction *)action{[self.actions addObject:action];}
-@end
-@interface CSBackupPreviewViewController : UIViewController
-- (instancetype)initWithSnapshot:(NSDictionary *)snapshot;
-@end
-@implementation CSBackupPreviewViewController
-- (instancetype)initWithSnapshot:(NSDictionary *)snapshot{(void)snapshot;return [super init];}
-@end
+#import "BackupTestUIKit.h"
 
 typedef void (^CSBackupCompletion)(id,NSError *);
 @interface DeletionStore : NSObject
@@ -130,6 +53,8 @@ static CSBackupManager *manager;
 @property BOOL busy;
 @property NSUInteger reloads;
 @property NSString *messageTitle,*messageDetail;
+@property NSDictionary *sendSnapshot;
+@property NSString *sendName;
 - (void)setWorking:(BOOL)working;
 - (void)reload;
 - (void)message:(NSString *)title detail:(NSString *)detail;
@@ -149,6 +74,7 @@ static CSBackupManager *manager;
 - (void)shareURL:(NSURL *)url{(void)url;}
 - (void)confirmMetadata:(NSDictionary *)record{(void)record;}
 - (void)renameRecord:(NSDictionary *)record{(void)record;}
+- (void)confirmSendSnapshot:(NSDictionary *)snapshot name:(NSString *)name{self.sendSnapshot=snapshot;self.sendName=name;}
 #include "BackupDeletionUIUnderTest.h"
 @end
 
@@ -158,11 +84,6 @@ static NSDictionary *Record(BOOL unavailable,BOOL favorite,BOOL warning){
     if(unavailable){record[@"unavailable"]=@YES;record[@"issue"]=@"synthetic checksum failure";}
     if(warning)record[@"metadataWarning"]=@"synthetic metadata warning";
     return [record copy];
-}
-static UIAlertAction *Action(UIAlertController *alert,NSString *title){
-    CHECK([alert isKindOfClass:UIAlertController.class]);UIAlertAction *found=nil;
-    for(UIAlertAction *action in alert.actions)if([action.title isEqual:title]){CHECK(!found);found=action;}
-    CHECK(found);return found;
 }
 static CSBackupSettingsViewController *Controller(NSDictionary *record){manager=[CSBackupManager new];CSBackupSettingsViewController *controller=[CSBackupSettingsViewController new];controller.records=@[record];return controller;}
 static void FinishRemoval(NSError *error){
@@ -188,6 +109,12 @@ static void MenuAndConfirmation(void){
         CSBackupSettingsViewController *controller=Controller(record);Show(controller,record,unavailable.boolValue);
         UIAlertController *menu=controller.presentedViewController;
         CHECK(menu.popoverPresentationController.sourceView==(unavailable.boolValue?controller.view:controller.tableView.anchor));
+        if(unavailable.boolValue){
+            for(UIAlertAction *action in menu.actions)CHECK(![action.title isEqual:@"发送到文件传输助手"]);
+        }else{
+            [Action(menu,@"发送到文件传输助手") activate];
+            CHECK([controller.sendSnapshot[@"name"] isEqual:@"snapshot"] && [controller.sendName isEqual:@"selected"]);
+        }
         [Action(menu,@"取消") activate];CHECK(!manager.removals && !manager.loads && !manager.exports && !manager.metadataUpdates);
         Show(controller,record,unavailable.boolValue);UIAlertController *confirmation=Confirmation(controller);
         CHECK([confirmation.title isEqual:favorite.boolValue?@"删除这份收藏备份？":@"删除这份备份？"]);

@@ -2,10 +2,12 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import "CSGroupAppearance.h"
+#import "CSCalendarImagePreferences.h"
 #import "CSGroupRefreshState.h"
 #import "CSGroupProjection.h"
 #import "WESessionTabItem.h"
 #define CGRect NSRect
+#define CGRectZero NSZeroRect
 #define CGSize NSSize
 #define CGRectMake NSMakeRect
 #define CGRectGetHeight NSHeight
@@ -67,6 +69,35 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 }
 - (BOOL)isDescendantOfView:(UIView *)view { return self==view || [self.superview isDescendantOfView:view]; }
 @end
+@interface CSListCornerSnapshot : NSObject
+@property(nonatomic) BOOL enabled;
+@property(nonatomic) CGFloat leftMargin,rightMargin;
+@end
+@implementation CSListCornerSnapshot @end
+@interface CSListCornerConfiguration : NSObject
+@property(nonatomic,strong) CSListCornerSnapshot *snapshot;
++ (instancetype)sharedConfiguration;
+@end
+@implementation CSListCornerConfiguration
++ (instancetype)sharedConfiguration {
+    static CSListCornerConfiguration *configuration;
+    if (!configuration) configuration=[self new];
+    return configuration;
+}
+@end
+@interface CSCalendarImageView : UIView
+@property(nonatomic,copy) void (^onSelectDate)(NSString *);
+@property(nonatomic,copy) void (^onHeightChanged)(void);
+@property(nonatomic) BOOL loaded;
+@end
+@implementation CSCalendarImageView
+- (void)reloadPreferences {}
+- (CGFloat)heightForWidth:(CGFloat)width {
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    CGFloat extra=CSCalendarIsVisible(prefs) ? 123 : [prefs boolForKey:CSWeatherEnabledKey] ? 235 : 0;
+    return (self.loaded && [prefs boolForKey:CSCalendarImageEnabledKey] ? width/4 : 0)+extra;
+}
+@end
 @interface Chrome : UIView
 @property(nonatomic) CGSize intrinsicContentSize;
 @property(nonatomic) BOOL searchButtonShown;
@@ -93,6 +124,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @property(nonatomic) double decelerationRate;
 @property(nonatomic) BOOL tracking,dragging,decelerating,editing;
 - (void)reloadData;
+- (void)setNeedsLayout;
 - (void)layoutIfNeeded;
 @end
 @implementation UITableView
@@ -102,6 +134,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
     [self.installedHeaders addObject:header ?: NSNull.null];
 }
 - (void)reloadData {}
+- (void)setNeedsLayout {}
 - (void)layoutIfNeeded {}
 @end
 @interface CSGroupPreferences : NSObject
@@ -136,6 +169,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @property(nonatomic) BOOL tabBadgeSourceScheduled;
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) Chrome *chrome;
+@property(nonatomic,strong) CSCalendarImageView *calendarCard;
 @property(nonatomic,strong) UIView *nativeHeader,*headerContainer;
 @property(nonatomic,strong) Pan *pan,*listPan;
 @property(nonatomic,strong) CSGroupPreferences *preferences;
@@ -160,6 +194,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @property(nonatomic,strong) SearchPrivacyShield *privacyShield;
 @property(nonatomic) NSUInteger changeDepth,interactionAttempts,publications;
 @property(nonatomic) NSUInteger modelRevision,snapshotEpoch;
+@property(nonatomic) NSUInteger privacyNotificationDepth,privacyPolicyGeneration;
 @property(nonatomic) CSGroupChangeKind pendingChanges;
 @property(nonatomic) NSTimeInterval interactionDeadline;
 @property(nonatomic) double baselineDeceleration;
@@ -177,6 +212,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 + (void)finishPresentationReturnForController:(id)controller;
 @end
 @implementation CSGroupListAdapter
+- (void)presentMemosForDate:(NSString *)dateKey { (void)dateKey; }
 + (instancetype)adapterForTable:(UITableView *)table { return table.testAdapter; }
 // The fixture models owner attachment; the production appearance hook itself
 // is replayed below. Viewport restoration belongs to GroupInitialViewportTests.
@@ -359,6 +395,73 @@ static void ReplayQuickSearchReturn(BOOL resetsBeforeAppearance,BOOL usesNativeI
 int main(void) { @autoreleasepool {
     // Use a private defaults suite: never modify the developer's real settings.
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES} forName:NSArgumentDomain];
+    CSGroupListAdapter *cardList=List();
+    Check(NSEqualRects(cardList.calendarCard.frame,NSMakeRect(15,0,400,123)) &&
+          NSMinY(cardList.chrome.frame)==133 && NSHeight(cardList.headerContainer.frame)==185,
+          @"calendar defaults above groups with one gap");
+    Check(cardList.calendarCard.onSelectDate!=nil,@"calendar dates have a memo action");
+    [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES,CSCalendarTopGapKey:@23,CSCalendarBottomGapKey:@0} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(NSMinY(cardList.calendarCard.frame)==23 && NSMinY(cardList.chrome.frame)==146 &&
+          NSHeight(cardList.headerContainer.frame)==198,@"above uses explicit top and zero bottom");
+    [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES,CSCalendarAboveKey:@NO,CSCalendarTopGapKey:@0,CSCalendarBottomGapKey:@60} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(NSMinY(cardList.calendarCard.frame)==52 && NSHeight(cardList.headerContainer.frame)==235,
+          @"below uses explicit zero top and maximum bottom");
+    [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES,CSCalendarAboveKey:@NO,CSGroupSearchButtonVisibleKey:@NO} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(NSMinY(cardList.chrome.frame)==47 && NSMinY(cardList.calendarCard.frame)==109 &&
+          NSHeight(cardList.headerContainer.frame)==242,@"below groups, retaining native search and gaps");
+    CSListCornerSnapshot *style=[CSListCornerSnapshot new];
+    style.enabled=YES; style.leftMargin=12; style.rightMargin=18;
+    CSListCornerConfiguration.sharedConfiguration.snapshot=style;
+    cardList.table.bounds=NSMakeRect(0,0,390,800);
+    [cardList layout];
+    Check(NSEqualRects(cardList.calendarCard.frame,NSMakeRect(12,109,360,123)),
+          @"the card follows list margins and changes width after rotation");
+    CSListCornerConfiguration.sharedConfiguration.snapshot=nil;
+    cardList.table.bounds=NSMakeRect(0,0,430,900);
+    cardList.chromeVisible=NO;
+    [cardList layout];
+    Check(cardList.chrome.hidden && NSMinY(cardList.calendarCard.frame)==47 &&
+          NSHeight(cardList.headerContainer.frame)==180,@"standalone calendar follows native search");
+    [cardList prepareForNativeSearch];
+    Check(DisplayedHeader(cardList)==cardList.nativeHeader,@"standalone card yields to native search");
+    cardList.searching=NO;
+    [defaults setVolatileDomain:@{CSCalendarImageEnabledKey:@YES} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(DisplayedHeader(cardList)==cardList.nativeHeader && !cardList.calendarCard.superview,@"no gap for missing image");
+    cardList.calendarCard.loaded=YES;
+    cardList.calendarCard.onHeightChanged();
+    Check(NSHeight(cardList.headerContainer.frame)==157 && DisplayedHeader(cardList)==cardList.headerContainer,
+          @"asynchronous image completion mounts the independently enabled card");
+    cardList.chromeVisible=YES;
+    [defaults setVolatileDomain:@{CSCalendarImageEnabledKey:@YES,CSCalendarEnabledKey:@YES} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(NSMinY(cardList.chrome.frame)==233 && NSHeight(cardList.headerContainer.frame)==285,
+          @"both features share one gap without a native search header");
+    [cardList prepareForNativeSearch];
+    Check(DisplayedHeader(cardList)==cardList.headerContainer && NSHeight(cardList.headerContainer.frame)==285,
+          @"group search retains the original backing card");
+    cardList.searching=NO;
+    [defaults setVolatileDomain:@{} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(!cardList.calendarCard && NSHeight(cardList.headerContainer.frame)==52 && NSMinY(cardList.chrome.frame)==0,
+          @"disabling both features restores the original header");
+    [defaults setVolatileDomain:@{CSWeatherEnabledKey:@YES} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(NSMinY(cardList.chrome.frame)==245 && NSHeight(cardList.headerContainer.frame)==297,
+          @"weather alone mounts above groups and leaves one gap");
+    [defaults setVolatileDomain:@{CSWeatherEnabledKey:@YES,CSCalendarEnabledKey:@YES,CSCalendarImageEnabledKey:@YES,
+        CSCalendarAboveKey:@NO,CSCalendarTopGapKey:@7,CSCalendarBottomGapKey:@3} forName:NSArgumentDomain];
+    cardList.calendarCard.loaded=YES;
+    [cardList layout];
+    Check(NSMinY(cardList.calendarCard.frame)==59 && NSHeight(cardList.headerContainer.frame)==397,
+          @"restored conflict uses weather below groups with one banner and custom gaps");
+    [defaults setVolatileDomain:@{} forName:NSArgumentDomain];
+    [cardList layout];
+    Check(!cardList.calendarCard && NSHeight(cardList.headerContainer.frame)==52,@"weather removal restores groups");
     [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:@YES} forName:NSArgumentDomain];
     CSGroupListAdapter *a=List(); UIView *wrapper=a.table.tableHeaderView;
     Check(wrapper==a.headerContainer && !a.nativeHeader.superview,@"shortcut hides the original search header");

@@ -118,6 +118,7 @@ static BOOL CSCloseFriendPluginEntryHidden(void) { return NO; }
 - (void)reloadSettingsKeepingPosition { [self.tableView reloadData]; }
 - (void)refreshHeaderContent { self.contentRefreshes++; }
 - (void)updateHeaderLayout { self.layouts++; }
+- (void)homeCopyrightTimeChanged:(NSNotification *)notification { (void)notification; }
 - (CGFloat)currentHomeDistance { return 0; }
 - (BOOL)returningFromOtherSettingsInCurrentScope { return NO; }
 - (void)refreshVisibleHomeAppearance {}

@@ -1,4 +1,5 @@
 #import "CSScheduledTaskSettingsViewController.h"
+#import "CSSettingsNavigation.h"
 #import "CSSettingsPresentation.h"
 #import "CSScheduledTaskManager.h"
 #import "CSNativeContactPicker.h"
@@ -17,6 +18,7 @@ static void CSTaskConfigureEditorLayout(UIViewController *page) {
     page.automaticallyAdjustsScrollViewInsets=NO;
 #pragma clang diagnostic pop
     page.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    CSSettingsPrepareGlassNavigation(page);
 }
 static void CSTaskAlert(UIViewController *vc, NSString *message) {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"定时任务" message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -86,10 +88,12 @@ static void CSTaskConfigureTable(UITableView *table) {
     text.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; text.textColor=UIColor.labelColor;
     text.layer.cornerRadius=10; text.textContainerInset=UIEdgeInsetsMake(12,12,12,12); text.translatesAutoresizingMaskIntoConstraints=NO;
     [self.view addSubview:text];
+    UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    NSLayoutYAxisAnchor *topAnchor = CSSettingsUsesGlassNavigation() ? safeArea.topAnchor : self.view.topAnchor;
     [NSLayoutConstraint activateConstraints:@[
-        [text.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
-        [text.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [text.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:20],
+        [text.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:16],
+        [text.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-16],
+        [text.topAnchor constraintEqualToAnchor:topAnchor constant:20],
         [text.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-16]
     ]];
 }
@@ -122,10 +126,12 @@ static void CSTaskConfigureTable(UITableView *table) {
     picker.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:picker];
     UILabel *zone=[UILabel new]; zone.text=[NSString stringWithFormat:@"时区：%@",self.zone]; zone.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     zone.textColor=UIColor.secondaryLabelColor; zone.numberOfLines=0; zone.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:zone];
+    UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    NSLayoutYAxisAnchor *topAnchor = CSSettingsUsesGlassNavigation() ? safeArea.topAnchor : self.view.topAnchor;
     [NSLayoutConstraint activateConstraints:@[
-        [picker.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
-        [picker.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [picker.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:20],
+        [picker.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:16],
+        [picker.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-16],
+        [picker.topAnchor constraintEqualToAnchor:topAnchor constant:20],
         [zone.leadingAnchor constraintEqualToAnchor:picker.leadingAnchor constant:16],
         [zone.trailingAnchor constraintEqualToAnchor:picker.trailingAnchor constant:-16],
         [zone.topAnchor constraintEqualToAnchor:picker.bottomAnchor constant:12]

@@ -1,6 +1,7 @@
 // Actual adapter method bodies, isolated geometry/account/policy doubles.
 // These tests do not render UIKit or change the user's preferences or data.
 #import <Foundation/Foundation.h>
+#import "../Controllers/CSCalendarImagePreferences.h"
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -149,6 +150,7 @@ static id CSGroupReadObject(id object,NSString *key) {
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) HostController *controller;
 @property(nonatomic,strong) TestChrome *chrome;
+@property(nonatomic,strong) UIView *calendarCard;
 @property(nonatomic,strong) UIView *headerContainer;
 @property(nonatomic,strong) CSGroupPreferences *preferences;
 @property(nonatomic,strong) CSGroupProjection *projection;
@@ -292,6 +294,20 @@ int main(void) { @autoreleasepool {
 
     a=List(64,1800);HideGroup(a);[a restorePendingViewport];
     Check(Near(a.table.contentOffset.y,-39),@"retained native search header uses the actual group y instead of zero");
+    a=List(64,1800);
+    a.calendarCard=[UIView new];a.calendarCard.frame=CGRectMake(15,64,360,123);
+    [a.headerContainer addSubview:a.calendarCard];
+    a.chrome.frame=CGRectMake(0,197,390,52);
+    HideGroup(a);[a restorePendingViewport];
+    Check(Near(a.table.contentOffset.y,-39),@"startup reveals the card above the tabs, preserving native search positioning");
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{CSCalendarTopGapKey:@17} forName:NSArgumentDomain];
+    a.calendarCard.frame=CGRectMake(15,81,360,123);
+    HideGroup(a);[a restorePendingViewport];
+    Check(Near(a.table.contentOffset.y,-39),@"startup includes the chosen top spacing");
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{} forName:NSArgumentDomain];
+    a.chrome.frame=CGRectMake(0,64,390,52);a.calendarCard.frame=CGRectMake(15,116,360,123);
+    HideGroup(a);[a restorePendingViewport];
+    Check(Near(a.table.contentOffset.y,-39),@"a card below the tabs does not hide the tabs on startup");
     a=List(64,1800);a.headerContainer.frame=CGRectMake(0,20,390,116);HideGroup(a);
     a.table.contentOffset=CGPointMake(9,84+52-103);[a restorePendingViewport];
     Check(Near(a.table.contentOffset.y,-19),@"converted chrome geometry includes its containing header origin");

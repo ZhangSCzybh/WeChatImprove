@@ -129,6 +129,8 @@ static NSArray *CSMomentsBuildCards(NSArray *source,CSCloseFriendSnapshot *snaps
 static void ApplyContactRemarks(NSArray<CSMomentsCardModel *> *cards) {
     for(CSMomentsCardModel *card in cards)if(EntryRemarks[card.username].length)card.nickname=EntryRemarks[card.username];
 }
+// Entry fixtures contain no mini-app shares. Name resolution has its own suite.
+static void ApplyMiniAppNames(NSArray<CSMomentsCardModel *> *cards) { (void)cards; }
 static BOOL SameCards(NSArray<CSMomentsCardModel *> *a,NSArray<CSMomentsCardModel *> *b) {
     if(a.count!=b.count)return NO;
     for(NSUInteger i=0;i<a.count;i++)if(a[i].item!=b[i].item || a[i].epoch!=b[i].epoch || a[i].revision!=b[i].revision || ![a[i].nickname isEqual:b[i].nickname])return NO;

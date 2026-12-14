@@ -369,7 +369,7 @@ static void TestController(void) {
     Check(Near(controller.headerView.horizontalInset,controller.settingsTabBar.horizontalInset),@"rail and profile share their computed horizontal insets");
     [controller setHomeDistance:100]; [controller selectHomeTab:1];
     Check(controller.homeModel.selectedIndex==1 && [controller.sections.firstObject.header isEqual:@"界面定制"],@"Tab selection displays the real selected category");
-    Check(controller.sections.firstObject.items.count==16,@"all existing interface navigation entries remain present");
+    Check(controller.sections.firstObject.items.count==17,@"all existing interface entries plus calendar and image remain present");
     Check(Near(controller.tabScrollDistances[@0].doubleValue,100),@"leaving a Tab records its scroll distance");
     Check(Near([controller currentHomeDistance],100),@"a new Tab preserves an already visible profile position");
     [controller setHomeDistance:430]; [controller selectHomeTab:3];
@@ -575,9 +575,9 @@ static void TestQuickPanelIntegration(void) {
     NSArray<NSArray<NSString *> *> *titles=@[
         @[@"账号信息",@"收藏验证",@"防封检测"],
         @[@"顶栏信息",@"头像设置",@"触摸轨迹",@"界面简化",@"界面净化",@"气泡样式",@"列表圆角",@"底栏样式",
-          @"布局设置",@"附件布局",@"文本占位",@"聊天分组",@"信息时间",@"后台模糊",@"广告净化",@"友圈布局"],
+          @"布局设置",@"附件布局",@"文本占位",@"聊天分组",@"信息时间",@"后台模糊",@"广告净化",@"友圈布局",@"日历图片"],
         @[@"后台运行",@"游戏辅助",@"防止撤回",@"红包功能",@"自动收款",@"消息手势",@"语音转发",@"复读功能",
-          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板",@"消息统计"],
+          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板",@"消息统计",@"好友检测",@"视频解析"],
         @[@"界面调色",@"入口设置",@"版本控制",@"更新控制",@"备份配置",@"其他设置"]
     ];
     NSDictionary<NSString *,NSString *> *routes=@{
@@ -590,7 +590,8 @@ static void TestQuickPanelIntegration(void) {
         @"附件布局":@"CSChatAttachmentSettingsViewController", @"文本占位":@"CSInputTextSettingsViewController",
         @"聊天分组":@"CSChatGroupSettingsViewController", @"信息时间":@"CSMessageTimeSettingsViewController",
         @"后台模糊":@"CSBackgroundBlurSettingsViewController", @"广告净化":@"CSAdPurificationSettingsViewController",
-        @"友圈布局":@"CSMomentsLayoutSettingsViewController", @"后台运行":@"CSBackgroundRunViewController",
+        @"友圈布局":@"CSMomentsLayoutSettingsViewController", @"日历图片":@"CSCalendarImageSettingsViewController",
+        @"后台运行":@"CSBackgroundRunViewController",
         @"游戏辅助":@"CSGameCheatsViewController", @"防止撤回":@"CSRevokeSettingsViewController",
         @"红包功能":@"CSRedEnvelopSettingsViewController", @"自动收款":@"CSReceiveTransferSettingsViewController",
         @"消息手势":@"CSMessageGestureSettingsViewController", @"语音转发":@"CSVoiceForwardSettingsViewController",
@@ -598,7 +599,8 @@ static void TestQuickPanelIntegration(void) {
         @"定时任务":@"CSScheduledTaskSettingsViewController", @"表情功能":@"CSImageStickerSettingsViewController",
         @"小丑功能":@"CSClownSettingsViewController", @"群聊功能":@"CSGroupChatSettingsViewController",
         @"自动功能":@"CSAutomationSettingsViewController", @"快捷面板":@"CSQuickPanelSettingsViewController",
-        @"消息统计":@"CSMessageStatisticsViewController",
+        @"消息统计":@"CSMessageStatisticsViewController", @"好友检测":@"CSFriendRelationshipViewController",
+        @"视频解析":@"CSVideoParseSettingsViewController",
         @"入口设置":@"CSEntrySettingsViewController", @"版本控制":@"CSVersionSettingsViewController",
         @"更新控制":@"CSUpdateControlViewController", @"备份配置":@"CSBackupSettingsViewController",
         @"其他设置":@"CSOtherSettingsViewController", @"版本信息":@"CSReleaseNotesViewController"

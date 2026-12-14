@@ -112,7 +112,19 @@ static NSString *const RestoreErrorKey=@"com.wechat.enhance.backup.last_restore_
         return [self.engine.store snapshotForRestore:record[@"id"] error:error];} completion:completion];
 }
 - (void)create:(NSString *)name completion:(CSBackupCompletion)completion {[self perform:^id(NSError **error){NSDictionary *s=[self.engine save:name error:error];if(s)self.status=@"备份已完整保存在本机";return s;} completion:completion];}
+- (void)create:(NSString *)name includingMemosForEpoch:(NSUInteger)epoch completion:(CSBackupCompletion)completion {
+    [self perform:^id(NSError **error) {
+        if (CSBackupAccountIsSuspended() || epoch!=CSBackupAccountEpoch()) {
+            if (error) *error=CSBackupFailure(@"微信账号已变化，请重新确认备份范围。");
+            return nil;
+        }
+        NSDictionary *snapshot=[self.engine save:name includingMemos:YES expectedEpoch:@(epoch) error:error];
+        if (snapshot) self.status=@"备份已保存在本机";
+        return snapshot;
+    } completion:completion];
+}
 - (void)importURL:(NSURL *)url completion:(CSBackupCompletion)completion {
+    NSUInteger epoch=CSBackupAccountEpoch();
     [self performRestore:@"import" work:^id(NSError **error){BOOL access=[url startAccessingSecurityScopedResource];__block NSDictionary *snapshot=nil;__block NSError *readError=nil;
         [self.engine.store recordRestoreStage:@"import" status:@"read" error:nil details:@{@"path":url.path?:@"",@"filename":url.lastPathComponent?:@""}];
         NSFileCoordinator *coordinator=[[NSFileCoordinator alloc]initWithFilePresenter:nil];
@@ -122,12 +134,21 @@ static NSString *const RestoreErrorKey=@"com.wechat.enhance.backup.last_restore_
             snapshot=[CSBackupCodec decode:data error:&readError];
         }];if(access)[url stopAccessingSecurityScopedResource];
         if(!snapshot){if(error)*error=readError?:CSBackupFailure(@"无法读取备份");return nil;}
+        // Reset plans are constructed locally. An imported document must never select the reset UI.
+        if([snapshot[@"operation"] isEqual:@"reset"]){if(error)*error=CSBackupFailure(@"重置计划不能作为配置备份导入。");return nil;}
         // Validate asset references and image payloads before publishing imported files.
         NSMutableDictionary *writes=[NSMutableDictionary dictionary];
         if(![CSBackupAssets materializeFields:snapshot[@"fields"] assets:snapshot[@"assets"] root:self.engine.resourceRoot writes:writes error:error])return nil;
-        if(![self validateColors:snapshot error:error]||![self.engine.store importSnapshot:snapshot error:error])return nil;
+        if(![self validateColors:snapshot error:error])return nil;
+        if(epoch!=CSBackupAccountEpoch() || CSBackupAccountIsSuspended()){
+            if(error)*error=CSBackupFailure(@"微信账号已变化，请重新选择备份。");return nil;
+        }
+        if(![self.engine.store importSnapshot:snapshot error:error])return nil;
         self.status=@"导入完成，当前配置未改变";return snapshot;
     } completion:completion];
+}
+- (void)encodeSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
+    [self perform:^id(NSError **error){return [CSBackupCodec encode:snapshot error:error];} completion:completion];
 }
 - (void)exportSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
     [self perform:^id(NSError **error){NSData *data=[CSBackupCodec encode:snapshot error:error];if(!data)return nil;

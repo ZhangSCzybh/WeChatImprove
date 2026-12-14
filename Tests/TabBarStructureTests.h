@@ -1,3 +1,5 @@
+#import "CSTabBarMaterialView.h"
+
 // Production layout, hit mapping, route source and restoration against host doubles.
 static NSUInteger structureChecks;
 #define StructureCheck(condition) do {structureChecks++; if(!(condition)){NSLog(@"tabbar structure FAIL line %d: %s",__LINE__,#condition);exit(1);}} while(0)
@@ -93,6 +95,30 @@ static void ExerciseTabBarStructures(id controller,MMTabBar *bar,NSArray *items,
         StructureCheck(CGRectEqualToRect(function.frame,action) && [function.accessibilityLabel isEqual:@"global_search"]);
         StructureCheck([function.accessibilityIdentifier isEqual:@"cs.tabbar.function"] && function.accessibilityTraits==UIAccessibilityTraitButton);
         StructureCheck(bar.subviews.lastObject==function);
+        // The appearance switch must leave the original button and tab hit regions intact.
+        CSTabBarMaterialView *material=nil;
+        UIImageView *icon=nil;
+        for (UIView *view in function.subviews) {
+            if ([view isKindOfClass:CSTabBarMaterialView.class]) material=(id)view;
+            if ([view isKindOfClass:UIImageView.class]) icon=(id)view;
+        }
+        StructureCheck(material && icon);
+        CGRect originalIcon=icon.frame,originalSurface=material.frame;
+        [isolated setBool:YES forKey:kTabBarCenterCrystalEnabledKey];
+        [CSTabBarPreferences reload];CSTabBarUpdate(bar);
+        CheckAbsoluteTabFrames(bar,buttons,rtl);
+        StructureCheck(CGRectEqualToRect(function.frame,action) && CSTabBarHitTest(bar,actionCenter,nil,&handled)==function);
+        if (p.structure==CSTabBarStructureCentered) {
+            StructureCheck(!material.hidden && equal(material.bounds.size.width,material.bounds.size.height));
+            StructureCheck(equal(material.layer.cornerRadius,material.bounds.size.width/2));
+            StructureCheck(equal(material.center.x,action.size.width/2) && equal(material.center.y,action.size.height/2));
+            StructureCheck(CGRectContainsRect(function.bounds,material.frame));
+        } else {
+            StructureCheck(CGRectEqualToRect(originalIcon,icon.frame) && CGRectEqualToRect(originalSurface,material.frame));
+        }
+        [isolated removeObjectForKey:kTabBarCenterCrystalEnabledKey];
+        [CSTabBarPreferences reload];CSTabBarUpdate(bar);
+        StructureCheck(CGRectEqualToRect(originalIcon,icon.frame) && CGRectEqualToRect(originalSurface,material.frame));
         if (p.structure==CSTabBarStructureSeparated) {
             StructureCheck(equal(p.functionSize,80) && equal(action.size.width,80) && equal(action.size.height,80));
             StructureCheck(equal(layout.mainRect.height,44) && equal(CGRectGetMaxY(action),bar.bounds.size.height));

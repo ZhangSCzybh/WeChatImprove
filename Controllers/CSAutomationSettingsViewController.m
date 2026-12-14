@@ -5,6 +5,7 @@
 #import "CSAutomationNativeAdapter.h"
 #import "CSNativeContactPicker.h"
 #import "CSSettingTableViewCell.h"
+#import "CSSettingsNavigation.h"
 #import "CSSettingsPresentation.h"
 #import "CSAuthorizationManager.h"
 #import "CSBackupBootstrap.h"
@@ -93,6 +94,10 @@ typedef void (^CSAutoCommit)(id value,void (^done)(BOOL success));
 @property(nonatomic) BOOL saving;
 @end
 @implementation CSAutomationTextEditor
+- (instancetype)init {
+    if ((self = [super init])) CSSettingsPrepareGlassNavigation(self);
+    return self;
+}
 - (BOOL)hidesBottomBarWhenPushed { return YES; }
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;

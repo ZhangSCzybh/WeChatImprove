@@ -2,6 +2,7 @@
 #import "CSBackupEngine.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
+#import "CSCalendarImagePreferences.h"
 static NSUInteger checks;
 static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FAIL: %s\n",message.UTF8String);exit(1);}}
 static NSDictionary *Field(NSArray *fields,NSString *key){for(NSDictionary *f in fields)if([f[@"key"] isEqual:key])return f;return nil;}
@@ -34,6 +35,10 @@ int main(void){@autoreleasepool{
     for(NSString *key in voiceKeys)[standard setBool:YES forKey:key];
     NSString *momentsLayoutKey=@"com.wechat.enhance.moments_layout.enabled";
     [standard setBool:YES forKey:momentsLayoutKey];
+    Check(CSCalendarImageAbove(standard),@"calendar placement defaults to above");
+    NSDictionary *calendarPrefs=@{CSCalendarImageEnabledKey:@YES,CSCalendarEnabledKey:@YES,CSCalendarAboveKey:@NO,CSCalendarImagePathKey:good.path};
+    for (NSString *key in calendarPrefs) [standard setObject:calendarPrefs[key] forKey:key];
+    Check(!CSCalendarImageAbove(standard),@"calendar can be placed below groups");
     NSDictionary *inputValues=@{@"com.wechat.enhance.inputText.gesture.enabled":@YES,
                                 @"com.wechat.enhance.inputText.gesture.leftAction":@1,
                                 @"com.wechat.enhance.inputText.gesture.rightAction":@5,
@@ -79,6 +84,7 @@ int main(void){@autoreleasepool{
     Check([standard objectForKey:icon]==nil&&[standard objectForKey:otherIcon]==nil,@"selected tabbar preferences cleared");
     for(NSString *key in voiceKeys)Check([standard boolForKey:key],@"unselected message-actions module retains playback and forward preferences");
     Check([standard boolForKey:momentsLayoutKey],@"unselected moments layout module retains the enabled preference");
+    for (NSString *key in calendarPrefs) Check([[standard objectForKey:key] isEqual:calendarPrefs[key]],@"unselected calendar settings survive partial reset");
     for(NSString *key in inputValues)Check([[standard objectForKey:key] isEqual:inputValues[key]],@"partial reset preserves unselected input preferences");
     Check([[standard objectForKey:navImage] isEqual:missing]&&[[standard objectForKey:text] isEqual:@"keep"],@"unselected navigation preferences preserved including missing path");
     Check([engine applyPending:&error],@"completed partial reset is idempotent");
@@ -87,6 +93,8 @@ int main(void){@autoreleasepool{
     Check([standard objectForKey:contacts]==nil&&[standard objectForKey:navImage]==nil,@"full reset removes selected missing image references");
     for(NSString *key in voiceKeys)Check([standard objectForKey:key]==nil,@"full reset removes playback progress and preserves forwarding reset semantics");
     Check([standard objectForKey:momentsLayoutKey]==nil,@"full reset removes moments layout preference and restores its disabled default");
+    for (NSString *key in calendarPrefs) Check(![standard objectForKey:key],@"full reset clears calendar switches, placement and banner reference");
+    Check(CSCalendarImageAbove(standard),@"full reset restores default calendar placement");
     for(NSString *key in inputValues)Check([standard objectForKey:key]==nil,@"full reset removes input preferences and restores defaults");
     Check([[standard objectForKey:@"host.account"] isEqual:@"host-secret"]&&[standard integerForKey:@"kReceiveTransferTotalCountKey"]==99,@"host account and payment statistics preserved");
     Check([store records:NULL].count==0,@"prepare, reset, interrupted rollback and startup never create backup files");

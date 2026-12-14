@@ -196,6 +196,7 @@ typedef NS_ENUM(NSInteger,UIGestureRecognizerState) { UIGestureRecognizerStatePo
 - (void)updateTitleView:(unsigned int)status title:(NSString *)title;
 @end
 @interface Host : NSObject
+@property(nonatomic,strong) NSDictionary *getTaskBarView;
 @property(nonatomic,strong) NativeTitle *m_titleView;
 @property(nonatomic,copy) NSString *titleToRender;
 - (void)updateTitleView;
@@ -547,6 +548,10 @@ int main(void) { @autoreleasepool {
     a.searching=YES; a.searchChromeVisible=YES;
     Check([[CSGroupListAdapter groupTitleForTitleView:a.controller.m_titleView] isEqual:@"Team"],@"shortcut search preserves the backing main-list group title");
     Check(![CSGroupListAdapter groupTitleForTitleView:[NativeTitle new]],@"search page title view is never replaced by the retained group name");
+    NativeTitle *pullTitle=[NativeTitle new];
+    a.controller.getTaskBarView=@{@"fakeNavigationBarTitleView":pullTitle};
+    [pullTitle updateTitleView:3 title:@"微信"];
+    Check([pullTitle.renderedTitle isEqual:@"Team"],@"pull-down copy renders the same group");
     [a.controller.m_titleView updateTitleView:7 title:@"微信(3)"];
     Check([a.controller.m_titleView.renderedTitle isEqual:@"Team"] && a.controller.m_titleView.renderedStatus==7,@"native title updates during entry retain group text and native status");
     for (NSUInteger i=0;i<4;i++) [a refreshNavigationTitle];
@@ -572,7 +577,9 @@ int main(void) { @autoreleasepool {
     tab.displayName=@"新名称";
     [a refreshNavigationTitle];
     Check([a.controller.m_titleView.renderedTitle isEqual:@"新名称"] && a.controller.m_titleView.renderedStatus==7,@"native cached-title early return still renders the new group with its last native status");
+    Check([pullTitle.renderedTitle isEqual:@"新名称"] && pullTitle.renderedStatus==3,@"cached pull-down copy follows group rename with its own status");
     enabled=NO; [a refreshNavigationTitle];
+    Check([pullTitle.renderedTitle isEqual:@"微信"],@"pull-down copy restores its own native title");
     Check([a.controller.m_titleView.renderedTitle isEqual:@"微信(3)"] && a.controller.m_titleView.renderedStatus==7,@"disabling grouping replays the original title rather than the last substituted group name"); enabled=YES;
     NSUInteger beforeRenders=a.controller.m_titleView.renders;
     a.controller.titleToRender=@"微信(4)"; [a refreshNavigationTitle];

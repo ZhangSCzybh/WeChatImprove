@@ -6,6 +6,11 @@
 @end
 @implementation WCLiquidGlassTabBarItemContentView @end
 
+@interface CSGlassTransitionTestItem : UIControl
+@property(nonatomic,strong) UIView *customContentView;
+@end
+@implementation CSGlassTransitionTestItem @end
+
 static char TestGlassContentKey;
 @interface MMTabBarItemView (CSGlassTestAppearance)
 - (WCLiquidGlassTabBarItemContentView *)glassContentView;
@@ -24,6 +29,9 @@ static char TestGlassContentKey;
 @property (nonatomic) BOOL vertical, dragging;
 @property (nonatomic) CGPoint trackingPoint, pressOrigin;
 @property (nonatomic) CGFloat dragAnchor;
+@property (nonatomic) CGFloat lensWidth;
+@property (nonatomic) CGPoint lensCenter;
+@property (nonatomic) NSUInteger maskUpdates;
 - (BOOL)isVertical;
 - (CGFloat)firstItemPosition;
 - (CGFloat)itemStep;
@@ -43,6 +51,15 @@ static char TestGlassContentKey;
 - (CGFloat)firstItemPosition { return CGRectGetWidth(self.bounds)/8; }
 - (CGFloat)itemStep { return CGRectGetWidth(self.bounds)/4; }
 - (CGFloat)itemWidth { return CSTabBarWeChatGlassItemWidth(self,[self itemStep]-4); }
+- (CGPoint)selectionPosition {
+    return CSTabBarWeChatGlassSelectionPosition(self,CGPointMake(self.firstItemPosition+self.itemStep*self.selectedIndex,31));
+}
+- (void)updateGeometry { self.lensWidth=self.itemWidth; }
+- (void)updateSelectionPositionAnimated:(BOOL)animated layoutChange:(BOOL)layoutChange {
+    assert(!animated && !layoutChange);
+    self.lensCenter=self.selectionPosition;
+}
+- (void)updateMask { self.maskUpdates++; }
 - (void)cancelInteraction { self.cancellations++; }
 @end
 
@@ -53,6 +70,22 @@ static UIButton *WeChatGlassFunction(UIView *host, WCLiquidGlassTabBarView *bar)
         }
     }
     return nil;
+}
+
+static WCLiquidGlassTabBarView *GlassTransitionForBar(WCLiquidGlassTabBarView *bar) {
+    WCLiquidGlassTabBarView *transition=[[WCLiquidGlassTabBarView alloc] initWithFrame:bar.bounds];
+    transition.selectedIndex=bar.selectedIndex;
+    NSMutableArray *slots=[NSMutableArray array];
+    for (UIView *item in bar.itemViews) {
+        CSGlassTransitionTestItem *slot=[CSGlassTransitionTestItem new];
+        slot.frame=CGRectOffset(item.frame,25.0/3,0);
+        slot.customContentView=[[UIView alloc] initWithFrame:slot.bounds];
+        [slot addSubview:slot.customContentView];
+        [transition addSubview:slot];
+        [slots addObject:slot];
+    }
+    transition.itemViews=slots;
+    return transition;
 }
 
 static void TestTabBarWeChatGlass(NSString *suite) {
@@ -129,11 +162,58 @@ static void TestTabBarWeChatGlass(NSString *suite) {
     UIButton *button=WeChatGlassFunction(host,bar);
     assert(button && !button.hidden && button.superview==host && CGRectGetMinX(button.frame)>=CGRectGetMaxX(separate));
     assert(bar.items.count==4 && bar.itemViews.count==4 && !bar.platterView.hidden);
+    // A saved center crystal setting must not hide the separated key's custom surface.
+    CGRect separateKey=button.frame;
+    BOOL savedGlassButton=CSTestGlassButtonConfigurationAvailable;
+    CSTestGlassButtonConfigurationAvailable=YES;
+    [isolated setBool:YES forKey:kTabBarCenterCrystalEnabledKey];
+    [isolated setDouble:2.5 forKey:kTabBarFunctionBorderWidthKey];
+    FunctionSetColor(kTabBarFunctionBackgroundColorKey,.2,.5,.8,.65);
+    [CSTabBarPreferences reload];
+    CSTabBarWeChatGlassUpdate(bar);
+    UIColor *fill=CSTabBarPreferences.current.functionBackgroundColor;
+    assert(!button.configuration && FunctionColorMaterial(button).hidden);
+    assert(CGColorEqualToColor(button.backgroundColor.CGColor,fill.CGColor) && equal(button.layer.borderWidth,2.5));
+    assert(CGRectEqualToRect(button.frame,separateKey) && equal(button.layer.cornerRadius,CGRectGetWidth(separateKey)/2));
+    UIView *coloredCopy=CSTabBarWeChatGlassSnapshot(bar,GlassTransitionForBar(bar)).subviews.lastObject;
+    assert(CGColorEqualToColor(coloredCopy.backgroundColor.CGColor,fill.CGColor) && equal(coloredCopy.layer.borderWidth,2.5));
+    FunctionClearColor(kTabBarFunctionBackgroundColorKey);
+    [CSTabBarPreferences reload];
+    CSTabBarWeChatGlassUpdate(bar);
+    assert(button.configuration && equal(button.backgroundColor.alpha,0) && equal(button.layer.borderWidth,2.5));
+    // A pop uses generic snapshot slots, even when the source bar did not
+    // use those positions. Reproduce the recorded offset for each active tab.
+    bar.userInteractionEnabled=NO;
+    for (NSUInteger selected=0;selected<4;selected++) {
+        bar.selectedIndex=selected;
+        WCLiquidGlassTabBarView *transition=GlassTransitionForBar(bar);
+        NSArray *slots=transition.itemViews;
+        assert(CSTabBarWeChatGlassSnapshot(bar,transition)==transition);
+        assert(transition.maskUpdates==0);
+        assert(transition.subviews.count==9);
+        for (NSUInteger index=0;index<4;index++) {
+            UIView *source=[items[index] itemView], *copy=transition.subviews[4+index];
+            assert([slots[index] customContentView].hidden && !source.hidden);
+            assert(CGRectEqualToRect(copy.frame,[source convertRect:source.bounds toView:bar]));
+            assert(!copy.userInteractionEnabled && copy.accessibilityElementsHidden);
+        }
+        UIView *action=transition.subviews.lastObject;
+        assert(CGRectEqualToRect(action.frame,[button convertRect:button.bounds toView:bar]));
+        assert(!action.userInteractionEnabled && action.accessibilityElementsHidden);
+        if (button.configuration) assert([(UIButton *)action configuration]);
+        assert(equal(action.layer.borderWidth,2.5) && CGColorEqualToColor(action.layer.borderColor,button.layer.borderColor));
+        assert(bar.selectedIndex==selected && CGRectEqualToRect(bar.frame,separate));
+    }
+    bar.selectedIndex=0;
+    bar.userInteractionEnabled=YES;
     NSUInteger actions=functionActionCount;
     [button sendActionsForControlEvents:UIControlEventTouchUpInside];
     DrainClickQueue();
     assert(functionActionCount==actions+1 && lastFunctionSource==owner && owner.selectedIndex==0);
 
+    CSTestGlassButtonConfigurationAvailable=savedGlassButton;
+    [isolated setBool:NO forKey:kTabBarCenterCrystalEnabledKey];
+    FunctionSetColor(kTabBarFunctionBackgroundColorKey,.2,.5,.8,.65);
     [isolated setInteger:CSTabBarStructureCentered forKey:kTabBarStructureKey];
     [CSTabBarPreferences reload];
     bar.frame=CSTabBarWeChatGlassFrame(owner,nativeFrame);
@@ -144,6 +224,7 @@ static void TestTabBarWeChatGlass(NSString *suite) {
     CSTabBarWeChatGlassUpdate(bar);
     button=WeChatGlassFunction(host,bar);
     assert(button && !button.hidden && button.configuration==nil);
+    assert(CGColorEqualToColor(button.backgroundColor.CGColor,fill.CGColor) && equal(button.layer.borderWidth,2.5));
     CGRect buttonRect=[button convertRect:button.bounds toView:bar];
     assert(equal(CGRectGetMidX(buttonRect),CGRectGetMidX(bar.bounds)));
     CGFloat centers[4];
@@ -155,6 +236,15 @@ static void TestTabBarWeChatGlass(NSString *suite) {
         assert(CSTabBarWeChatGlassIndexAtPoint(bar,center,index)==index);
         bar.selectedIndex=index;
         assert(equal(CSTabBarWeChatGlassSelectionPosition(bar,CGPointZero).x,center.x));
+        WCLiquidGlassTabBarView *transition=GlassTransitionForBar(bar);
+        assert(transition.itemWidth>bar.itemWidth);
+        assert(CSTabBarWeChatGlassSnapshot(bar,transition)==transition);
+        assert(!CSTabBarIsNativeGlassBar(transition) && transition.maskUpdates==1);
+        assert(equal(transition.lensWidth,bar.itemWidth) && equal(transition.lensCenter.x,center.x));
+        assert(equal(transition.lensCenter.y,31));
+        [transition updateGeometry];
+        [transition updateSelectionPositionAnimated:NO layoutChange:NO];
+        assert(equal(transition.lensCenter.x,center.x) && equal(transition.lensWidth,bar.itemWidth));
     }
     assert(centers[2]-centers[1]>centers[1]-centers[0]);
     assert(equal(CSTabBarWeChatGlassTrackingPosition(bar,0),centers[0]));
@@ -172,10 +262,43 @@ static void TestTabBarWeChatGlass(NSString *suite) {
     UIView *snapshot=[[UIView alloc] initWithFrame:bar.bounds];
     assert(CSTabBarWeChatGlassSnapshot(bar,snapshot)==snapshot);
     assert(snapshot.subviews.count==1 && !snapshot.subviews[0].userInteractionEnabled);
+    UIVisualEffectView *material=FunctionColorMaterial(button);
+    UIImageView *icon=FunctionColorImage(button);
+    CGRect originalIcon=icon.frame;
+    assert(!CSTabBarPreferences.current.centerCrystalEnabled && material.hidden && icon);
+    [isolated setBool:YES forKey:kTabBarCenterCrystalEnabledKey];
+    [CSTabBarPreferences reload];
+    CSTabBarWeChatGlassUpdate(bar);
+    assert(!material.hidden && equal(material.bounds.size.width,44) && equal(material.bounds.size.height,44));
+    assert(equal(button.backgroundColor.alpha,0) && equal(button.layer.borderWidth,0));
+    assert(equal(material.layer.cornerRadius,22) && equal(material.center.x,icon.center.x) && equal(material.center.y,icon.center.y));
+    assert(icon.frame.size.width<originalIcon.size.width && CGRectEqualToRect([button convertRect:button.bounds toView:bar],buttonRect));
+    CGPoint edge=CGPointMake(CGRectGetMinX(buttonRect)+1,function.y);
+    assert(CSTabBarWeChatGlassHitTest(bar,edge,nil,&handled)==button && handled);
+    WCLiquidGlassTabBarView *crystalTransition=GlassTransitionForBar(bar);
+    CSTabBarWeChatGlassSnapshot(bar,crystalTransition);
+    UIView *copy=crystalTransition.subviews.lastObject;
+    assert(!copy.userInteractionEnabled && copy.accessibilityElementsHidden && CGRectEqualToRect(copy.frame,buttonRect));
+    assert(equal(crystalTransition.lensCenter.x,centers[3]) && equal(crystalTransition.lensWidth,bar.itemWidth));
+    assert([copy.subviews.firstObject isKindOfClass:CSTabBarMaterialView.class] && copy.subviews.firstObject!=material);
+    assert(CGRectEqualToRect(copy.subviews.firstObject.frame,material.frame) && !copy.subviews.firstObject.hidden);
+    assert([copy.subviews.lastObject isKindOfClass:UIImageView.class] && CGRectEqualToRect(copy.subviews.lastObject.frame,icon.frame));
+    [isolated setBool:NO forKey:kTabBarCenterCrystalEnabledKey];
+    [CSTabBarPreferences reload];
+    CSTabBarWeChatGlassUpdate(bar);
+    assert(material.hidden && CGRectEqualToRect(icon.frame,originalIcon));
+    assert(CGColorEqualToColor(button.backgroundColor.CGColor,fill.CGColor) && equal(button.layer.borderWidth,2.5));
+    [isolated setDouble:0 forKey:kTabBarFunctionBorderWidthKey];
+    [CSTabBarPreferences reload];
+    CSTabBarWeChatGlassUpdate(bar);
+    assert(equal(button.layer.borderWidth,0) && CGColorEqualToColor(button.backgroundColor.CGColor,fill.CGColor));
     bar.effectiveUserInterfaceLayoutDirection=UIUserInterfaceLayoutDirectionRightToLeft;
     CSTabBarWeChatGlassDidUpdateGeometry(bar);
     assert(CSTabBarWeChatGlassIndexAtPoint(bar,CGPointMake(centers[0],function.y),0)==3);
     assert(equal(CSTabBarWeChatGlassSelectionPosition(bar,CGPointZero).x,centers[0]));
+    WCLiquidGlassTabBarView *rtlTransition=GlassTransitionForBar(bar);
+    CSTabBarWeChatGlassSnapshot(bar,rtlTransition);
+    assert(equal(rtlTransition.lensCenter.x,centers[0]) && equal(rtlTransition.lensWidth,bar.itemWidth));
 
     [isolated setInteger:CSTabBarStructureClassic forKey:kTabBarStructureKey];
     [CSTabBarPreferences reload];

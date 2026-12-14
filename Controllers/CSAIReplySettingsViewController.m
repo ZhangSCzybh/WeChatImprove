@@ -4,6 +4,7 @@
 #import "CSNativeSettingsHost.h"
 #import "CSCloseFriendBridge.h"
 #import "CSCloseFriendAutomationProjection.h"
+#import "CSSettingsNavigation.h"
 #import "CSSettingsPresentation.h"
 
 static void CSAIConfigureEditorLayout(UIViewController *page){
@@ -15,6 +16,7 @@ static void CSAIConfigureEditorLayout(UIViewController *page){
     page.automaticallyAdjustsScrollViewInsets=NO;
 #pragma clang diagnostic pop
     page.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
+    CSSettingsPrepareGlassNavigation(page);
 }
 static void AIAlert(UIViewController *page,NSString *message){
     if(page.presentedViewController)return;
@@ -168,7 +170,20 @@ void CSAIPresentPresetPicker(UIViewController *controller,NSString *conversation
     UITextField *name=[UITextField new];self.nameField=name;name.borderStyle=UITextBorderStyleRoundedRect;name.placeholder=@"预设名称";name.text=self.preset[@"name"];name.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];name.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:name];
     UILabel *label=[UILabel new];label.text=@"角色与回复规则";label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];label.textColor=UIColor.secondaryLabelColor;label.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:label];
     UITextView *prompt=[UITextView new];prompt.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;prompt.automaticallyAdjustsScrollIndicatorInsets=NO;self.promptView=prompt;prompt.text=self.preset[@"prompt"];prompt.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];prompt.adjustsFontForContentSizeCategory=YES;prompt.textColor=UIColor.labelColor;prompt.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;prompt.layer.cornerRadius=10;prompt.textContainerInset=UIEdgeInsetsMake(12,12,12,12);prompt.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:prompt];
-    [NSLayoutConstraint activateConstraints:@[[name.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:20],[name.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],[name.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],[name.heightAnchor constraintGreaterThanOrEqualToConstant:44],[label.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:16],[label.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],[prompt.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8],[prompt.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],[prompt.trailingAnchor constraintEqualToAnchor:name.trailingAnchor],[prompt.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-16]]];
+    UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    NSLayoutYAxisAnchor *topAnchor = CSSettingsUsesGlassNavigation() ? safeArea.topAnchor : self.view.topAnchor;
+    [NSLayoutConstraint activateConstraints:@[
+        [name.topAnchor constraintEqualToAnchor:topAnchor constant:20],
+        [name.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:16],
+        [name.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-16],
+        [name.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [label.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:16],
+        [label.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
+        [prompt.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8],
+        [prompt.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
+        [prompt.trailingAnchor constraintEqualToAnchor:name.trailingAnchor],
+        [prompt.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-16],
+    ]];
 }
 - (void)save{
     if(self.saving)return;

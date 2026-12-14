@@ -1,0 +1,288 @@
+{
+  "version": "3.1-4",
+  "git_head": "5de7e4a75476a8d9e434ca3d0b6984b97e4126ba",
+  "working_tree_changes_included": true,
+  "generated_at": "2026-12-13T13:14:11.843652+00:00",
+  "source_manifest_count": 42805,
+  "source_manifest": "build-logs.zip:source-sha256.json",
+  "iphoneos_sdk": "27.2",
+  "toolchain": [
+    "Xcode 27.2",
+    "Build version 27B52"
+  ],
+  "theos_revision": "344ee5925df036dbd1312b783ad5a00d153c2445",
+  "device_runtime": "pending — in-app behavior not verified on device",
+  "build_commands": {
+    "rootless": {
+      "command": [
+        "gmake",
+        "package",
+        "-j4",
+        "THEOS=$HOME/theos",
+        "SCHEME=rootless",
+        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/build-rootless",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/swift-rootless",
+        "THEOS_PACKAGE_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/stage-rootless",
+        "PACKAGE_VERSION=3.1-4",
+        "PACKAGE_BUILDNAME=",
+        "DEBUG=0",
+        "FINALPACKAGE=1",
+        "KEEP_LOGOS_INTERMEDIATES=1"
+      ],
+      "exit": 0,
+      "log": "build-rootless.log"
+    },
+    "rootful": {
+      "command": [
+        "gmake",
+        "package",
+        "-j4",
+        "THEOS=$HOME/theos",
+        "SCHEME=rootful",
+        "_THEOS_LOCAL_DATA_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/build-rootful",
+        "_THEOS_SWIFT_AUXILIARY_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/swift-rootful",
+        "THEOS_PACKAGE_DIR=/var/folders/vh/8wytdb4s29342gz7592zc9kr0000gn/T/wechat-3.1-4-full.tjYmcAAW/stage-rootful",
+        "PACKAGE_VERSION=3.1-4",
+        "PACKAGE_BUILDNAME=",
+        "DEBUG=0",
+        "FINALPACKAGE=1",
+        "KEEP_LOGOS_INTERMEDIATES=1"
+      ],
+      "exit": 0,
+      "log": "build-rootful.log"
+    }
+  },
+  "schemes": {
+    "rootless": {
+      "package": "com.wechat.improve_3.1-4_iphoneos-arm64.deb",
+      "package_architecture": "iphoneos-arm64",
+      "install_directory": "/var/jb/Library/MobileSubstrate/DynamicLibraries/",
+      "minos": "15.0",
+      "bundle_filter": "com.tencent.xin",
+      "dylib_and_dsym_uuids": {
+        "arm64": "E5D1A4D5-C2D1-36CC-BEBA-EF9D113E5934",
+        "arm64e": "072E6ACF-C38A-33B2-9107-8A160D1B1AE0"
+      }
+    },
+    "rootful": {
+      "package": "com.wechat.improve_3.1-4_iphoneos-arm.deb",
+      "package_architecture": "iphoneos-arm",
+      "install_directory": "/Library/MobileSubstrate/DynamicLibraries/",
+      "minos": "15.0",
+      "bundle_filter": "com.tencent.xin",
+      "dylib_and_dsym_uuids": {
+        "arm64": "A6EE4620-04E5-3704-B97D-9B1774121C97",
+        "arm64e": "45A4CD6C-3C51-3CAC-B1B5-9B5C241247B3"
+      }
+    }
+  },
+  "regressions": {
+    "formal_release_host_suites": {
+      "calendar-image-crop": {
+        "command": "bash Tests/verify-calendar-image-crop.sh",
+        "exit": 0,
+        "log": "calendar-image-crop.log"
+      },
+      "calendar-image-dates": {
+        "command": "bash Tests/verify-calendar-image-dates.sh",
+        "exit": 0,
+        "log": "calendar-image-dates.log"
+      },
+      "calendar-memo-store": {
+        "command": "bash Tests/verify-calendar-memo-store.sh",
+        "exit": 0,
+        "log": "calendar-memo-store.log"
+      },
+      "calendar-memo-list": {
+        "command": "bash Tests/verify-calendar-memo-list.sh",
+        "exit": 0,
+        "log": "calendar-memo-list.log"
+      },
+      "weather-agenda": {
+        "command": "bash Tests/verify-weather-agenda.sh",
+        "exit": 0,
+        "log": "weather-agenda.log"
+      },
+      "weather-forecast": {
+        "command": "bash Tests/verify-weather-forecast.sh",
+        "exit": 0,
+        "log": "weather-forecast.log"
+      },
+      "video-parse": {
+        "command": "bash Tests/verify-video-parse.sh",
+        "exit": 0,
+        "log": "video-parse.log"
+      },
+      "video-parse-douyin": {
+        "command": "bash Tests/verify-video-parse-douyin.sh",
+        "exit": 0,
+        "log": "video-parse-douyin.log"
+      },
+      "video-parse-social-adapters": {
+        "command": "bash Tests/verify-video-parse-social-adapters.sh",
+        "exit": 0,
+        "log": "video-parse-social-adapters.log"
+      },
+      "video-parse-submit": {
+        "command": "bash Tests/verify-video-parse-submit.sh",
+        "exit": 0,
+        "log": "video-parse-submit.log"
+      },
+      "video-parse-weibo": {
+        "command": "bash Tests/verify-video-parse-weibo.sh",
+        "exit": 0,
+        "log": "video-parse-weibo.log"
+      },
+      "backup-file-helper": {
+        "command": "bash Tests/verify-backup-file-helper.sh",
+        "exit": 0,
+        "log": "backup-file-helper.log"
+      },
+      "backup-assets": {
+        "command": "bash Tests/verify-backup-assets.sh",
+        "exit": 0,
+        "log": "backup-assets.log"
+      },
+      "backup-registry": {
+        "command": "bash Tests/verify-backup-registry.sh",
+        "exit": 0,
+        "log": "backup-registry.log"
+      },
+      "backup-engine": {
+        "command": "bash Tests/verify-backup-engine.sh",
+        "exit": 0,
+        "log": "backup-engine.log"
+      },
+      "backup-compatibility": {
+        "command": "bash Tests/verify-backup-compatibility.sh",
+        "exit": 0,
+        "log": "backup-compatibility.log"
+      },
+      "backup-reset": {
+        "command": "bash Tests/verify-backup-reset.sh",
+        "exit": 0,
+        "log": "backup-reset.log"
+      },
+      "backup-transactions": {
+        "command": "bash Tests/verify-backup-transactions.sh",
+        "exit": 0,
+        "log": "backup-transactions.log"
+      },
+      "backup-codec": {
+        "command": "bash Tests/verify-backup-codec.sh",
+        "exit": 0,
+        "log": "backup-codec.log"
+      },
+      "backup-restore-paths": {
+        "command": "bash Tests/verify-backup-restore-paths.sh",
+        "exit": 0,
+        "log": "backup-restore-paths.log"
+      },
+      "settings-home": {
+        "command": "bash Tests/verify-settings-home.sh",
+        "exit": 0,
+        "log": "settings-home.log"
+      },
+      "settings-navigation": {
+        "command": "bash Tests/verify-settings-navigation.sh",
+        "exit": 0,
+        "log": "settings-navigation.log"
+      },
+      "setting-cell-layout": {
+        "command": "bash Tests/verify-setting-cell-layout.sh",
+        "exit": 0,
+        "log": "setting-cell-layout.log"
+      },
+      "plugin-feature-summary": {
+        "command": "bash Tests/verify-plugin-feature-summary.sh",
+        "exit": 0,
+        "log": "plugin-feature-summary.log"
+      },
+      "plugin-header-entry": {
+        "command": "bash Tests/verify-plugin-header-entry.sh",
+        "exit": 0,
+        "log": "plugin-header-entry.log"
+      },
+      "native-contact-picker": {
+        "command": "bash Tests/verify-native-contact-picker.sh",
+        "exit": 0,
+        "log": "native-contact-picker.log"
+      },
+      "group-search": {
+        "command": "bash Tests/verify-group-search.sh",
+        "exit": 0,
+        "log": "group-search.log"
+      },
+      "group-initial-viewport": {
+        "command": "bash Tests/verify-group-initial-viewport.sh",
+        "exit": 0,
+        "log": "group-initial-viewport.log"
+      },
+      "group-interactions": {
+        "command": "bash Tests/verify-group-interactions.sh",
+        "exit": 0,
+        "log": "group-interactions.log"
+      },
+      "hide-desktop-login": {
+        "command": "bash Tests/verify-hide-desktop-login.sh",
+        "exit": 0,
+        "log": "hide-desktop-login.log"
+      },
+      "hide-home-plus": {
+        "command": "bash Tests/verify-hide-home-plus.sh",
+        "exit": 0,
+        "log": "hide-home-plus.log"
+      },
+      "moments-navigation": {
+        "command": "bash Tests/verify-moments-navigation.sh",
+        "exit": 0,
+        "log": "moments-navigation.log"
+      },
+      "moments-entry": {
+        "command": "bash Tests/verify-moments-entry.sh",
+        "exit": 0,
+        "log": "moments-entry.log"
+      },
+      "moments-header-runtime": {
+        "command": "bash Tests/verify-moments-header-runtime.sh",
+        "exit": 0,
+        "log": "moments-header-runtime.log"
+      },
+      "moments-native-video": {
+        "command": "bash Tests/verify-moments-native-video.sh",
+        "exit": 0,
+        "log": "moments-native-video.log"
+      },
+      "tabbar": {
+        "command": "bash Tests/verify-tabbar.sh",
+        "exit": 0,
+        "log": "tabbar.log"
+      },
+      "tabbar-settings-crash": {
+        "command": "bash Tests/verify-tabbar-settings-crash.sh",
+        "exit": 0,
+        "log": "tabbar-settings-crash.log"
+      },
+      "message-statistics-command": {
+        "command": "bash Tests/verify-message-statistics-command.sh",
+        "exit": 0,
+        "log": "message-statistics-command.log"
+      },
+      "message-statistics-settings": {
+        "command": "bash Tests/verify-message-statistics-settings.sh",
+        "exit": 0,
+        "log": "message-statistics-settings.log"
+      },
+      "message-actions-execution": {
+        "command": "bash Tests/verify-message-actions-execution.sh",
+        "exit": 0,
+        "log": "message-actions-execution.log"
+      },
+      "quick-panel-background": {
+        "command": "bash Tests/verify-quick-panel-background.sh",
+        "exit": 0,
+        "log": "quick-panel-background.log"
+      }
+    }
+  }
+}

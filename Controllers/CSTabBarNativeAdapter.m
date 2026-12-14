@@ -864,18 +864,27 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
     s.functionButton.hidden=NO; s.functionButton.userInteractionEnabled=!s.snapshotSource;
     s.functionButton.accessibilityLabel=[CSQuickPanelPreferences titleForActionIdentifier:p.functionAction];
     CSSetFrame(s.functionButton,s.functionRect);
-    CSSetFrame(s.functionMaterial,s.functionButton.bounds);
-    CGFloat radius=MIN(s.functionRect.size.width,s.functionRect.size.height)/2;
+    BOOL centered=p.structure==CSTabBarStructureCentered;
+    BOOL crystal=centered && p.centerCrystalEnabled;
+    CGFloat edge=MIN(s.functionRect.size.width,s.functionRect.size.height);
+    CGFloat radius=edge/2;
+    CGFloat icon=centered ? MIN(42,MAX(22,edge*.56)) : MIN(32,MAX(20,edge*.48));
     s.functionButton.layer.cornerRadius=radius;
-    CGFloat line=p.functionBorderWidth;
-    s.functionMaterial.edgeHighlightWidth=line;
-    [s.functionMaterial applyMaterial:CSTabBarMaterialStandard cornerRadius:radius traitCollection:s.bar.traitCollection];
-    s.functionMaterial.hidden=p.functionBackgroundColor!=nil;
-    // A snapshot inherits the live native material, independently of the main
-    // surface's custom background and the snapshot's temporary background.
-    MMTabBar *nativeBar=s.snapshotSource ?: s.bar;
-    CSTabBarState *nativeState=s.snapshotSource ? CSState(s.snapshotSource,NO) : s;
-    s.functionButton.backgroundColor=p.functionBackgroundColor ?: nativeState.nativeBackground ?: CSNativeBackground(nativeBar).backgroundColor ?: UIColor.clearColor;
+    CGFloat line=crystal ? 0 : p.functionBorderWidth;
+    s.functionMaterial.hidden=!crystal && p.functionBackgroundColor!=nil;
+    if (crystal) {
+        s.functionButton.backgroundColor=UIColor.clearColor;
+        icon=[s.functionMaterial applyCenterCrystalInBounds:s.functionButton.bounds scale:p.centerButtonScale traitCollection:s.bar.traitCollection];
+    } else {
+        CSSetFrame(s.functionMaterial,s.functionButton.bounds);
+        s.functionMaterial.edgeHighlightWidth=line;
+        [s.functionMaterial applyMaterial:CSTabBarMaterialStandard cornerRadius:radius traitCollection:s.bar.traitCollection];
+        // A snapshot inherits the live native material, independently of the main
+        // surface's custom background and the snapshot's temporary background.
+        MMTabBar *nativeBar=s.snapshotSource ?: s.bar;
+        CSTabBarState *nativeState=s.snapshotSource ? CSState(s.snapshotSource,NO) : s;
+        s.functionButton.backgroundColor=p.functionBackgroundColor ?: nativeState.nativeBackground ?: CSNativeBackground(nativeBar).backgroundColor ?: UIColor.clearColor;
+    }
     BOOL dark=s.bar.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
     UIColor *foreground=[(p.functionIconColor ?: [UIColor colorWithRed:dark?1:0 green:dark?1:0 blue:dark?1:0 alpha:1]) resolvedColorWithTraitCollection:s.bar.traitCollection];
     BOOL changedColor=!s.renderedFunctionColor || !CGColorEqualToColor(s.renderedFunctionColor.CGColor,foreground.CGColor);
@@ -885,9 +894,6 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
         s.renderedFunctionAction=p.functionAction; s.renderedFunctionStyle=s.bar.traitCollection.userInterfaceStyle;
         s.renderedFunctionColor=foreground;
     }
-    BOOL centered=p.structure==CSTabBarStructureCentered;
-    CGFloat edge=MIN(s.functionRect.size.width,s.functionRect.size.height);
-    CGFloat icon=centered ? MIN(42,MAX(22,edge*.56)) : MIN(32,MAX(20,edge*.48));
     CSSetFrame(s.functionImage,CGRectMake((s.functionRect.size.width-icon)/2,(s.functionRect.size.height-icon)/2,icon,icon));
     UIColor *stroke=p.borderColor ?: [UIColor colorWithRed:dark?1:0 green:dark?1:0 blue:dark?1:0 alpha:.18];
     s.functionBorder.frame=s.functionButton.bounds;
@@ -898,10 +904,10 @@ static void CSRenderFunction(CSTabBarState *s, UIView *container) {
     // material clipped to the capsule while allowing the soft shadow outside.
     s.functionButton.clipsToBounds=NO;
     s.functionButton.layer.shadowColor=[UIColor colorWithRed:0 green:0 blue:0 alpha:1].CGColor;
-    s.functionButton.layer.shadowOpacity=centered ? (dark?.24:.16) : 0;
+    s.functionButton.layer.shadowOpacity=centered && !crystal ? (dark?.24:.16) : 0;
     s.functionButton.layer.shadowRadius=centered ? 8 : 0;
     s.functionButton.layer.shadowOffset=centered ? CGSizeMake(0,3) : CGSizeZero;
-    s.functionButton.layer.shadowPath=centered ? [UIBezierPath bezierPathWithRoundedRect:s.functionButton.bounds cornerRadius:radius].CGPath : nil;
+    s.functionButton.layer.shadowPath=centered && !crystal ? [UIBezierPath bezierPathWithRoundedRect:s.functionButton.bounds cornerRadius:radius].CGPath : nil;
 }
 
 static BOOL CSNativeControlAvailable(CSTabBarState *s, NSUInteger index) {

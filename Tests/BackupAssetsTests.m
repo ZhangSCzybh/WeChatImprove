@@ -3,10 +3,17 @@
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
 #import "CSQuickPanelBackgroundImageStore.h"
+#import "CSCalendarImageStore.h"
+#import "CSCalendarImagePreferences.h"
 static NSURL *quickPanelResourceRoot;
 @interface CSQuickPanelBackupTestImageStore : CSQuickPanelBackgroundImageStore
 @end
 @implementation CSQuickPanelBackupTestImageStore
++ (NSURL *)resourceDirectoryURL { return quickPanelResourceRoot; }
+@end
+@interface CSCalendarBackupTestImageStore : CSCalendarImageStore
+@end
+@implementation CSCalendarBackupTestImageStore
 + (NSURL *)resourceDirectoryURL { return quickPanelResourceRoot; }
 @end
 static NSUInteger checks;
@@ -74,6 +81,29 @@ int main(void){@autoreleasepool{
     quickPanelResourceRoot=newRoot;
     Check(panelReady.count==1&&panelWrites.count==1&&[CSQuickPanelBackupTestImageStore isManagedImagePath:panelReady[0][@"value"]],@"quick panel image store accepts backup's canonical owned filename in new container");
     quickPanelResourceRoot=root;
+    NSString *bannerPath=[CSCalendarBackupTestImageStore storeImageData:png error:&error];
+    NSData *bannerBytes=[CSCalendarBackupTestImageStore imageDataAtPath:bannerPath];
+    Check(bannerBytes.length && ![CSQuickPanelBackupTestImageStore isManagedImagePath:bannerPath] &&
+          ![CSCalendarBackupTestImageStore isManagedImagePath:panelPath],@"calendar and panel have distinct original image ownership");
+    NSDictionary *bannerField=@{@"domain":@"standard",@"key":CSCalendarImagePathKey,@"present":@YES,@"value":bannerPath};
+    NSArray *both=[CSBackupAssets captureFields:@[bannerField,panelField] root:root assets:panelAssets error:&error];
+    Check(both.count==2 && panelAssets.count==1 && [both[0][@"value"] hasPrefix:@"csbackup:"],@"backup deduplicates identical banner and panel bytes");
+    NSArray *restored=[CSBackupAssets materializeFields:both assets:panelAssets root:newRoot writes:panelWrites error:&error];
+    Check(restored.count==2 && panelWrites.count==2,@"restore emits two independent image files");
+    quickPanelResourceRoot=newRoot;
+    [NSFileManager.defaultManager createDirectoryAtURL:newRoot withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (NSString *name in panelWrites)
+        Check([panelWrites[name][@"data"] writeToURL:[newRoot URLByAppendingPathComponent:name] atomically:YES],@"write restored bytes in test container");
+    NSString *newBanner=restored[0][@"value"],*newPanel=restored[1][@"value"];
+    Check([[CSCalendarBackupTestImageStore imageDataAtPath:newBanner] isEqual:bannerBytes],@"calendar reads restored image under new container");
+    Check(![CSCalendarBackupTestImageStore removeImageAtPath:newPanel error:NULL] &&
+          ![CSQuickPanelBackupTestImageStore removeImageAtPath:newBanner error:NULL],@"restored ownership cannot cross module boundaries");
+    Check([CSCalendarBackupTestImageStore removeImageAtPath:newBanner error:&error] &&
+          [CSQuickPanelBackupTestImageStore imageDataAtPath:newPanel].length,@"deleting a restored banner preserves the panel image");
+    quickPanelResourceRoot=root;
+    Check([CSCalendarBackupTestImageStore removeImageAtPath:bannerPath error:&error],@"clear original banner");
+    NSArray *missingBanner=[CSBackupAssets captureFields:@[bannerField] root:root assets:panelAssets error:&error];
+    Check(missingBanner.count==1 && ![missingBanner[0][@"present"] boolValue] && !missingBanner[0][@"value"],@"missing banner is unset in export");
     Check([CSQuickPanelBackupTestImageStore removeImageAtPath:panelPath error:&error],@"quick panel selected resource can be cleared independently");
     NSArray *missingPanel=[CSBackupAssets captureFields:@[panelField] root:root assets:panelAssets error:&error];
     Check(missingPanel.count==1&&![missingPanel[0][@"present"] boolValue]&&!missingPanel[0][@"value"],@"missing quick panel image exports its effective system fallback");

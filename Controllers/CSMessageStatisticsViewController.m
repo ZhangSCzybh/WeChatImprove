@@ -8,6 +8,7 @@
 #import "CSGroupChatNativeAdapter.h"
 #import "CSNativeContactPicker.h"
 #import "CSCloseFriendBridge.h"
+#import "CSSettingsNavigation.h"
 #import "CSSettingsPresentation.h"
 
 static BOOL CSStatisticsSettingsAccountIsCurrent(NSString *accountID, NSUInteger epoch) {
@@ -37,6 +38,7 @@ static void CSStatisticsSettingsShowAlert(UIViewController *page, NSString *titl
         self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
             style:UIBarButtonItemStyleDone target:self action:@selector(savePrompt)];
+        CSSettingsPrepareGlassNavigation(self);
     }
     return self;
 }
@@ -130,8 +132,9 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
     page.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    page.automaticallyAdjustsScrollViewInsets = NO;
+    page.automaticallyAdjustsScrollViewInsets = CSSettingsUsesGlassNavigation();
 #pragma clang diagnostic pop
+    CSSettingsPrepareGlassNavigation(page);
 }
 
 @interface CSMessageStatisticsMemberPicker : UITableViewController <UISearchResultsUpdating>
@@ -163,6 +166,7 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
     search.searchBar.placeholder = @"搜索群成员";
     self.navigationItem.searchController = search;
     self.definesPresentationContext = YES;
+    CSSettingsConnectGlassScrollView(self, self.tableView);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(revalidate:) name:@"CSBackupAccountChanged" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(revalidate:) name:CSCloseFriendPolicyDidChangeNotification object:nil];
     [self updateSearchResultsForSearchController:search];
@@ -238,6 +242,7 @@ static void CSStatisticsConfigureTableLayout(UITableViewController *page) {
     self.tableView.automaticallyAdjustsScrollIndicatorInsets = NO;
     self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     [CSSettingTableViewCell registerToTableView:self.tableView];
+    CSSettingsConnectGlassScrollView(self, self.tableView);
     for (NSNotificationName name in @[CSMessageStatisticsIncomingSettingsDidChangeNotification,
         CSCloseFriendPolicyDidChangeNotification, @"CSBackupAccountChanged"])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:) name:name object:nil];

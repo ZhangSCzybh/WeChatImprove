@@ -95,6 +95,26 @@ static CSMessagePreparedSend *CSVoidRoute(id receiver, NSString *selector, NSArr
         return CSVoidRoute(manager,@"AddMsg:MsgWrap:",@[targetID,wrap],wrap);
     } @catch (__unused NSException *e) { return nil; }
 }
+- (CSMessagePreparedSend *)prepareFileHelperBackup:(NSData *)data filename:(NSString *)filename accountID:(NSString *)accountID {
+    if (!NSThread.isMainThread || !accountID.length || ![[_environment currentAccountID] isEqual:accountID] ||
+        !data.length || ![filename.pathExtension isEqual:@"wcbak"] || ![filename isEqual:filename.lastPathComponent]) return nil;
+    @try {
+        Class factory=NSClassFromString(@"CMessageWrap");
+        id manager=[_environment serviceNamed:@"CMessageMgr"];
+        NSString *create=@"genFileAppMsgWithFileName:filePath:fileData:";
+        NSString *send=@"AddAppMsg:MsgWrap:Data:Scene:";
+        if (!CSMessageNativeSupports(factory,create,@"@",@[@"@",@"@",@"@"]) ||
+            !CSMessageNativeSupports(manager,send,@"v",@[@"@",@"@",@"@",@"I"])) return nil;
+        // 8.0.81.35 builds a type 49/6 file from bytes when the path is nil.
+        // Clear its provisional local ID before handing the new envelope to AddAppMsg.
+        id wrap=CSMessageNativeInvoke(factory,create,@[filename,NSNull.null,data]);
+        if (![wrap isKindOfClass:factory] || CSMessageNativeUnsigned(wrap,@"m_uiMessageType")!=49 ||
+            CSMessageNativeUnsigned(wrap,@"m_uiAppMsgInnerType")!=6 ||
+            !CSResetSendWrapForAccount(wrap,accountID,@"filehelper")) return nil;
+        CSAutomationTagOwnedSend(wrap);
+        return CSVoidRoute(manager,send,@[@"filehelper",wrap,data,@1],wrap);
+    } @catch (__unused NSException *exception) { return nil; }
+}
 - (CSMessagePreparedSend *)prepareGroupText:(NSString *)text mentions:(NSArray<NSString *> *)mentions targetID:(NSString *)targetID accountID:(NSString *)accountID {
     @try {
         if (![targetID isKindOfClass:NSString.class] || ![targetID hasSuffix:@"@chatroom"] || ![mentions isKindOfClass:NSArray.class] || mentions.count>10000) return nil;

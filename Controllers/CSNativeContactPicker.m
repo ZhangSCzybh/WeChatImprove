@@ -9,6 +9,8 @@
 static char PickerStateKey;
 @interface CSNativePickerState : NSObject
 @property(nonatomic,weak) UIViewController *picker;
+@property(nonatomic,weak) UIBarButtonItem *groupDoneItem;
+@property(nonatomic,copy) NSString *completionTitle;
 @property(nonatomic,copy) NSDictionary *preselected;
 @property(nonatomic,copy) NSSet<NSString *> *unavailableNames;
 @property(nonatomic,copy) NSString *account;
@@ -96,7 +98,7 @@ static void PickerCancelWithSender(id picker, SEL command, id sender) { PickerCa
 // Capture the native implementations at registration. UIKit appearance tagging
 // can subclass the instance again during view loading; its runtime superclass
 // then points to our override, not to the native implementation.
-static IMP NativeGroupInitData, NativeGroupUpdateButton, NativeFriendUpdateButton, NativeFriendUpdatePanel;
+static IMP NativeGroupInitData, NativeGroupCreateButton, NativeGroupUpdateButton, NativeFriendUpdateButton, NativeFriendUpdatePanel;
 static void PickerInitData(id picker, SEL command) {
     CSNativePickerState *state=State(picker);
     NSDictionary *selection=state.seeded ? Get(picker,@"m_dicMultiSelect") : state.preselected;
@@ -107,9 +109,45 @@ static void PickerInitData(id picker, SEL command) {
     Set(picker,@"setM_dicMultiSelect:",[selection mutableCopy] ?: [NSMutableDictionary dictionary]);
     state.seeded=YES;
 }
+static UIBarButtonItem *PickerGroupDoneItem(UIViewController *picker, UIBarButtonItem *nativeItem) {
+    CSNativePickerState *state = State(picker);
+    if (!state || !nativeItem) return nativeItem;
+
+    UIBarButtonItem *item = nativeItem;
+    if (@available(iOS 26.0, *)) {
+        if (nativeItem != state.groupDoneItem) {
+            // Native items can carry a white foreground in a custom button even
+            // when the navigation bar no longer supplies its original background.
+            NSString *title = nativeItem.title;
+            if (!title.length) {
+                id button = Get(nativeItem, @"m_btn") ?: Get(nativeItem.customView, @"barButton") ?: nativeItem.customView;
+                if ([button isKindOfClass:UIButton.class]) title = [(UIButton *)button currentTitle];
+            }
+            if (![title hasPrefix:state.completionTitle]) {
+                id selection = CurrentSelection(picker);
+                NSUInteger count = [selection isKindOfClass:NSDictionary.class] ? [selection count] : 0;
+                title = count ? [NSString stringWithFormat:@"%@ (%lu)", state.completionTitle, (unsigned long)count] : state.completionTitle;
+            }
+            item = [[UIBarButtonItem alloc] initWithTitle:title style:UIBarButtonItemStylePlain
+                target:picker action:@selector(onDone)];
+            item.tintColor = UIColor.labelColor;
+            [item setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.labelColor} forState:UIControlStateNormal];
+            [item setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.tertiaryLabelColor} forState:UIControlStateDisabled];
+            state.groupDoneItem = item;
+        }
+    }
+    item.enabled = [state canFinish]; // Multi-select settings allow saving an empty list.
+    return item;
+}
+static id PickerCreateGroupButton(UIViewController *picker, SEL command) {
+    UIBarButtonItem *nativeItem = ((id(*)(id,SEL))NativeGroupCreateButton)(picker,command);
+    return PickerGroupDoneItem(picker, nativeItem);
+}
 static void PickerUpdateGroupButton(UIViewController *picker, SEL command) {
     ((void(*)(id,SEL))NativeGroupUpdateButton)(picker,command);
-    picker.navigationItem.rightBarButtonItem.enabled=[State(picker) canFinish]; // Multi-select settings still allow an empty list.
+    UIBarButtonItem *nativeItem = picker.navigationItem.rightBarButtonItem;
+    UIBarButtonItem *item = PickerGroupDoneItem(picker, nativeItem);
+    if (item != nativeItem) picker.navigationItem.rightBarButtonItem = item;
 }
 static void PickerUpdateFriendButton(id picker, SEL command, BOOL enabled) {
     BOOL allowed=[State(picker) canFinish];
@@ -162,6 +200,7 @@ static Class PickerClass(BOOL groups) {
         OverrideForwarding(cls,base,@"updateRightBarItemEnabled:",(IMP)PickerUpdateFriendButton,"v@:B",&NativeFriendUpdateButton) &&
         OverrideForwarding(cls,base,@"updatePanelBtn",(IMP)PickerUpdateFriendPanel,"v@:",&NativeFriendUpdatePanel);
     if(!ok){objc_disposeClassPair(cls);return Nil;}
+    if(groups)OverrideForwarding(cls,base,@"createInitRightBarItem",(IMP)PickerCreateGroupButton,"@@:",&NativeGroupCreateButton);
     objc_registerClassPair(cls);return cls;
 }
 static BOOL PickerError(NSError **error) {
@@ -193,6 +232,7 @@ static BOOL PresentPicker(UIViewController *presenter, NSString *title, BOOL gro
         UIViewController *picker=[[cls alloc] init];if(!picker)return PickerError(error);
         CSNativePickerState *state=[CSNativePickerState new];state.groups=groups;state.preselected=selected;
         state.singleSelection=singleSelection;
+        state.completionTitle=completionTitle;
         state.unavailableNames=unavailable;state.account=account;state.isValid=isValid;state.completion=completion;state.picker=picker;
         objc_setAssociatedObject(picker,&PickerStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         Set(picker,@"setM_dicMultiSelect:",[selected mutableCopy]);

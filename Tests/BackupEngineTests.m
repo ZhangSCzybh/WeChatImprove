@@ -2,12 +2,16 @@
 #import "CSBackupEngine.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
+#import "CSCalendarImagePreferences.h"
+#import "CSUICleanPreferences.h"
 static NSUInteger checks;
 static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FAIL: %s\n",message.UTF8String);exit(1);}}
 static NSDictionary *StandardField(NSDictionary *snapshot,NSString *key){
  for(NSDictionary *field in snapshot[@"fields"])if([field[@"domain"] isEqual:@"standard"]&&[field[@"key"] isEqual:key])return field;
  return nil;
 }
+#import "BackupAppearanceTests.h"
+#import "BackupCalendarMemoTests.h"
 static NSArray *RetiredGuardKeys(void){
  NSMutableArray *keys=[NSMutableArray array];
  for(NSString *identifier in @[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",@"policy_completion",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"])
@@ -171,6 +175,263 @@ static void CheckListRoundTrip(CSBackupEngine *engine, NSUserDefaults *standard,
  for(NSString *suffix in suffixes){NSString *key=[prefix stringByAppendingString:suffix];id value=expected[key], got=[standard objectForKey:key];Check(value?[got isEqual:value]:!got,@"restore through the list module is lossless");}
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish list restore");
 }
+
+static NSArray *FieldsThroughBeta22(NSDictionary *snapshot) {
+    NSMutableArray *fields=[NSMutableArray array];
+    for (NSDictionary *field in snapshot[@"fields"])
+        if (![field[@"key"] hasPrefix:@"com.wechat.enhance.calendar_image."]) [fields addObject:field];
+    return fields;
+}
+static void CheckCalendarImageUpgrade(CSBackupEngine *engine, NSUserDefaults *standard, NSString *account) {
+    NSError *error=nil;
+    NSSet *accounts=[NSSet setWithObject:account];
+    NSString *theme=@"com.wechat.enhance.home_theme.index";
+    [standard setInteger:2 forKey:theme];
+    NSMutableDictionary *source=[[engine capture:@"beta22" kind:@"manual" error:&error] mutableCopy];
+    source[@"fields"]=FieldsThroughBeta22(source);
+    [standard setInteger:1 forKey:theme];
+    NSDictionary *preview=[engine preview:source modules:[NSSet setWithObject:@"home_theme"] accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error],@"prepare beta22 restoration");
+    NSMutableDictionary *journal=[[engine.store journal:&error] mutableCopy];
+    Check([journal[@"calendarImageRegistryRevision"] isEqual:@1],@"new plans record calendar registry revision");
+    Check([journal[@"weatherRegistryRevision"] isEqual:@1],@"new plans record weather registry revision");
+    [journal removeObjectForKey:@"weatherRegistryRevision"];
+    [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
+    [journal removeObjectForKey:@"calendarImageRegistryRevision"];
+    NSDictionary *current=[engine capture:@"before upgrade" kind:@"protection" error:&error];
+    journal[@"revision"]=[CSBackupCodec digest:@[FieldsThroughBeta22(current),current[@"assets"]]];
+    [standard setBool:YES forKey:CSCalendarEnabledKey];
+    Check([engine.store writeJournal:journal error:&error] && [engine applyPending:&error] &&
+          [standard integerForKey:theme]==2 && [standard boolForKey:CSCalendarEnabledKey],
+          error.description ?: @"beta22 plan applies without changing newly added calendar settings");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish beta22 restore");
+    [standard removeObjectForKey:theme];
+
+    NSData *png=[[NSData alloc] initWithBase64EncodedString:@"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZcAAAAASUVORK5CYII=" options:0];
+    NSURL *path=[engine.resourceRoot URLByAppendingPathComponent:@"banner.png"];
+    Check([NSFileManager.defaultManager createDirectoryAtURL:engine.resourceRoot withIntermediateDirectories:YES attributes:nil error:&error],@"create banner fixture directory");
+    Check([png writeToURL:path atomically:YES],@"create test banner");
+    [standard setObject:path.path forKey:CSCalendarImagePathKey];
+    [standard setBool:YES forKey:CSCalendarImageEnabledKey];
+    [standard setBool:NO forKey:CSCalendarAboveKey];
+    [standard setInteger:0 forKey:CSCalendarTopGapKey];
+    [standard setInteger:26 forKey:CSCalendarBottomGapKey];
+    [standard setInteger:0x3366aa forKey:CSCalendarTodayRGBKey];
+    NSDictionary *weather=@{CSWeatherStyleKey:@2,CSWeatherSourceKey:@1,CSWeatherCityKey:@"杭州",
+                            CSWeatherCountKey:@1,CSWeatherAirKey:@NO,CSWeatherRemindKey:@NO,CSWeatherEnabledKey:@NO};
+    [standard setValuesForKeysWithDictionary:weather];
+    NSDictionary *snapshot=[engine capture:@"calendar image" kind:@"manual" error:&error];
+    Check([StandardField(snapshot,CSCalendarImagePathKey)[@"value"] hasPrefix:@"csbackup:"],@"snapshot embeds banner");
+    NSArray *keys=[@[CSCalendarImagePathKey,CSCalendarImageEnabledKey,CSCalendarEnabledKey,CSCalendarAboveKey,CSCalendarTopGapKey,CSCalendarBottomGapKey,CSCalendarTodayRGBKey] arrayByAddingObjectsFromArray:weather.allKeys];
+    for (NSString *key in keys) [standard removeObjectForKey:key];
+    [NSFileManager.defaultManager removeItemAtURL:path error:NULL];
+    preview=[engine preview:snapshot modules:[NSSet setWithObject:@"calendar_image"] accounts:accounts error:&error];
+    Check(preview && [preview[@"fields"] count]==keys.count && [engine prepare:preview error:&error] && [engine applyPending:&error],
+          error.description ?: @"apply calendar-only restore");
+    Check(CSCalendarTopGap(standard,YES)==0 && CSCalendarBottomGap(standard)==26 && CSCalendarTodayRGB(standard)==0x3366aa,@"calendar appearance restored");
+    Check([standard boolForKey:CSCalendarEnabledKey] && [standard boolForKey:CSCalendarImageEnabledKey] && !CSCalendarImageAbove(standard),
+          @"restore both switches and explicit lower placement");
+    Check([[NSData dataWithContentsOfFile:[standard stringForKey:CSCalendarImagePathKey]] isEqual:png],@"recover original banner bytes");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish calendar restore");
+    Check([CSWeatherCity(standard) isEqual:@"杭州"] && CSWeatherStyle(standard)==2 && CSWeatherUsesEvents(standard) &&
+          CSWeatherCount(standard)==1 && !CSWeatherShowAir(standard) && !CSWeatherRemind(standard),@"weather appearance restored");
+    [standard setBool:YES forKey:CSWeatherEnabledKey];
+    snapshot=[engine capture:@"conflicting switches" kind:@"manual" error:&error];
+    [standard setBool:NO forKey:CSWeatherEnabledKey];
+    preview=[engine preview:snapshot modules:[NSSet setWithObject:@"calendar_image"] accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error] && [engine applyPending:&error] &&
+          [standard boolForKey:CSWeatherEnabledKey] && ![standard boolForKey:CSCalendarEnabledKey], @"weather wins conflicting switches");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish weather restore");
+    for (NSString *key in keys) [standard removeObjectForKey:key];
+}
+static NSArray *FieldsThroughBeta19(NSDictionary *snapshot) {
+    NSMutableArray *fields=[FieldsThroughBeta22(snapshot) mutableCopy];
+    for (NSDictionary *field in snapshot[@"fields"]) {
+        NSString *key=field[@"key"];
+        if ([key hasPrefix:@"com.wechat.enhance.message_statistics."] ||
+            [key isEqual:@"com.wechat.enhance.friend_check.progress_position"] ||
+            [key isEqual:@"com.wechat.enhance.home.disclosure_arrow"] ||
+            [key isEqual:@"com.wechat.enhance.home.icon_background"]) [fields removeObject:field];
+    }
+    return fields;
+}
+static void CheckBeta19AppearanceUpgrade(CSBackupEngine *engine, NSUserDefaults *standard, NSString *account) {
+    NSString *theme=@"com.wechat.enhance.home_theme.index", *arrow=@"com.wechat.enhance.home.disclosure_arrow";
+    NSError *error=nil;
+    [standard setInteger:2 forKey:theme];
+    NSMutableDictionary *snapshot=[[engine capture:@"beta19 theme" kind:@"manual" error:&error] mutableCopy];
+    snapshot[@"fields"]=FieldsThroughBeta19(snapshot);
+    [standard setInteger:1 forKey:theme];
+    NSDictionary *preview=[engine preview:snapshot modules:[NSSet setWithObject:@"home_theme"]
+                                accounts:[NSSet setWithObject:account] error:&error];
+    Check(preview && !StandardField(preview,arrow) && [engine prepare:preview error:&error],@"beta19 theme excludes new switches");
+    NSMutableDictionary *journal=[[engine.store journal:&error] mutableCopy];
+    NSDictionary *current=[engine capture:@"before beta19 upgrade" kind:@"protection" error:&error];
+    [journal removeObjectForKey:@"weatherRegistryRevision"];
+    [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
+    [journal removeObjectForKey:@"calendarImageRegistryRevision"];
+    [journal removeObjectForKey:@"appearanceRegistryRevision"];
+    journal[@"revision"]=[CSBackupCodec digest:@[FieldsThroughBeta19(current),current[@"assets"]]];
+    [standard setBool:YES forKey:arrow];
+    Check([engine.store writeJournal:journal error:&error] && [engine applyPending:&error],
+          error.description ?: @"prepared beta19 plan accepts later edits to newly registered fields");
+    Check([standard integerForKey:theme]==2 && [standard boolForKey:arrow],@"old theme restore preserves the new switch");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish beta19 handoff");
+    [standard removeObjectForKey:theme];
+    [standard removeObjectForKey:arrow];
+}
+static void CheckDesktopLoginBackup(CSBackupEngine *engine, NSUserDefaults *standard, NSString *account) {
+    NSString *desktopKey = CSHideDesktopLoginEnabledKey;
+    NSString *contactsKey = CSHideContactsSearchBarEnabledKey;
+    NSSet *modules = [NSSet setWithObject:@"ui"];
+    NSSet *accounts = [NSSet setWithObject:account];
+    NSError *error = nil;
+    [standard setBool:YES forKey:desktopKey];
+    [standard setBool:YES forKey:contactsKey];
+    NSDictionary *snapshot = [engine capture:@"desktop login" kind:@"manual" error:&error];
+    NSData *exported = [CSBackupCodec encode:snapshot error:&error];
+    NSDictionary *portable = exported ? [CSBackupCodec decode:exported error:&error] : nil;
+    Check([StandardField(portable, desktopKey)[@"value"] isEqual:@YES], error.description ?: @"export desktop login flag");
+
+    [standard setBool:NO forKey:desktopKey];
+    NSDictionary *preview = [engine preview:portable modules:modules accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error] && [engine applyPending:&error] &&
+          [standard boolForKey:desktopKey], error.description ?: @"restore desktop login flag from the UI module");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"finish desktop login restore");
+
+    NSMutableDictionary *historical = [snapshot mutableCopy];
+    NSMutableArray *fields = [snapshot[@"fields"] mutableCopy];
+    [fields removeObject:StandardField(snapshot, desktopKey)];
+    historical[@"fields"] = fields;
+    [standard setBool:NO forKey:contactsKey];
+    preview = [engine preview:historical modules:modules accounts:accounts error:&error];
+    Check(preview && !StandardField(preview, desktopKey) && [engine prepare:preview error:&error],
+          error.description ?: @"an older UI archive does not target the new preference");
+    NSMutableDictionary *journal = [[engine.store journal:&error] mutableCopy];
+    Check([journal[@"desktopLoginRegistryRevision"] isEqual:@1], @"new restore plans record the desktop login registry revision");
+    [journal removeObjectForKey:@"desktopLoginRegistryRevision"];
+    NSDictionary *current = [engine capture:@"before beta31 restart" kind:@"protection" error:&error];
+    NSMutableArray *beta31Fields = [current[@"fields"] mutableCopy];
+    [beta31Fields removeObject:StandardField(current, desktopKey)];
+    journal[@"revision"] = [CSBackupCodec digest:@[beta31Fields, current[@"assets"]]];
+    [standard setBool:NO forKey:desktopKey];
+    Check([engine.store writeJournal:journal error:&error] && [engine applyPending:&error] &&
+          [standard boolForKey:contactsKey] && [[standard objectForKey:desktopKey] isEqual:@NO],
+          error.description ?: @"a beta31 prepared restore applies its UI settings and preserves the desktop login edit");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"finish beta31 restore");
+    [standard removeObjectForKey:desktopKey];
+    [standard removeObjectForKey:contactsKey];
+}
+
+static void CheckVideoParseRoundTrip(CSBackupEngine *engine, NSUserDefaults *standard, NSString *account) {
+    NSString *videoKey = @"com.wechat.enhance.video_parse.settings";
+    NSString *navigationKey = @"com.wechat.tweak.navigation.separator.text";
+    NSDictionary *first = @{@"id": @"parse-one", @"name": @"视频接口一",
+        @"endpoint": @"https://one.example.net/?mode=video&url=", @"domains": @[@"one.example.com"],
+        @"quality": @"standard"};
+    NSDictionary *second = @{@"id": @"parse-two", @"name": @"视频接口二",
+        @"endpoint": @"https://two.example.net/api?url=", @"domains": @[@"two.example.com", @"three.example.com"],
+        @"quality": @"origin"};
+    NSDictionary *settings = @{@"automatic": @NO, @"menu": @YES, @"profiles": @[first, second],
+        @"activeID": @"parse-two", @"defaultQuality": @"1080"};
+    [standard setObject:settings forKey:videoKey];
+    [standard setObject:@"original navigation" forKey:navigationKey];
+
+    NSError *error = nil;
+    NSDictionary *snapshot = [engine capture:@"video parse round trip" kind:@"manual" error:&error];
+    Check(snapshot != nil, error.description ?: @"capture video parse preferences");
+    NSData *exported = [CSBackupCodec encode:snapshot error:&error];
+    NSDictionary *portable = exported ? [CSBackupCodec decode:exported error:&error] : nil;
+    Check(portable && [engine.store importSnapshot:portable error:&error], error.description ?: @"import exported video parse backup");
+    NSDictionary *videoField = StandardField(portable, videoKey);
+    Check([videoField[@"present"] boolValue] && [videoField[@"value"] isEqual:settings],
+          @"export preserves both switches, both API profiles, current profile and quality");
+
+    NSDictionary *changed = @{@"automatic": @YES, @"menu": @NO, @"profiles": @[],
+        @"activeID": @"default", @"defaultQuality": @"origin"};
+    [standard setObject:changed forKey:videoKey];
+    [standard setObject:@"changed navigation" forKey:navigationKey];
+    NSSet *accounts = [NSSet setWithObject:account];
+    NSSet *videoModules = [NSSet setWithObject:@"video_parse"];
+    NSDictionary *preview = [engine preview:portable modules:videoModules accounts:accounts error:&error];
+    Check([preview[@"fields"] count] == 1 && StandardField(preview, videoKey) != nil,
+          error.description ?: @"the selected video parse module contains its exact preferences");
+    Check([engine prepare:preview error:&error] && [engine applyPending:&error],
+          error.description ?: @"apply the video parse restore");
+    Check([[standard objectForKey:videoKey] isEqual:settings], @"restore reproduces the exact video parse configuration");
+    Check([[standard objectForKey:navigationKey] isEqual:@"changed navigation"], @"selected restore preserves other modules");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"complete the video parse restore handoff");
+
+    NSMutableDictionary *historical = [snapshot mutableCopy];
+    NSMutableArray *historicalFields = [snapshot[@"fields"] mutableCopy];
+    [historicalFields removeObject:StandardField(snapshot, videoKey)];
+    historical[@"id"] = NSUUID.UUID.UUIDString;
+    historical[@"fields"] = historicalFields;
+    NSMutableDictionary *historicalSource = [snapshot[@"source"] mutableCopy];
+    historicalSource[@"pluginVersion"] = @"3.1-4-beta12";
+    historical[@"source"] = historicalSource;
+    NSData *oldExport = [CSBackupCodec encode:historical error:&error];
+    NSDictionary *oldPortable = oldExport ? [CSBackupCodec decode:oldExport error:&error] : nil;
+    Check(oldPortable && [engine.store importSnapshot:oldPortable error:&error],
+          error.description ?: @"import an older backup without video parse preferences");
+    NSSet *modules = [NSSet setWithArray:@[@"navigation", @"video_parse"]];
+    preview = [engine preview:oldPortable modules:modules accounts:accounts error:&error];
+    Check(preview && StandardField(preview, videoKey) == nil, error.description ?: @"old backup omits the video parse restore target");
+    Check([engine prepare:preview error:&error] && [engine applyPending:&error],
+          error.description ?: @"apply the old backup");
+    Check([[standard objectForKey:videoKey] isEqual:settings] &&
+          [[standard objectForKey:navigationKey] isEqual:@"original navigation"],
+          @"old backup restores navigation and retains local video parse preferences");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"complete the old backup restore handoff");
+
+    [standard setObject:@"beta12 pending navigation" forKey:navigationKey];
+    preview = [engine preview:oldPortable modules:modules accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error], error.description ?: @"prepare the cross-version restore fixture");
+    NSMutableDictionary *journal = [[engine.store journal:&error] mutableCopy];
+    Check([journal[@"guardRegistryRevision"] isEqual:@1] && [journal[@"videoParseRegistryRevision"] isEqual:@1],
+          @"prepared fixture uses the current registry markers");
+    NSDictionary *current = [engine capture:@"before beta12 restart" kind:@"protection" error:&error];
+    NSMutableArray *beta12Fields = [FieldsThroughBeta19(current) mutableCopy];
+    [beta12Fields removeObject:StandardField(current, @"com.wechat.enhance.tabbar_style.center_crystal_enabled")];
+    [beta12Fields removeObject:StandardField(current, videoKey)];
+    [journal removeObjectForKey:@"weatherRegistryRevision"];
+    [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
+    [journal removeObjectForKey:@"calendarImageRegistryRevision"];
+    [journal removeObjectForKey:@"appearanceRegistryRevision"];
+    [journal removeObjectForKey:@"videoParseRegistryRevision"];
+    journal[@"revision"] = [CSBackupCodec digest:@[beta12Fields, current[@"assets"]]];
+    Check([engine.store writeJournal:journal error:&error], error.description ?: @"write a prepared beta12 journal");
+    [standard setObject:changed forKey:videoKey];
+    [standard setObject:@"conflicting navigation edit" forKey:navigationKey];
+    Check(![engine applyPending:&error] && [[engine.store journal:NULL][@"state"] isEqual:@"prepared"] &&
+          [[standard objectForKey:navigationKey] isEqual:@"conflicting navigation edit"],
+          @"an older plan still rejects edits to settings tracked by its registry");
+    [standard setObject:@"beta12 pending navigation" forKey:navigationKey];
+    error = nil;
+    Check([engine applyPending:&error], error.description ?: @"apply the beta12 plan after upgrading");
+    Check([[standard objectForKey:videoKey] isEqual:changed] &&
+          [[standard objectForKey:navigationKey] isEqual:@"original navigation"],
+          @"upgrading applies the prepared legacy targets and retains later video parse edits");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"complete the prepared beta12 restore handoff");
+
+    NSDictionary *reset = [engine resetSnapshot:&error];
+    NSDictionary *resetField = StandardField(reset, videoKey);
+    Check(resetField && ![resetField[@"present"] boolValue], error.description ?: @"reset includes video parse preferences");
+    preview = [engine preview:reset modules:videoModules accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error] && [engine applyPending:&error],
+          error.description ?: @"reset the selected video parse module");
+    Check([standard objectForKey:videoKey] == nil &&
+          [[standard objectForKey:navigationKey] isEqual:@"original navigation"],
+          @"reset removes the video parse overrides and preserves other modules");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],
+          @"complete the video parse reset handoff");
+}
+
 int main(void){@autoreleasepool{
  NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
  NSMutableDictionary *defaults=[NSMutableDictionary dictionary],*domains=[NSMutableDictionary dictionary];
@@ -261,6 +522,12 @@ int main(void){@autoreleasepool{
  Check([[standard objectForKey:@"host.account"] isEqual:@"host-secret"]&&[standard integerForKey:@"kReceiveTransferTotalCountKey"]==99,@"function color reset preserves host identity and payment history");
  Check([engine finishStartup:&error]&&[engine confirmStartup:&error]&&[engine applyPending:&error],@"finish color reset before retired guard compatibility cases");
  CheckListRoundTrip(engine,standard,account);
+ CheckVideoParseRoundTrip(engine,standard,account);
+ CheckDesktopLoginBackup(engine,standard,account);
+ CheckBeta19AppearanceUpgrade(engine,standard,account);
+ CheckCalendarImageUpgrade(engine,standard,account);
+ CheckCalendarMemoRestore(engine,standard,account);
+ CheckAppearanceAndStatisticsRoundTrip(engine,standard,account);
  CheckRetiredGuardCompatibility(engine,standard,key);
  for(NSString *alias in defaults)[defaults[alias] removePersistentDomainForName:domains[alias]];
  [NSFileManager.defaultManager removeItemAtURL:root error:NULL];printf("Backup engine: %lu checks passed\n",(unsigned long)checks);

@@ -11,6 +11,16 @@ typedef NS_ENUM(NSInteger,UIModalPresentationStyle){UIModalPresentationFullScree
 @property(nonatomic) BOOL hidden;
 @property(nonatomic,strong) id window;
 @end
+@interface UIColor : NSObject
+@property(class, nonatomic, readonly) UIColor *labelColor;
+@property(class, nonatomic, readonly) UIColor *tertiaryLabelColor;
+@property(class, nonatomic, readonly) UIColor *whiteColor;
+@end
+FOUNDATION_EXPORT NSString *const NSForegroundColorAttributeName;
+typedef NS_OPTIONS(NSUInteger, UIControlState) {
+    UIControlStateNormal = 0,
+    UIControlStateDisabled = 1 << 1,
+};
 @protocol UIViewControllerTransitionCoordinatorContext <NSObject>
 @property(nonatomic,readonly,getter=isCancelled) BOOL cancelled;
 @end
@@ -22,8 +32,11 @@ typedef NS_ENUM(NSInteger,UIModalPresentationStyle){UIModalPresentationFullScree
 @end
 @interface UIButton : UIControl
 @property(nonatomic,copy) NSString *title;
+@property(nonatomic,readonly) NSString *currentTitle;
 @property(nonatomic,weak) id target;
 @property(nonatomic) SEL action;
+- (void)setTitleColor:(UIColor *)color forState:(UIControlState)state;
+- (UIColor *)titleColorForState:(UIControlState)state;
 @end
 @class UINavigationController;
 typedef NS_ENUM(NSInteger, UIBarButtonItemStyle) { UIBarButtonItemStylePlain, UIBarButtonItemStyleDone };
@@ -31,9 +44,13 @@ typedef NS_ENUM(NSInteger, UIBarButtonItemStyle) { UIBarButtonItemStylePlain, UI
 @property(nonatomic) BOOL enabled;
 @property(nonatomic,weak) id target;
 @property(nonatomic) SEL action;
+@property(nonatomic) UIBarButtonItemStyle style;
 @property(nonatomic,copy) NSString *title;
 @property(nonatomic,strong) UIView *customView;
+@property(nonatomic,strong) UIColor *tintColor;
 - (instancetype)initWithTitle:(NSString *)title style:(UIBarButtonItemStyle)style target:(id)target action:(SEL)action;
+- (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state;
+- (NSDictionary *)titleTextAttributesForState:(UIControlState)state;
 @end
 @interface UISearchController : NSObject
 @property(nonatomic) BOOL hidesNavigationBarDuringPresentation;

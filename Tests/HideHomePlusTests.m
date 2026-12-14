@@ -6,6 +6,10 @@
 @property(nonatomic) BOOL hidden;
 @end
 @implementation UIView @end
+@interface WAMainFrameTaskBarView : UIView
+@property(nonatomic,strong) UIView *fakeNavigationBarRightButton,*fakeNavigationBarRightButtonHost;
+@end
+@implementation WAMainFrameTaskBarView @end
 
 @interface UIBarButtonItem : NSObject
 @property(nonatomic, strong) UIView *customView;
@@ -82,6 +86,11 @@ int main(void) { @autoreleasepool {
     Method getter = class_getClassMethod(NSUserDefaults.class, @selector(standardUserDefaults));
     IMP original = method_setImplementation(getter, (IMP)TestDefaults);
     CSHomePlusWrappers = [NSHashTable weakObjectsHashTable];
+    CSHomePlusPullBars = [NSHashTable weakObjectsHashTable];
+    WAMainFrameTaskBarView *pull=[WAMainFrameTaskBarView new];
+    pull.fakeNavigationBarRightButton=[UIView new];
+    pull.fakeNavigationBarRightButtonHost=[UIView new];
+    CSHomePlusUpdatePullBar(pull);
     CSHomePlusNativeItems = [NSMapTable weakToStrongObjectsMapTable];
 
     NewMainFrameViewController *owner = [NewMainFrameViewController new];
@@ -110,6 +119,10 @@ int main(void) { @autoreleasepool {
     [testDefaults setBool:YES forKey:CSHideHomePlusEnabledKey];
     CSHomePlusReload();
     CHECK(plus.m_addButton.hidden && nativeHidden.m_addButton.hidden);
+    CHECK(pull.fakeNavigationBarRightButton.hidden && pull.fakeNavigationBarRightButtonHost.hidden);
+    pull.fakeNavigationBarRightButton.hidden=NO;
+    CSHomePlusUpdatePullBar(pull);
+    CHECK(pull.fakeNavigationBarRightButton.hidden);
     CHECK(!unrelated.m_addButton.hidden && !foreignHome.m_addButton.hidden);
     CHECK(owner.replayCount == 1 && [owner.displayedItems isEqualToArray:filtered]);
     CHECK([CSHomePlusNativeItems objectForKey:owner] == items);
@@ -133,6 +146,7 @@ int main(void) { @autoreleasepool {
     [testDefaults setBool:NO forKey:CSHideHomePlusEnabledKey];
     CSHomePlusReload();
     CHECK(!plus.m_addButton.hidden && nativeHidden.m_addButton.hidden);
+    CHECK(!pull.fakeNavigationBarRightButton.hidden && !pull.fakeNavigationBarRightButtonHost.hidden);
     CHECK(CSHomePlusFilterHit(plus, plus.m_addButton) == plus.m_addButton);
     CHECK(owner.replayCount == 2 && [owner.displayedItems isEqualToArray:items]);
 
@@ -159,6 +173,7 @@ int main(void) { @autoreleasepool {
     NSArray *scrolledItems = @[leading, plusItem, plus.searchBarButtonItem, trailing];
     [owner setRightBarButtonItems:scrolledItems animated:NO];
     CHECK([owner.displayedItems isEqualToArray:scrolledItems]);
+    CHECK(pull.fakeNavigationBarRightButton.hidden && pull.fakeNavigationBarRightButtonHost.hidden);
     CHECK(!plus.m_addButton.hidden && CSHomePlusFilterHit(plus, plus.m_addButton) == plus.m_addButton);
     CHECK(nativeHidden.m_addButton.hidden);
     [testDefaults setBool:NO forKey:CSHideHomePlusEnabledKey];

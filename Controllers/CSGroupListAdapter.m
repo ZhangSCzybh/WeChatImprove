@@ -5,6 +5,10 @@
 #import "CSCloseFriendListShield.h"
 #import "CSGroupPreferences.h"
 #import "CSGroupAppearance.h"
+#import "CSCalendarImagePreferences.h"
+#import "CSCalendarImageView.h"
+#import "CSCalendarMemoListViewController.h"
+#import "CSListCornerConfiguration.h"
 #import "CSGroupPageAnimator.h"
 #import "CSGroupInvocationMapper.h"
 #import "CSGroupNativeBridge.h"
@@ -55,6 +59,7 @@ static BOOL Option(NSString *suffix) {
 @property (nonatomic, strong) CSGroupProjection *projection;
 @property (nonatomic, strong) CSGroupPreferences *preferences;
 @property (nonatomic, strong) WESessionTabContainerView *chrome;
+@property (nonatomic, strong) CSCalendarImageView *calendarCard;
 @property (nonatomic, strong) UIView *headerContainer;
 @property (nonatomic, strong) UIView *nativeHeader;
 @property (nonatomic, readwrite) BOOL updatingHeader;
@@ -922,6 +927,34 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     @try { CSGroupWithDisplayIndices(self.table, ^{ self.table.tableHeaderView=header; }); }
     @finally { self.updatingHeader=NO; }
 }
+- (void)presentMemosForDate:(NSString *)dateKey {
+    if (self.presentationSuspended || self.searching || self.nativePresentation || !self.table.window ||
+        !self.calendarCard.window || !CSGroupApplicationActive() || !CSGroupCurrentAccountID().length) return;
+    UIResponder *owner=self.table;
+    while (owner && ![owner isKindOfClass:UIViewController.class]) owner=owner.nextResponder;
+    if (owner) CSCalendarPresentMemos((UIViewController *)owner,dateKey);
+}
+- (CGRect)calendarFrameForWidth:(CGFloat)width {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:CSCalendarEnabledKey] && ![defaults boolForKey:CSCalendarImageEnabledKey] &&
+        ![defaults boolForKey:CSWeatherEnabledKey]) {
+        [self.calendarCard removeFromSuperview];
+        self.calendarCard=nil;
+        return CGRectZero;
+    }
+    if (self.searching || CSGroupIsFoldedController(self.controller) || !CSGroupCurrentAccountID().length) return CGRectZero;
+    if (!self.calendarCard) {
+        self.calendarCard=[CSCalendarImageView new];
+        __weak typeof(self) weakSelf=self;
+        self.calendarCard.onHeightChanged=^{ [weakSelf layout]; };
+        self.calendarCard.onSelectDate=^(NSString *dateKey){ [weakSelf presentMemosForDate:dateKey]; };
+    } else [self.calendarCard reloadPreferences];
+    CSListCornerSnapshot *style=CSListCornerConfiguration.sharedConfiguration.snapshot;
+    CGFloat left=style.enabled ? style.leftMargin : 15;
+    CGFloat right=style.enabled ? style.rightMargin : 15;
+    CGFloat cardWidth=MAX(0,width-left-right);
+    return CGRectMake(left,0,cardWidth,[self.calendarCard heightForWidth:cardWidth]);
+}
 - (void)layout {
     [self cancelInvalidPageTransition];
     UITableView *table=self.table; if (self.presentationSuspended || !CSGroupApplicationActive() || !table || self.updatingHeader) return;
@@ -940,38 +973,57 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         return;
     }
     BOOL visible=self.chromeVisible && !self.searching;
+    CGFloat width=CGRectGetWidth(table.bounds);
+    CGRect cardFrame=[self calendarFrameForWidth:width];
+    BOOL hasCard=CGRectGetHeight(cardFrame)>0;
+    if (!hasCard) [self.calendarCard removeFromSuperview];
     if (!visible) {
         if (!self.chrome.hidden) self.chrome.hidden=YES;
         if (self.pan.enabled) self.pan.enabled=NO;
         if (self.listPan.enabled) self.listPan.enabled=NO;
-        if (installed!=self.nativeHeader) [self publishHeader:self.nativeHeader];
         if (table.decelerationRate!=self.baselineDeceleration) table.decelerationRate=self.baselineDeceleration;
-        return;
+        if (!hasCard) {
+            if (installed!=self.nativeHeader) [self publishHeader:self.nativeHeader];
+            return;
+        }
     }
-    [self ensureChrome];
-    if (!self.chrome.userInteractionEnabled) self.chrome.userInteractionEnabled=YES;
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    [self.chrome applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchIconVisible(defaults)];
+    if (visible) {
+        [self ensureChrome];
+        if (!self.chrome.userInteractionEnabled) self.chrome.userInteractionEnabled=YES;
+        [self.chrome applyAppearanceWithFontSize:CSGroupTabFontSize(defaults) showsSearchButton:CSGroupSearchIconVisible(defaults)];
+    }
     if (!self.headerContainer) self.headerContainer=[UIView new];
-    CGFloat width=CGRectGetWidth(table.bounds);
     CGFloat nativeHeight=MAX(0,CGRectGetHeight(self.nativeHeader.frame));
-    CGFloat height=self.chrome.intrinsicContentSize.height;
-    BOOL replacesNativeHeader=CSGroupNativeSearchHeaderHidden(defaults);
+    CGFloat height=visible ? self.chrome.intrinsicContentSize.height : 0;
+    BOOL replacesNativeHeader=visible && CSGroupNativeSearchHeaderHidden(defaults);
     CGFloat displayedNativeHeight=replacesNativeHeader ? 0 : nativeHeight;
     // The shortcut replaces the entire native search header, including decoration,
     // wrappers and padding. Keep its object and full height for native search/restore.
     if (replacesNativeHeader) { if (self.nativeHeader.superview) [self.nativeHeader removeFromSuperview]; }
     else if (self.nativeHeader && self.nativeHeader.superview!=self.headerContainer) [self.headerContainer addSubview:self.nativeHeader];
-    if (self.chrome.superview!=self.headerContainer) [self.headerContainer addSubview:self.chrome];
     CGRect nativeFrame=CGRectMake(0,0,width,nativeHeight);
     if (!CGRectEqualToRect(self.nativeHeader.frame,nativeFrame)) self.nativeHeader.frame=nativeFrame;
-    CGRect chromeFrame=CGRectMake(0,displayedNativeHeight,width,height);
-    if (!CGRectEqualToRect(self.chrome.frame,chromeFrame)) self.chrome.frame=chromeFrame;
-    if (self.chrome.hidden) self.chrome.hidden=NO;
-    CGRect headerFrame=CGRectMake(0,0,width,displayedNativeHeight+height);
+    // Keep the native search header first, even when the tab strip is disabled.
+    BOOL above=visible && hasCard && CSCalendarImageAbove(defaults);
+    CGFloat gapBeforeCard=hasCard ? CSCalendarTopGap(defaults,visible && !above) : 0;
+    CGFloat cardSpace=hasCard ? gapBeforeCard+CGRectGetHeight(cardFrame)+CSCalendarBottomGap(defaults) : 0;
+    if (hasCard) {
+        cardFrame.origin.y=displayedNativeHeight+(above ? 0 : height)+gapBeforeCard;
+        if (self.calendarCard.superview!=self.headerContainer) [self.headerContainer addSubview:self.calendarCard];
+        if (!CGRectEqualToRect(self.calendarCard.frame,cardFrame)) self.calendarCard.frame=cardFrame;
+    }
+    if (visible) {
+        if (self.chrome.superview!=self.headerContainer) [self.headerContainer addSubview:self.chrome];
+        CGRect chromeFrame=CGRectMake(0,displayedNativeHeight+(above ? cardSpace : 0),width,height);
+        if (!CGRectEqualToRect(self.chrome.frame,chromeFrame)) self.chrome.frame=chromeFrame;
+        if (self.chrome.hidden) self.chrome.hidden=NO;
+    }
+    CGRect headerFrame=CGRectMake(0,0,width,displayedNativeHeight+height+cardSpace);
     BOOL resized=!CGRectEqualToRect(self.headerContainer.frame,headerFrame);
     if (resized) self.headerContainer.frame=headerFrame;
     if (installed!=self.headerContainer || resized) [self publishHeader:self.headerContainer];
+    if (!visible) return;
     NSInteger sensitivity=[NSUserDefaults.standardUserDefaults integerForKey:@"com.wechat.enhance.scroll_sensitivity"];
     UIScrollViewDecelerationRate deceleration=sensitivity==1 ? 0.998 : sensitivity==2 ? 0.9998 : sensitivity==3 ? 0.999 : self.baselineDeceleration;
     if (table.decelerationRate!=deceleration) table.decelerationRate=deceleration;
@@ -2409,6 +2461,11 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         self.chrome.superview!=self.headerContainer || ![self.headerContainer isDescendantOfView:table]) return;
     CGRect chromeRect=[self.chrome convertRect:self.chrome.bounds toView:table];
     CGFloat height=CGRectGetMinY(chromeRect);
+    if (self.calendarCard.superview==self.headerContainer) {
+        CGRect cardRect=[self.calendarCard convertRect:self.calendarCard.bounds toView:table];
+        if (CGRectGetMinY(cardRect)<height)
+            height=MAX(0,CGRectGetMinY(cardRect)-CSCalendarTopGap(NSUserDefaults.standardUserDefaults,NO));
+    }
     CGFloat visibleTop=table.contentOffset.y+table.adjustedContentInset.top;
     if (!isfinite(height) || height<0 || !isfinite(visibleTop) ||
         !isfinite(CGRectGetWidth(chromeRect)) || !isfinite(CGRectGetHeight(chromeRect)) ||
@@ -2651,9 +2708,12 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
         // The main list remains visible behind the shortcut-search transition.
         // Its title follows the retained group chrome; other title views and
         // ordinary native search still use their own title policy.
-        if (CSGroupReadObject(adapter.controller,@"m_titleView")!=titleView || !adapter.chromeVisible ||
+        if (!adapter.chromeVisible ||
             (adapter.searching && ![adapter keepsGroupHeaderDuringSearch]) ||
             ![adapter.preferences.accountID isEqual:CSGroupCurrentAccountID()]) continue;
+        // During overscroll the task bar renders a second MFTitleView.
+        if (CSGroupReadObject(adapter.controller,@"m_titleView")!=titleView &&
+            CSGroupReadObject(CSGroupReadObject(adapter.controller,@"getTaskBarView"),@"fakeNavigationBarTitleView")!=titleView) continue;
         for (WESessionTabItem *tab in adapter.displayedTabs)
             if ([tab.tabId isEqual:(adapter.pagePreviewTabID ? adapter.pageTransitionContext[@"source"] : adapter.publishedTabID)]) return tab.displayName;
     }
@@ -2665,18 +2725,24 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
 - (void)refreshNavigationTitle {
     if (self.presentationSuspended || !CSGroupApplicationActive()) return;
     id titleView=CSGroupReadObject(self.controller,@"m_titleView");
+    id pullTitle=CSGroupReadObject(CSGroupReadObject(self.controller,@"getTaskBarView"),@"fakeNavigationBarTitleView");
+    NSDictionary *pullBefore=objc_getAssociatedObject(pullTitle,&TitleContextKey);
     NSDictionary *before=objc_getAssociatedObject(titleView,&TitleContextKey);
     SEL selector=NSSelectorFromString(@"updateTitleView");
     if ([self.controller respondsToSelector:selector]) ((void(*)(id,SEL))objc_msgSend)(self.controller,selector);
     // Native updateTitleView may skip an unchanged "WeChat" title. Replaying its
     // last input still updates the group name, without changing its cached title
     // or inventing a status flag. The hook resolves the new group at render time.
-    if (before && before==objc_getAssociatedObject(titleView,&TitleContextKey)) {
+    void (^replay)(id,NSDictionary *)=^(id view,NSDictionary *context) {
+        if (!context) return;
         SEL render=NSSelectorFromString(@"updateTitleView:title:");
-        NSString *title=before[@"title"]==NSNull.null ? nil : before[@"title"];
-        if ([titleView respondsToSelector:render])
-            ((void(*)(id,SEL,unsigned int,id))objc_msgSend)(titleView,render,[before[@"status"] unsignedIntValue],title);
-    }
+        NSString *title=context[@"title"]==NSNull.null ? nil : context[@"title"];
+        if ([view respondsToSelector:render])
+            ((void(*)(id,SEL,unsigned int,id))objc_msgSend)(view,render,[context[@"status"] unsignedIntValue],title);
+    };
+    if (before==objc_getAssociatedObject(titleView,&TitleContextKey)) replay(titleView,before);
+    if (pullTitle && pullTitle!=titleView && pullBefore==objc_getAssociatedObject(pullTitle,&TitleContextKey))
+        replay(pullTitle,pullBefore ?: objc_getAssociatedObject(titleView,&TitleContextKey));
 }
 - (void)restorePagePreview {
     if (!self.pagePreviewTabID || self.restoringPagePreview) return;

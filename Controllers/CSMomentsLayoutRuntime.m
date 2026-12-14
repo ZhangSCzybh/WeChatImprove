@@ -8,6 +8,8 @@
 #import "CSMomentsHeaderBackdrop.h"
 #import "CSMomentsFadeGeometry.h"
 #import "CSMomentsVisualSurface.h"
+#import "CSSettingsNavigation.h"
+#import "CSMomentsGlassPresentation.h"
 #import "CSCloseFriendSocialAdapter.h"
 #import "CSAdPurification.h"
 #import "CSServiceCenter.h"
@@ -19,6 +21,7 @@
 // ownership and persisted Moments data are never changed by this renderer.
 static char AdapterKey;
 static NSHashTable *Adapters;
+static BOOL TimelineNavigationReady;
 
 static BOOL Matches(id object, NSString *name, const char *types) {
     return object && CSCloseFriendMethodMatches(class_getInstanceMethod([object class],NSSelectorFromString(name)),types);
@@ -43,6 +46,15 @@ static BOOL Call0(id owner, NSString *name) {
 static BOOL Call1(id owner, NSString *name, id value) {
     if(!Matches(owner,name,"v@:@"))return NO;
     ((void(*)(id,SEL,id))objc_msgSend)(owner,NSSelectorFromString(name),value); return YES;
+}
+// WeChat 8.0.81.35 uses fade (1) over the cover and collapse (4) over
+// the feed. Keep its config, including its buttons, colors and thresholds.
+static BOOL RedirectTimelineNavigation(id config, UIScrollView *from, UIScrollView *to) {
+    if(!from || !to || ![config isKindOfClass:NSClassFromString(@"MMNavBarInteractiveConfig")] ||
+       Read(config,@"scrollViewForNavBarInteraction")!=from)return NO;
+    NSUInteger style=[Read(config,@"navBarInteractiveStyle") unsignedIntegerValue];
+    if(style!=1 && style!=4)return NO;
+    return Call1(config,@"setScrollViewForNavBarInteraction:",to);
 }
 static UIEdgeInsets TimelineInsets(UIEdgeInsets nativeInsets) {
     // The collection replaces the full-screen native table. A navigation-safe
@@ -200,6 +212,9 @@ static void ApplyMiniAppNames(NSArray<CSMomentsCardModel *> *cards) {
 @property(nonatomic,strong) UIRefreshControl *refreshControl;
 @property(nonatomic,copy) NSArray<CSMomentsCardModel *> *cards;
 @property(nonatomic) BOOL attached,refreshQueued,refreshing,loadingMore,noMore,error;
+@property(nonatomic) BOOL glassNavigation;
+@property(nonatomic,weak) id glassNavigationConfig;
+@property(nonatomic,strong) CSMomentsGlassPresentation *glassPresentation;
 @property(nonatomic) BOOL acceptEmptySource;
 @property(nonatomic) BOOL retryRefresh;
 @property(nonatomic) BOOL initialSourcePrepared;
@@ -214,6 +229,8 @@ static void ApplyMiniAppNames(NSArray<CSMomentsCardModel *> *cards) {
 - (void)update;
 - (void)scheduleUpdate;
 - (void)layoutViews;
+- (void)setGlassNavigationActive:(BOOL)active;
+- (void)syncGlassPresentation;
 - (void)updateHeaderBackdrop;
 - (void)layoutHeaderViewport;
 - (void)detach;
@@ -362,6 +379,39 @@ static BOOL SameCards(NSArray<CSMomentsCardModel *> *a,NSArray<CSMomentsCardMode
     [self.collection setContentOffset:CGPointMake(self.collection.contentOffset.x,target) animated:NO];
     [self forgetPosition];
 }
+- (void)syncGlassPresentation {
+    if(!self.glassNavigation || !self.attached || !self.owner) {
+        [self.glassPresentation restore];
+        self.glassPresentation=nil;
+        return;
+    }
+    if(!self.glassPresentation)self.glassPresentation=[CSMomentsGlassPresentation new];
+    [self.glassPresentation applyToOwner:self.owner feed:self.collection];
+    [self.glassPresentation suppressDecoration:Read(self.owner,@"titleView")];
+    [self.glassPresentation suppressDecoration:Read(self.glassNavigationConfig,@"customNavBarView")];
+    [self.glassPresentation suppressDecoration:Read(self.glassNavigationConfig,@"gradientView")];
+}
+- (void)setGlassNavigationActive:(BOOL)active {
+    if(active==self.glassNavigation || !TimelineNavigationReady)return;
+    id owner=self.owner;
+    if(active && (!CSSettingsUsesGlassNavigation() || Read(owner,@"tableView")!=self.table))return;
+    id config=Read(owner,@"navBarInteractiveConfig");
+    self.glassNavigation=active;
+    [self syncGlassPresentation];
+    Call0(owner,@"invalidateLiquidGlassEdgeEffect");
+    if(active) {
+        if(!RedirectTimelineNavigation(config,self.table,self.collection))return;
+        self.glassNavigationConfig=config;
+    } else {
+        id previous=self.glassNavigationConfig;
+        self.glassNavigationConfig=nil;
+        if(!previous || config!=previous || Read(config,@"scrollViewForNavBarInteraction")!=self.collection ||
+           !Call1(config,@"setScrollViewForNavBarInteraction:",self.table))return;
+    }
+    // The controller setter moves WeChat's offset observer and pan recognizer
+    // from the previous scroll view. Changing the config alone leaves both behind.
+    Call1(owner,@"setNavBarInteractiveConfig:",config);
+}
 - (void)attachToTable:(UITableView *)table {
     UIView *parent=table.superview;
     if(!parent)return;
@@ -428,6 +478,7 @@ static BOOL SameCards(NSArray<CSMomentsCardModel *> *a,NSArray<CSMomentsCardMode
     self.attached=YES;
     [self layoutViews];
     self.collection.contentOffset=CGPointMake(0,-self.collection.contentInset.top);
+    [self setGlassNavigationActive:YES];
 }
 - (void)detach {
     if(!self.attached)return;
@@ -446,6 +497,7 @@ static BOOL SameCards(NSArray<CSMomentsCardModel *> *a,NSArray<CSMomentsCardMode
     table.hidden=self.originalHidden; table.bounces=self.originalBounces; table.clipsToBounds=self.originalClips;
     table.backgroundColor=self.originalTableColor; table.backgroundView=self.originalTableBackground;
     table.contentOffset=self.originalOffset;
+    [self setGlassNavigationActive:NO];
     self.collection.delegate=nil; self.collection.dataSource=nil; [self.collection removeFromSuperview];
     [self.backdropContainer removeFromSuperview]; self.backdropContainer=nil;
     self.collection=nil; self.layout=nil; self.headerContainer=nil; self.refreshControl=nil;
@@ -472,6 +524,7 @@ static BOOL SameCards(NSArray<CSMomentsCardModel *> *a,NSArray<CSMomentsCardMode
     if(self.table.backgroundView)self.originalTableBackground=self.table.backgroundView;
     self.table.backgroundColor=UIColor.clearColor; self.table.backgroundView=nil;
     [self updateHeaderBackdrop];
+    [self syncGlassPresentation];
 }
 - (void)layoutHeaderViewport {
     if(!self.attached)return;
@@ -734,6 +787,47 @@ static BOOL Install(NSString *className,NSString *name,const char *types,IMP rep
     if(!*original)return NO;
     return YES;
 }
+static void HookTimelineNavigation(void) {
+    NSString *page=@"WCTimeLineViewController";
+    NSString *update=@"updateTimelineNavigationBarStyleForContentOffset:";
+    SEL updateSelector=NSSelectorFromString(update);
+    __block IMP originalUpdate=NULL;
+    IMP updateIMP=imp_implementationWithBlock(^BOOL(id owner,CGPoint offset){
+        CSMomentsLayoutAdapter *adapter=NSThread.isMainThread ? Adapter(owner,NO) : nil;
+        if(adapter.glassNavigationConfig && adapter.attached) {
+            // Appearance and layout pass the embedded table's fixed offset.
+            // WeChat adds that table's adjusted inset when choosing the style.
+            UIScrollView *feed=adapter.collection;
+            CGFloat y=feed.contentOffset.y+feed.adjustedContentInset.top-adapter.table.adjustedContentInset.top;
+            if(isfinite(y))offset.y=y;
+        }
+        return ((BOOL(*)(id,SEL,CGPoint))originalUpdate)(owner,updateSelector,offset);
+    });
+    if(!Install(page,update,"B@:{CGPoint=dd}",updateIMP,&originalUpdate,NO))return;
+
+    NSString *setter=@"setNavBarInteractiveConfig:";
+    SEL setSelector=NSSelectorFromString(setter);
+    __block IMP originalSet=NULL;
+    IMP setIMP=imp_implementationWithBlock(^(id owner,id config){
+        CSMomentsLayoutAdapter *adapter=NSThread.isMainThread ? Adapter(owner,NO) : nil;
+        // The config can arrive after attachment or be replaced at the fold.
+        if(adapter.glassNavigation && adapter.attached &&
+           (config!=adapter.glassNavigationConfig || Read(config,@"scrollViewForNavBarInteraction")!=adapter.collection))
+            adapter.glassNavigationConfig=RedirectTimelineNavigation(config,adapter.table,adapter.collection) ? config : nil;
+        ((void(*)(id,SEL,id))originalSet)(owner,setSelector,config);
+        if(adapter.glassNavigation)[adapter syncGlassPresentation];
+    });
+    TimelineNavigationReady=Install(page,setter,"v@:@",setIMP,&originalSet,NO);
+    if(!TimelineNavigationReady)return;
+    NSString *edge=@"shouldShowLiquidGlassNavigationBarEdgeEffect";
+    SEL edgeSelector=NSSelectorFromString(edge);
+    __block IMP originalEdge=NULL;
+    IMP edgeIMP=imp_implementationWithBlock(^BOOL(id owner){
+        if(NSThread.isMainThread && Adapter(owner,NO).glassNavigation)return NO;
+        return ((BOOL(*)(id,SEL))originalEdge)(owner,edgeSelector);
+    });
+    Install(page,edge,"B@:",edgeIMP,&originalEdge,NO);
+}
 static BOOL NativeDetailRouteAvailable(void) {
     return CSCloseFriendMethodMatches(class_getClassMethod(NSClassFromString(@"WCTimelineRouterHelper"),
         NSSelectorFromString(@"isFlutterDetailEnabled")),"B@:");
@@ -943,6 +1037,7 @@ void CSMomentsLayoutRuntimeStart(void) {
         for(NSString *className in required)for(NSString *name in required[className])
             if(!CSCloseFriendMethodMatches(class_getInstanceMethod(NSClassFromString(className),NSSelectorFromString(name)),[required[className][name] UTF8String]))return;
         if(!NativeDetailRouteAvailable() || !HookNativeDetailRoute())return;
+        HookTimelineNavigation();
         HookCachedImagePaths();
         HookCachedImageObservations();
         // Select native Timeline before the page is constructed. Disabled

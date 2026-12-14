@@ -1,7 +1,9 @@
 #import "CSPluginFeatureSummary.h"
+#import "CSCalendarImagePreferences.h"
 #import "CSBackupBootstrap.h"
 #import "CSInputTextDimensions.h"
 #import "CSMessageStatisticsSettings.h"
+#import "CSUICleanPreferences.h"
 #import <objc/message.h>
 #include <math.h>
 
@@ -17,6 +19,25 @@ static BOOL FeatureBool(id value) {
 static BOOL AnyFeature(id (^reader)(NSString *, NSString *), NSString *domain, NSArray<NSString *> *keys) {
     for (NSString *key in keys) if (FeatureBool(reader(domain, key))) return YES;
     return NO;
+}
+static NSInteger FeatureInteger(id value) {
+    if (![value isKindOfClass:NSNumber.class]) return 0;
+    double number=[value doubleValue];
+    return isfinite(number) && number==[value integerValue] ? [value integerValue] : 0;
+}
+static BOOL HasCustomEntry(id (^reader)(NSString *, NSString *)) {
+    // The default is Settings alone (4). The display mask takes precedence over
+    // the switches cached by the editor when both are present.
+    id mode=reader(@"standard", @"com.wechat.tweak.entry.display.mode");
+    if (mode) {
+        NSInteger mask=FeatureInteger(mode);
+        if (mask>=1 && mask<=7 && mask!=4) return YES;
+    } else if (AnyFeature(reader, @"standard", @[@"com.wechat.tweak.entry.show.in.more",
+                                                  @"com.wechat.tweak.entry.show.in.plugin"])) return YES;
+    id title=reader(@"standard", @"com.wechat.tweak.entry.custom.title");
+    if (![title isKindOfClass:NSString.class]) return NO;
+    NSString *text=[title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return text.length && ![text isEqualToString:@"再也不会"];
 }
 static BOOL IsArchivedColor(id value) {
     Class colorClass=NSClassFromString(@"UIColor");
@@ -99,6 +120,8 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
              @"CSBackgroundRunStateChanged", @"CSMessageActionSettingsDidChangeNotification",
              @"CSVoicePlaybackSettingsDidChangeNotification", @"CSClownSettingsDidChangeNotification",
              @"CSMomentsLayoutChangedNotification", @"CSAdPurificationChangedNotification",
+             @"CSSettingsHomeThemeDidChangeNotification", @"CSSettingsHomeAppearanceDidChangeNotification",
+             @"com.wechat.tweak.entry.settings.changed", @"WeChat.Version.Changed",
              CSMessageStatisticsSettingsDidChangeNotification, CSMessageStatisticsAISettingsDidChangeNotification,
              @"CSClientGuardChangedNotification", @"CSBackupAccountChanged", @"com.wechat.enhance.quick_panel.changed",
              @"UIApplicationDidBecomeActiveNotification", CSPluginFeatureSummaryDidChangeNotification];
@@ -161,26 +184,45 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"background_blur", @"legacy", @[@"com.wechat.tweak.background.blur.enabled"]],
         @[@"ads", @"standard", @[@"com.wechat.enhance.ad_purification.enabled"]],
         @[@"moments", @"standard", @[@"com.wechat.enhance.moments_layout.enabled"]],
+        @[@"calendar_image", @"standard", @[CSCalendarImageEnabledKey, CSCalendarEnabledKey, CSWeatherEnabledKey]],
         @[@"background", @"legacy", @[@"BackgroundRunEnabled"]],
         @[@"games", @"standard", @[@"GameCheat_Enabled"]],
-        @[@"revoke", @"standard", @[@"com.wechat.enhance.revoke.enabled"]],
-        @[@"red_envelop", @"standard", @[@"com.wechat.enhance.redenvelop.autoReceive"]],
+        @[@"revoke", @"standard", @[@"com.wechat.enhance.revoke.enabled", @"com.wechat.tweak.hide_revoke_message_enabled"]],
+        @[@"red_envelop", @"standard", @[@"com.wechat.enhance.redenvelop.autoReceive", @"com.wechat.enhance.redenvelop.pageSummary"]],
         @[@"transfers", @"standard", @[@"kReceiveTransferAutoEnableKey"]],
         @[@"gestures", @"standard", @[@"com.wechat.enhance.message_gesture.enabled"]],
         @[@"voice", @"standard", @[@"com.wechat.enhance.voice_forward.enabled", @"com.wechat.enhance.voice_forward.favorite_enabled", @"com.wechat.enhance.voice_playback.progress_enabled"]],
         @[@"repeat", @"standard", @[@"com.wechat.enhance.repeat.enabled"]],
         @[@"sticker", @"standard", @[@"com.wechat.enhance.image_sticker.enabled"]],
-        @[@"clown", @"standard", @[@"com.wechat.enhance.clown.enabled"]]
+        @[@"clown", @"standard", @[@"com.wechat.enhance.clown.enabled"]],
+        @[@"other_settings", @"standard", @[@"com.wechat.enhance.home.icon_background", @"com.wechat.enhance.home.disclosure_arrow"]],
+        @[@"updates", @"standard", @[
+            @"com.wechat.tweak.disable.allUpdateFunctions", @"com.wechat.tweak.disable.loadMainUpdateBundle",
+            @"com.wechat.tweak.disable.forceUpdate", @"com.wechat.tweak.disable.unzipBundleUpdates",
+            @"com.wechat.tweak.disable.unzipDownloadUpdates", @"com.wechat.tweak.disable.loadAndExecute",
+            @"com.wechat.tweak.disable.registerUpdate", @"com.wechat.tweak.disable.tryRegisterUpdate",
+            @"com.wechat.tweak.disable.onPResUpdateFinish", @"com.wechat.tweak.disable.tryRenameTmpUpdateDataDir",
+            @"com.wechat.tweak.disable.loadResource", @"com.wechat.tweak.disable.loadPluginInBundle",
+            @"com.wechat.tweak.disable.loadBundle", @"com.wechat.tweak.disable.shouldTrace",
+            @"com.wechat.tweak.disable.immediateRenameUpdate"]]
     ];
     for (NSArray *row in rules) states[row[0]]=@(AnyFeature(reader, row[1], row[2]));
+    NSInteger theme=FeatureInteger(reader(@"standard", @"com.wechat.enhance.home_theme.index"));
+    states[@"home_theme"]=@(theme>=1 && theme<=4);
+    states[@"entry"]=@(HasCustomEntry(reader));
+    NSInteger version=FeatureInteger(reader(@"standard", @"com.wechat.tweak.version.selected"));
+    id customVersion=version<0 ? reader(@"standard", @"com.wechat.tweak.version.custom") : nil;
+    states[@"version"]=@(version>0 || ([customVersion isKindOfClass:NSString.class] && [customVersion integerValue]>0));
     id statisticsEnabled=reader(@"standard", CSMessageStatisticsEnabledKey);
     states[@"message_statistics"]=@([statisticsEnabled isKindOfClass:NSNumber.class] && [statisticsEnabled isEqual:@YES]);
+    NSDictionary *videoParse=Dictionary(reader(@"standard", @"com.wechat.enhance.video_parse.settings"));
+    states[@"video_parse"]=@([videoParse[@"automatic"] isEqual:@YES] || [videoParse[@"menu"] isEqual:@YES]);
     if (![states[@"input"] boolValue]) {
         states[@"input"]=@(CSInputTextVoicePlaceholder(reader(@"standard", CSInputTextVoicePlaceholderPreference)).length>0 ||
                            IsArchivedColor(reader(@"standard", @"com.wechat.enhance.inputText.backgroundColor")));
     }
 
-    NSMutableArray *cleanKeys=[NSMutableArray array];
+    NSMutableArray *cleanKeys=[NSMutableArray arrayWithObjects:CSHideHomePlusEnabledKey, CSHideDesktopLoginEnabledKey, CSHideContactsSearchBarEnabledKey, nil];
     for (NSString *suffix in @[@"qrcode", @"chat_time", @"pat_message", @"voice_hint", @"moments", @"favorite", @"wallet", @"sticker", @"settings", @"service", @"channels", @"works"])
         [cleanKeys addObject:[NSString stringWithFormat:@"com.wechat.tweak.hide_%@_enabled", suffix]];
     for (NSString *suffix in @[@"channels", @"live", @"scan", @"listen", @"look", @"search", @"nearby", @"game", @"miniprogram"])

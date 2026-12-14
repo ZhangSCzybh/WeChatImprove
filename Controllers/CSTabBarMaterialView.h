@@ -10,6 +10,10 @@ BOOL CSTabBarConfigureFunctionGlass(UIButton *button, BOOL enabled);
 /// The caller owns its frame, visibility, and legacy solid background color.
 @interface CSTabBarMaterialView : UIVisualEffectView
 @property(nonatomic, readonly) BOOL usingNativeGlass;
+/// Fits the crystal inside the original hit target and returns the icon's side length.
+- (CGFloat)applyCenterCrystalInBounds:(CGRect)bounds
+                               scale:(CGFloat)scale
+                     traitCollection:(UITraitCollection *)traits;
 /// Width of the added highlight; native glass keeps its system optical edge.
 @property(nonatomic) CGFloat edgeHighlightWidth;
 - (void)applyMaterial:(CSTabBarMaterial)material

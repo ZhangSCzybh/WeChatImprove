@@ -42,23 +42,18 @@ static NSString *CSQuickPanelImageNormalizedPath(NSString *path) {
     return normalized;
 }
 
-static NSString *CSQuickPanelRestoredImageName(void) {
-    static NSString *name;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSData *identity = [@"standard/com.wechat.enhance.quick_panel.background_image_path/" dataUsingEncoding:NSUTF8StringEncoding];
-        // CSBackupCodec hashes a canonical typed string, rather than raw UTF-8.
-        NSMutableData *canonical = [NSMutableData dataWithBytes:"s" length:1];
-        uint64_t length = CFSwapInt64HostToBig(identity.length);
-        [canonical appendBytes:&length length:sizeof(length)];
-        [canonical appendData:identity];
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        CC_SHA256(canonical.bytes, (CC_LONG)canonical.length, digest);
-        NSMutableString *hex = [NSMutableString stringWithCapacity:64];
-        for (NSUInteger index = 0; index < sizeof(digest); index++) [hex appendFormat:@"%02x", digest[index]];
-        name = [NSString stringWithFormat:@"backup_%@.png", hex];
-    });
-    return name;
+static NSString *CSQuickPanelRestoredImageName(NSString *key) {
+    NSData *identity = [[NSString stringWithFormat:@"standard/%@/", key] dataUsingEncoding:NSUTF8StringEncoding];
+    // CSBackupCodec hashes a canonical typed string, rather than raw UTF-8.
+    NSMutableData *canonical = [NSMutableData dataWithBytes:"s" length:1];
+    uint64_t length = CFSwapInt64HostToBig(identity.length);
+    [canonical appendBytes:&length length:sizeof(length)];
+    [canonical appendData:identity];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(canonical.bytes, (CC_LONG)canonical.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:64];
+    for (NSUInteger index = 0; index < sizeof(digest); index++) [hex appendFormat:@"%02x", digest[index]];
+    return [NSString stringWithFormat:@"backup_%@.png", hex];
 }
 
 static int CSQuickPanelOpenImageDirectory(NSURL *directory) {
@@ -92,6 +87,9 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
 
 @implementation CSQuickPanelBackgroundImageStore
 
++ (NSString *)imageNamePrefix { return CSQuickPanelImageNamePrefix; }
++ (NSString *)backupImagePathKey { return @"com.wechat.enhance.quick_panel.background_image_path"; }
+
 + (NSURL *)resourceDirectoryURL {
     NSURL *library = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
     return [library URLByAppendingPathComponent:@"Preferences/WeChatImprove" isDirectory:YES];
@@ -102,10 +100,9 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
     NSString *candidate = CSQuickPanelImageNormalizedPath(path);
     if (!root || !candidate || ![candidate.stringByDeletingLastPathComponent isEqual:root]) return NO;
     NSString *name = candidate.lastPathComponent;
-    if ([name isEqual:CSQuickPanelRestoredImageName()]) return YES;
     if (name.length != 75 || ![name hasPrefix:@"backup_"] || ![name hasSuffix:@".png"]) return NO;
     NSString *hex = [name substringWithRange:NSMakeRange(7, 64)];
-    if (![hex hasPrefix:CSQuickPanelImageNamePrefix]) return NO;
+    if (![hex hasPrefix:self.imageNamePrefix]) return [name isEqual:CSQuickPanelRestoredImageName(self.backupImagePathKey)];
     return [hex rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location == NSNotFound;
 }
 
@@ -153,13 +150,14 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
     NSURL *root = self.resourceDirectoryURL;
     if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:error]) return nil;
     int directory = CSQuickPanelOpenImageDirectory(root);
-    if (directory < 0) return CSQuickPanelImageError(error, @"无法访问快捷面板图片目录。");
+    if (directory < 0) return CSQuickPanelImageError(error, @"无法访问图片目录。");
     NSString *random = [[[NSUUID.UUID.UUIDString stringByAppendingString:NSUUID.UUID.UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
-    NSString *hex = [CSQuickPanelImageNamePrefix stringByAppendingString:[random substringToIndex:64 - CSQuickPanelImageNamePrefix.length]];
+    NSString *prefix = self.imageNamePrefix;
+    NSString *hex = [prefix stringByAppendingString:[random substringToIndex:64 - prefix.length]];
     NSString *name = [NSString stringWithFormat:@"backup_%@.png", hex];
     CSBackupResourceMutationScope();
     int descriptor = openat(directory, name.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (descriptor < 0) { close(directory); return CSQuickPanelImageError(error, @"无法创建快捷面板图片文件。"); }
+    if (descriptor < 0) { close(directory); return CSQuickPanelImageError(error, @"无法创建图片文件。"); }
     NSUInteger offset = 0;
     BOOL success = YES;
     while (offset < encoded.length) {
@@ -172,7 +170,7 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
     close(descriptor);
     if (!success) unlinkat(directory, name.fileSystemRepresentation, 0);
     close(directory);
-    return success ? [root URLByAppendingPathComponent:name].path : CSQuickPanelImageError(error, @"图片保存失败，原背景已保留。");
+    return success ? [root URLByAppendingPathComponent:name].path : CSQuickPanelImageError(error, @"图片保存失败，原图片已保留。");
 }
 
 + (NSString *)storeImageAtURL:(NSURL *)url error:(NSError **)error {
@@ -199,7 +197,7 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
 + (BOOL)removeImageAtPath:(NSString *)path error:(NSError **)error {
     if (error) *error = nil;
     if (!path) return YES;
-    if (![self isManagedImagePath:path]) { CSQuickPanelImageError(error, @"图片不属于快捷面板，原文件已保留。"); return NO; }
+    if (![self isManagedImagePath:path]) { CSQuickPanelImageError(error, @"图片不属于当前功能，原文件已保留。"); return NO; }
     CSBackupResourceMutationScope();
     return CSManagedImageRemoveInDirectory(path, self.resourceDirectoryURL, error);
 }

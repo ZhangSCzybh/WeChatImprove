@@ -156,26 +156,33 @@ static CGRect CSPreviewRect(CSTabBarRect rect) {
     self.functionSurface.hidden=p.structure==CSTabBarStructureClassic;
     CGRect functionFrame=CSPreviewRect(layout.actionRect);
     self.functionSurface.frame=functionFrame;
-    self.functionMaterial.frame=self.functionSurface.bounds;
-    CGFloat actionRadius=MIN(CGRectGetWidth(self.functionSurface.bounds),CGRectGetHeight(self.functionSurface.bounds))/2;
-    self.functionSurface.layer.cornerRadius=actionRadius;
-    CGFloat functionBorderWidth=weChatGlass ? 0 : p.functionBorderWidth;
-    UIColor *functionBackgroundColor=weChatGlass ? nil : p.functionBackgroundColor;
-    [self.functionMaterial applyMaterial:CSTabBarMaterialStandard cornerRadius:actionRadius traitCollection:self.traitCollection];
-    self.functionMaterial.hidden=functionBackgroundColor!=nil;
-    self.functionSurface.backgroundColor=functionBackgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor;
     BOOL centered=p.structure==CSTabBarStructureCentered;
+    BOOL crystal=centered && p.centerCrystalEnabled;
+    CGFloat minimumSide=MIN(CGRectGetWidth(self.functionSurface.bounds),CGRectGetHeight(self.functionSurface.bounds));
+    CGFloat actionRadius=minimumSide/2;
+    CGFloat actionIcon=centered ? MIN(42,MAX(22,minimumSide*.56)) : MIN(32,MAX(20,minimumSide*.48));
+    self.functionSurface.layer.cornerRadius=actionRadius;
+    if (crystal) {
+        self.functionSurface.backgroundColor=UIColor.clearColor;
+        self.functionMaterial.hidden=NO;
+        actionIcon=[self.functionMaterial applyCenterCrystalInBounds:self.functionSurface.bounds scale:p.centerButtonScale traitCollection:self.traitCollection];
+    } else {
+        self.functionMaterial.frame=self.functionSurface.bounds;
+        UIColor *functionBackgroundColor=p.functionBackgroundColor;
+        if (weChatGlass && centered && !functionBackgroundColor) functionBackgroundColor=UIColor.clearColor;
+        [self.functionMaterial applyMaterial:CSTabBarMaterialStandard cornerRadius:actionRadius traitCollection:self.traitCollection];
+        self.functionMaterial.hidden=functionBackgroundColor!=nil;
+        self.functionSurface.backgroundColor=functionBackgroundColor ?: UIColor.tertiarySystemGroupedBackgroundColor;
+    }
     BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
-    self.functionSurface.layer.borderWidth=functionBorderWidth;
+    self.functionSurface.layer.borderWidth=crystal ? 0 : p.functionBorderWidth;
     UIColor *functionOutline=p.borderColor ?: [UIColor colorWithWhite:dark ? 1 : 0 alpha:.18];
     self.functionSurface.layer.borderColor=[functionOutline resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     self.functionImage.image=[UIImage systemImageNamed:[CSQuickPanelPreferences symbolNameForActionIdentifier:p.functionAction] ?: @"qrcode.viewfinder"];
     self.functionImage.tintColor=[(p.functionIconColor ?: [UIColor colorWithRed:dark?1:0 green:dark?1:0 blue:dark?1:0 alpha:1]) resolvedColorWithTraitCollection:self.traitCollection];
-    CGFloat minimumSide=MIN(CGRectGetWidth(self.functionSurface.bounds),CGRectGetHeight(self.functionSurface.bounds));
-    CGFloat actionIcon=centered ? MIN(42,MAX(22,minimumSide*.56)) : MIN(32,MAX(20,minimumSide*.48));
     self.functionImage.frame=CGRectMake((CGRectGetWidth(self.functionSurface.bounds)-actionIcon)/2,(CGRectGetHeight(self.functionSurface.bounds)-actionIcon)/2,actionIcon,actionIcon);
     self.functionSurface.layer.shadowColor=UIColor.blackColor.CGColor;
-    self.functionSurface.layer.shadowOpacity=centered ? (dark ? .24 : .16) : 0;
+    self.functionSurface.layer.shadowOpacity=centered && !crystal && !weChatGlass ? (dark ? .24 : .16) : 0;
     self.functionSurface.layer.shadowRadius=8;
     self.functionSurface.layer.shadowOffset=CGSizeMake(0,3);
     self.functionSurface.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:self.functionSurface.bounds cornerRadius:actionRadius].CGPath;

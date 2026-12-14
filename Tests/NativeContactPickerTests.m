@@ -6,6 +6,9 @@ static NSUInteger checks, nativeDoneCalls;
 static NSUInteger groupInitCalls, groupButtonCalls, friendButtonCalls, friendPanelCalls;
 static BOOL wrapPickerBeforeLoad, useBottomToolView;
 static BOOL resetPickerNavigationOnAppear;
+static BOOL useCustomGroupDoneItem;
+static BOOL omitNativeGroupDoneTitle;
+static NSUInteger groupInitialButtonCalls;
 static NSUInteger toolDoneCalls;
 static NSString *account=@"me";
 static void (^duringDismissal)(void);
@@ -23,13 +26,47 @@ static void DetachPresentation(UIViewController *controller) {
 }
 static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FAIL: %s\n",message.UTF8String);exit(1);}}
 @implementation UIView @end
+NSString *const NSForegroundColorAttributeName = @"NSForegroundColor";
+@implementation UIColor
++ (UIColor *)labelColor {
+    static UIColor *color;
+    if (!color) color = [self new];
+    return color;
+}
++ (UIColor *)tertiaryLabelColor {
+    static UIColor *color;
+    if (!color) color = [self new];
+    return color;
+}
++ (UIColor *)whiteColor {
+    static UIColor *color;
+    if (!color) color = [self new];
+    return color;
+}
+@end
 @implementation UIControl @end
-@implementation UIButton @end
-@implementation UIBarButtonItem
+@implementation UIButton {
+    NSMutableDictionary<NSNumber *, UIColor *> *_titleColors;
+}
+- (NSString *)currentTitle { return self.title; }
+- (void)setTitleColor:(UIColor *)color forState:(UIControlState)state {
+    if (!_titleColors) _titleColors = [NSMutableDictionary dictionary];
+    _titleColors[@(state)] = color;
+}
+- (UIColor *)titleColorForState:(UIControlState)state { return _titleColors[@(state)]; }
+@end
+@implementation UIBarButtonItem {
+    NSMutableDictionary<NSNumber *, NSDictionary *> *_titleAttributes;
+}
 - (instancetype)initWithTitle:(NSString *)title style:(UIBarButtonItemStyle)style target:(id)target action:(SEL)action {
-    if ((self = [super init])) { _title = [title copy]; _target = target; _action = action; _enabled = YES; }
+    if ((self = [super init])) { _title = [title copy]; _style = style; _target = target; _action = action; _enabled = YES; }
     return self;
 }
+- (void)setTitleTextAttributes:(NSDictionary *)attributes forState:(UIControlState)state {
+    if (!_titleAttributes) _titleAttributes = [NSMutableDictionary dictionary];
+    _titleAttributes[@(state)] = [attributes copy];
+}
+- (NSDictionary *)titleTextAttributesForState:(UIControlState)state { return _titleAttributes[@(state)]; }
 @end
 @implementation UISearchController @end
 @implementation UINavigationItem @end
@@ -224,6 +261,10 @@ CSGroupRowCategory CSGroupCategoryForContact(id contact){return [[contact m_nsUs
 - (BOOL)onShouldSelectContact:(CContact *)contact;
 - (void)onGroupSelectContactReturn:(CContact *)contact;
 @end
+@interface NativeGroupDoneItem : UIBarButtonItem
+@property(nonatomic,strong) UIButton *m_btn;
+@end
+@implementation NativeGroupDoneItem @end
 @interface GroupSelectContactsViewController : UIViewController
 @property(nonatomic,weak) id<TestGroupPickerDelegate> m_delegate;
 @property(nonatomic,strong) NSMutableDictionary *m_dicMultiSelect;
@@ -234,23 +275,61 @@ CSGroupRowCategory CSGroupCategoryForContact(id contact){return [[contact m_nsUs
 - (void)actionDone;
 - (void)onDone;
 - (void)onCancelBack:(id)sender;
+- (UIBarButtonItem *)createInitRightBarItem;
 - (void)updateRightBarBtn;
 - (BOOL)isSelected:(CContact *)contact;
 - (void)selectContact:(CContact *)contact;
 @end
 @implementation GroupSelectContactsViewController
 - (void)initData {groupInitCalls++;self.m_dicMultiSelect=[NSMutableDictionary dictionary];}
-- (void)viewDidLoad {[self initData];[self updateRightBarBtn];}
+- (void)viewDidLoad {
+    [self initData];
+    if (useCustomGroupDoneItem) self.navigationItem.rightBarButtonItem = [self createInitRightBarItem];
+    else [self updateRightBarBtn];
+}
 - (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; ResetNavigationForNativeAppearance(self); }
 - (void)actionDone {nativeDoneCalls++;}
 - (void)onDone {[self actionDone];}
 - (void)onCancelBack:(id)sender {nativeDoneCalls++;}
+- (UIBarButtonItem *)nativeDoneItemWithWrappedButton:(BOOL)wrapped {
+    if (!self.m_rightBarButtonTitle.length) return nil;
+    NSString *title = self.m_dicMultiSelect.count
+        ? [NSString stringWithFormat:@"%@(%lu)", self.m_rightBarButtonTitle, (unsigned long)self.m_dicMultiSelect.count]
+        : self.m_rightBarButtonTitle;
+    UIBarButtonItem *item = useCustomGroupDoneItem && wrapped ? [NativeGroupDoneItem new] : [UIBarButtonItem new];
+    item.enabled = self.m_dicMultiSelect.count > 0;
+    if (!useCustomGroupDoneItem) {
+        item.target = self;
+        item.action = @selector(onDone);
+        item.title = title;
+        return item;
+    }
+
+    item.style = UIBarButtonItemStyleDone;
+    UIButton *button = [UIButton new];
+    button.title = omitNativeGroupDoneTitle ? nil : title;
+    button.target = self;
+    button.action = @selector(onDone);
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    if (wrapped) {
+        ((NativeGroupDoneItem *)item).m_btn = button;
+        item.customView = [UIView new];
+    } else {
+        item.customView = button;
+    }
+    return item;
+}
+- (UIBarButtonItem *)createInitRightBarItem {
+    groupInitialButtonCalls++;
+    UIBarButtonItem *item = [self nativeDoneItemWithWrappedButton:NO];
+    if ([self.m_rightBarButtonTitle isEqual:@"保存"] && [item.customView isKindOfClass:UIButton.class]) {
+        ((UIButton *)item.customView).title = @"完成";
+    }
+    return item;
+}
 - (void)updateRightBarBtn {
     groupButtonCalls++;
-    if(!self.m_rightBarButtonTitle.length)return;
-    UIBarButtonItem *button=[UIBarButtonItem new];button.target=self;button.action=@selector(onDone);
-    button.title=self.m_dicMultiSelect.count ? [NSString stringWithFormat:@"%@(%lu)",self.m_rightBarButtonTitle,(unsigned long)self.m_dicMultiSelect.count] : self.m_rightBarButtonTitle;
-    button.enabled=self.m_dicMultiSelect.count>0;self.navigationItem.rightBarButtonItem=button;
+    self.navigationItem.rightBarButtonItem = [self nativeDoneItemWithWrappedButton:YES];
 }
 - (BOOL)isSelected:(CContact *)contact {return self.m_dicMultiSelect[contact.m_nsUsrName]!=nil;}
 - (void)selectContact:(CContact *)contact {
@@ -282,6 +361,74 @@ static void TapGroupDone(GroupSelectContactsViewController *picker) {
     UIBarButtonItem *button=picker.navigationItem.rightBarButtonItem;
     Check(button.enabled&&button.target==picker&&[button.target respondsToSelector:button.action],@"native Done button has an enabled action and target");
     ((void(*)(id,SEL))objc_msgSend)(button.target,button.action);
+}
+static void CheckGroupDoneAppearance(GroupSelectContactsViewController *picker, NSString *title, BOOL enabled) {
+    UIBarButtonItem *item = picker.navigationItem.rightBarButtonItem;
+    Check(item && [item.title isEqualToString:title], [NSString stringWithFormat:@"group Done should display %@, got %@", title, item.title]);
+    Check(!item.customView && item.style == UIBarButtonItemStylePlain, @"group Done replaces the low-contrast custom button with a system title item");
+    Check(item.tintColor == UIColor.labelColor &&
+        [item titleTextAttributesForState:UIControlStateNormal][NSForegroundColorAttributeName] == UIColor.labelColor &&
+        [item titleTextAttributesForState:UIControlStateDisabled][NSForegroundColorAttributeName] == UIColor.tertiaryLabelColor,
+        @"group Done applies dynamic system title colors in both states");
+    Check(item.enabled == enabled && item.target == picker && item.action == @selector(onDone),
+        @"group Done retains its authorized state and existing completion route");
+}
+static void TestGroupDoneAppearance(void) {
+    useCustomGroupDoneItem = YES;
+    wrapPickerBeforeLoad = YES;
+    GroupSelectContactsViewController *native = [GroupSelectContactsViewController new];
+    native.m_rightBarButtonTitle = @"完成";
+    [native loadViewIfNeeded];
+    UIButton *nativeButton = (UIButton *)native.navigationItem.rightBarButtonItem.customView;
+    Check([nativeButton isKindOfClass:UIButton.class] && [nativeButton titleColorForState:UIControlStateNormal] == UIColor.whiteColor,
+        @"the fixture models an unmodified native group picker with a white custom title");
+
+    UIViewController *presenter = [UIViewController new];
+    __block NSArray<NSString *> *saved;
+    __block NSUInteger saves = 0;
+    NSUInteger initializations = groupInitialButtonCalls;
+    NSUInteger updates = groupButtonCalls;
+    Check(CSNativeContactPickerPresent(presenter, @"选择生效群聊", YES, @[@"room@chatroom"], nil, ^(NSArray<NSString *> *names) {
+        saved = names;
+        saves++;
+    }, nil), @"the group picking route presents the native selector");
+    GroupSelectContactsViewController *picker = (id)Picker(presenter);
+    Check(groupInitialButtonCalls == initializations + 1 && groupButtonCalls == updates,
+        @"the picker creates its initial button without calling the selection refresh");
+    CheckGroupDoneAppearance(picker, @"完成(1)", YES);
+    [picker selectContact:Contact(@"next@chatroom")];
+    Check(groupButtonCalls == updates + 1, @"selection refresh forwards once even with UIKit appearance wrapping");
+    CheckGroupDoneAppearance(picker, @"完成(2)", YES);
+    omitNativeGroupDoneTitle = YES;
+    [picker selectContact:Contact(@"room@chatroom")];
+    CheckGroupDoneAppearance(picker, @"完成 (1)", YES);
+    omitNativeGroupDoneTitle = NO;
+    [picker selectContact:Contact(@"next@chatroom")];
+    CheckGroupDoneAppearance(picker, @"完成", YES);
+    TapGroupDone(picker);
+    Check(saves == 1 && saved.count == 0 && !presenter.presentedViewController,
+        @"the readable button commits an intentional clear exactly once after dismissal");
+
+    Check(CSNativeContactPickerPresentSingle(presenter, @"选择一个群聊", YES, nil, nil, ^(NSString *name) { saves++; }, nil),
+        @"the single-group selector shares the readable button");
+    picker = (id)Picker(presenter);
+    CheckGroupDoneAppearance(picker, @"完成", NO);
+    [picker selectContact:Contact(@"room@chatroom")];
+    CheckGroupDoneAppearance(picker, @"完成(1)", YES);
+    [picker selectContact:Contact(@"room@chatroom")];
+    CheckGroupDoneAppearance(picker, @"完成", NO);
+    [picker onCancelBack:nil];
+    Check(saves == 1, @"cancelling the single-group selector leaves the existing selection intact");
+    Check(CSNativeContactPickerPresentSingleWithNativeSave(presenter, @"选择群聊", YES, nil, nil, ^(NSString *name) { saves++; }, nil),
+        @"the group selector can request Save on first appearance");
+    picker = (id)Picker(presenter);
+    CheckGroupDoneAppearance(picker, @"保存", NO);
+    [picker selectContact:Contact(@"room@chatroom")];
+    CheckGroupDoneAppearance(picker, @"保存(1)", YES);
+    TapGroupDone(picker);
+    Check(saves == 2, @"the readable Save button commits the group exactly once");
+    useCustomGroupDoneItem = NO;
+    wrapPickerBeforeLoad = NO;
 }
 static UIBarButtonItem *NativeSaveItem(UIViewController *picker, BOOL group) {
     return group ? picker.navigationItem.rightBarButtonItem : ((MultiSelectContactsViewController *)picker).m_panelBtnItem;
@@ -531,6 +678,7 @@ int main(void){@autoreleasepool{
     CSNativeContactPickerPresentSingle(presenter,@"选择一个好友",NO,@"alice",^BOOL{return valid;},saveSingle,&error);friends=(id)Picker(presenter);
     duringDismissal=^{valid=NO;};[friends actionDone];duringDismissal=nil;valid=YES;
     Check(singleSaves==before,@"single target validity is rechecked after dismissal");
+    TestGroupDoneAppearance();
     TestSinglePickerNativeSave();
     Check(nativeDoneCalls==0,@"single target selection never sends a message or creates a group");
     printf("Native contact picker: %lu checks passed\n",(unsigned long)checks);

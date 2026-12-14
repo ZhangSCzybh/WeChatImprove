@@ -8,10 +8,6 @@ static void Check(BOOL condition, NSString *message) {
     checks++;
     if (!condition) { NSLog(@"FAIL: %@", message); exit(1); }
 }
-@implementation UIView (CSMomentsVideoTestLayout)
-- (void)layoutSubviews {}
-@end
-
 @interface WCMediaItem : NSObject @end
 @implementation WCMediaItem @end
 @interface WCContentItem : NSObject

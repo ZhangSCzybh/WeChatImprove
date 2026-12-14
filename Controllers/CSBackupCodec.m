@@ -66,6 +66,13 @@ static BOOL Validate(NSDictionary *s,NSError **error) {
         NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];
         BOOL retired=[CSBackupRegistry isRetiredClientGuardDomain:f[@"domain"] key:f[@"key"]];
         if(!entry&&!retired)return Fail(error,@"备份包含未登记或受保护的配置");
+        if ([entry[@"module"] isEqual:@"calendar_memos"] &&
+            (![[CSBackupRegistry memoAccountForKey:f[@"key"]] isEqual:source[@"account"]] || ![f[@"present"] boolValue]))
+            return Fail(error,@"备忘录内容缺失或与备份所属账号不符");
+        if ([entry[@"module"] isEqual:@"message_statistics"]) {
+            NSString *owner=[CSBackupRegistry statisticsAccountForKey:f[@"key"]];
+            if (owner && ![owner isEqual:source[@"account"]]) return Fail(error,@"消息统计配置与备份所属账号不符");
+        }
         NSString *identity=[NSString stringWithFormat:@"%@/%@",f[@"domain"],f[@"key"]];
         if([seen containsObject:identity])return Fail(error,@"备份中存在重复配置");[seen addObject:identity];
         // Retain these validated historical fields in the sealed payload. Decode

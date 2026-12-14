@@ -1,12 +1,122 @@
 #import <Foundation/Foundation.h>
 #import "CSBackupRegistry.h"
+#import "CSCalendarImagePreferences.h"
 #import "CSUICleanPreferences.h"
 #include <math.h>
 static NSUInteger assertions;
 #define CHECK(condition) do { assertions++; if (!(condition)) { NSLog(@"FAIL line %d: %s", __LINE__, #condition); exit(1); } } while (0)
 static NSDictionary *Entry(NSString *key) { return [CSBackupRegistry entryForDomain:@"standard" key:key]; }
 static BOOL Valid(id value, NSDictionary *entry) { NSError *error=nil; BOOL ok=[CSBackupRegistry validateValue:value entry:entry error:&error]; CHECK(ok || error != nil); return ok; }
+
+static void CheckVideoParseSettings(void) {
+    NSString *key = @"com.wechat.enhance.video_parse.settings";
+    NSDictionary *entry = Entry(key);
+    CHECK([entry[@"module"] isEqual:@"video_parse"] && [entry[@"scope"] isEqual:@"global"] &&
+          [entry[@"type"] isEqual:@"dictionary"] && entry[@"resource"] == nil);
+    CHECK([CSBackupRegistry.moduleTitles[@"video_parse"] isEqual:@"视频解析"]);
+    CHECK([CSBackupRegistry entryForDomain:@"legacy" key:key] == nil);
+    CHECK(Entry([key stringByAppendingString:@".extra"]) == nil);
+
+    NSDictionary *profile = @{@"id": @"custom-1", @"name": @"自定义解析",
+        @"endpoint": @"https://parser.example.com/?mode=video&url=",
+        @"domains": @[@"example.com", @"video.example.net"], @"quality": @"standard"};
+    NSDictionary *settings = @{@"automatic": @YES, @"menu": @NO, @"profiles": @[profile],
+        @"activeID": @"custom-1", @"defaultQuality": @"1080"};
+    CHECK(Valid(settings, entry));
+    NSMutableDictionary *legacy = [settings mutableCopy];
+    legacy[@"defaultQuality"] = @"standard";
+    CHECK(Valid(legacy, entry));
+
+    for (NSDictionary *overrides in @[
+        @{@"automatic": @2},
+        @{@"menu": @"yes"},
+        @{@"profiles": @[profile, profile]},
+        @{@"profiles": @[@42]},
+        @{@"activeID": @"missing"},
+        @{@"defaultQuality": @"unknown"},
+        @{@"pendingJobs": @[]}
+    ]) {
+        NSMutableDictionary *invalid = [settings mutableCopy];
+        [invalid addEntriesFromDictionary:overrides];
+        CHECK(!Valid(invalid, entry));
+    }
+    for (NSDictionary *overrides in @[
+        @{@"endpoint": @"http://parser.example.com/?url="},
+        @{@"endpoint": @"https://user:pass@parser.example.com/?url="},
+        @{@"endpoint": @"https://parser.example.com/#url="},
+        @{@"domains": @[@"https://example.com"]},
+        @{@"domains": @[@42]},
+        @{@"quality": @"unknown"},
+        @{@"unexpected": @"value"}
+    ]) {
+        NSMutableDictionary *invalidProfile = [profile mutableCopy];
+        [invalidProfile addEntriesFromDictionary:overrides];
+        NSMutableDictionary *invalid = [settings mutableCopy];
+        invalid[@"profiles"] = @[invalidProfile];
+        CHECK(!Valid(invalid, entry));
+    }
+}
+
+static void CheckHomeAndStatisticsSettings(void) {
+    NSDictionary *position=Entry(@"com.wechat.enhance.friend_check.progress_position");
+    CHECK([position[@"module"] isEqual:@"friend_check"] && [position[@"scope"] isEqual:@"global"]);
+    CHECK([CSBackupRegistry.moduleTitles[@"friend_check"] isEqual:@"好友检测浮窗"]);
+    CHECK(!Entry(@"com.wechat.enhance.friend_check.state.wxid_test"));
+    CHECK(Valid(@{@"x":@0,@"y":@1},position) && Valid(@{@"x":@0.55,@"y":@0.42},position));
+    for (id invalid in @[@{@"x":@0.5},@{@"x":@1,@"y":@0,@"text":@"no"},@{@"x":@0,@"z":@1},
+                         @{@"x":@(-0.01),@"y":@0},@{@"x":@1,@"y":@1.01},@{@"x":@YES,@"y":@0},
+                         @{@"x":@"0",@"y":@1},@{@"x":@(NAN),@"y":@0},@{@"x":@0,@"y":@(INFINITY)}])
+        CHECK(!Valid(invalid,position));
+    for (NSString *key in @[@"com.wechat.enhance.home.icon_background",@"com.wechat.enhance.home.disclosure_arrow",
+                            @"com.wechat.enhance.message_statistics.enabled"]) {
+        NSDictionary *entry=Entry(key);
+        CHECK([entry[@"module"] isEqual:([key containsString:@".home."] ? @"home_theme" : @"message_statistics")]);
+        CHECK([entry[@"scope"] isEqual:@"global"] && [entry[@"type"] isEqual:@"bool"]);
+        CHECK(Valid(@YES,entry) && Valid(@NO,entry) && !Valid(@2,entry) && !Valid(@"YES",entry));
+        CHECK([CSBackupRegistry statisticsAccountForKey:key]==nil);
+    }
+    CHECK([CSBackupRegistry.moduleTitles[@"message_statistics"] isEqual:@"消息统计"]);
+    NSString *owner=@"wxid_test", *prefix=@"com.wechat.enhance.message_statistics.";
+    NSArray *keys=[CSBackupRegistry statisticsKeysForAccount:owner];
+    CHECK(keys.count==5 && ![CSBackupRegistry statisticsKeysForAccount:@"bad.account"].count);
+    for (NSString *name in @[@"top10_remark",@"ai.enabled",@"ai.prompt",@"ai.connection",@"incoming"]) {
+        NSString *key=[NSString stringWithFormat:@"%@%@.%@",prefix,name,owner];
+        CHECK([keys containsObject:key] && [[CSBackupRegistry statisticsAccountForKey:key] isEqual:owner]);
+        NSDictionary *entry=Entry(key);
+        CHECK([entry[@"module"] isEqual:@"message_statistics"] && ![CSBackupRegistry.entries containsObject:entry]);
+        CHECK([entry[@"scope"] isEqual:([name isEqual:@"incoming"] ? @"relationship" : @"account")]);
+        CHECK(![CSBackupRegistry entryForDomain:@"legacy" key:key]);
+        CHECK(!Entry([key stringByAppendingString:@".extra"]));
+        if ([name isEqual:@"ai.prompt"] || [name isEqual:@"ai.connection"]) {
+            NSUInteger limit=[name isEqual:@"ai.prompt"] ? 4000 : 200;
+            NSString *text=[@"a" stringByPaddingToLength:limit withString:@"b" startingAtIndex:0];
+            CHECK(Valid(text,entry) && !Valid([text stringByAppendingString:@"x"],entry));
+            CHECK(!Valid(@YES,entry) && !Valid(@" ",entry));
+        } else if (![name isEqual:@"incoming"]) {
+            CHECK(Valid(@YES,entry) && Valid(@NO,entry) && !Valid(@2,entry) && !Valid(@"NO",entry));
+        }
+    }
+    for (NSString *suffix in @[@"incoming.",@"ai.prompt.bad/account",@"ai.credential.wxid_test",@"cache.wxid_test"])
+        CHECK(!Entry([prefix stringByAppendingString:suffix]));
+    NSDictionary *incoming=Entry([prefix stringByAppendingString:@"incoming.wxid_test"]);
+    NSString *group=@"room@chatroom";
+    NSDictionary *privateRule=@{@"statistics":@YES,@"analyze":@NO,@"aiMembers":@[]};
+    NSDictionary *groupRule=@{@"statistics":@YES,@"analyze":@YES,@"aiMembers":@[@"member"]};
+    CHECK(Valid(@{group:groupRule,@"peer":privateRule},incoming));
+    CHECK(!Valid(@{owner:privateRule},incoming) && !Valid(@{@"peer":groupRule},incoming));
+    CHECK(!Valid(@{@"bad id":privateRule},incoming) && !Valid(@{group:@{}},incoming));
+    for (NSDictionary *change in @[@{@"statistics":@2},@{@"analyze":@"YES"},@{@"text":@"payload"},
+          @{@"aiMembers":@[]},@{@"aiMembers":@[owner]},@{@"aiMembers":@[group]},@{@"aiMembers":@[@"a",@"a"]},
+          @{@"aiMembers":@[@2]},@{@"aiMembers":@[@"bad id"]},@{@"aiMembers":@"member"}]) {
+        NSMutableDictionary *rule=[groupRule mutableCopy];
+        [rule addEntriesFromDictionary:change];
+        CHECK(!Valid(@{group:rule},incoming));
+    }
+}
+
 int main(void) { @autoreleasepool {
+    CheckHomeAndStatisticsSettings();
+    CheckVideoParseSettings();
     CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"roundAvatar"] != nil);
     CHECK([CSBackupRegistry entryForDomain:@"standard" key:@"roundAvatar"] == nil);
     CHECK([CSBackupRegistry entryForDomain:@"layout" key:@"font.chat_size"] != nil);
@@ -20,6 +130,11 @@ int main(void) { @autoreleasepool {
     NSDictionary *hideContactsSearchBar=Entry(CSHideContactsSearchBarEnabledKey);
     CHECK([hideContactsSearchBar[@"module"] isEqual:@"ui"] && [hideContactsSearchBar[@"scope"] isEqual:@"global"]);
     CHECK(Valid(@YES,hideContactsSearchBar) && Valid(@NO,hideContactsSearchBar) && !Valid(@2,hideContactsSearchBar));
+    NSDictionary *hideDesktopLogin = Entry(CSHideDesktopLoginEnabledKey);
+    CHECK([hideDesktopLogin[@"module"] isEqual:@"ui"] && [hideDesktopLogin[@"scope"] isEqual:@"global"] &&
+          [hideDesktopLogin[@"type"] isEqual:@"bool"] && hideDesktopLogin[@"resource"] == nil);
+    CHECK(Valid(@YES, hideDesktopLogin) && Valid(@NO, hideDesktopLogin) && !Valid(@"YES", hideDesktopLogin) && !Valid(@2, hideDesktopLogin));
+    CHECK([CSBackupRegistry entryForDomain:@"legacy" key:CSHideDesktopLoginEnabledKey] == nil);
     NSDictionary *groupPageTransition=Entry(@"com.wechat.enhance.chat_group.page_transition_enabled");
     CHECK([groupPageTransition[@"module"] isEqual:@"groups"] && [groupPageTransition[@"scope"] isEqual:@"global"] && [groupPageTransition[@"type"] isEqual:@"bool"]);
     CHECK(Valid(@YES,groupPageTransition) && Valid(@NO,groupPageTransition));
@@ -53,6 +168,27 @@ int main(void) { @autoreleasepool {
     CHECK(!Valid(@"YES",momentsLayout) && !Valid(@2,momentsLayout));
     CHECK([CSBackupRegistry entryForDomain:@"legacy" key:@"com.wechat.enhance.moments_layout.enabled"] == nil);
     CHECK(Entry(@"com.wechat.enhance.moments_layout.unknown") == nil);
+    CHECK([CSBackupRegistry.moduleTitles[@"calendar_image"] isEqual:@"日历图片"]);
+    for (NSString *suffix in @[@"image_enabled", @"calendar_enabled", @"above", @"image_path", @"weather_enabled", @"weather_air", @"weather_remind"]) {
+        NSString *key=[@"com.wechat.enhance.calendar_image." stringByAppendingString:suffix];
+        NSDictionary *entry=Entry(key);
+        CHECK([entry[@"module"] isEqual:@"calendar_image"] && [entry[@"scope"] isEqual:@"global"]);
+        CHECK([CSBackupRegistry entryForDomain:@"legacy" key:key]==nil);
+        if ([suffix isEqual:@"image_path"]) {
+            CHECK([entry[@"type"] isEqual:@"string"] && [entry[@"resource"] isEqual:@"file"]);
+            CHECK(Valid(@"/path/to/banner.png",entry) && !Valid(@YES,entry));
+        } else {
+            CHECK([entry[@"type"] isEqual:@"bool"] && !entry[@"resource"]);
+            CHECK(Valid(@YES,entry) && Valid(@NO,entry) && !Valid(@2,entry));
+        }
+    }
+    CHECK(Valid(@0,Entry(CSWeatherStyleKey)) && Valid(@2,Entry(CSWeatherStyleKey)) && !Valid(@3,Entry(CSWeatherStyleKey)));
+    CHECK(Valid(@0,Entry(CSWeatherSourceKey)) && Valid(@1,Entry(CSWeatherSourceKey)) && !Valid(@2,Entry(CSWeatherSourceKey)));
+    CHECK(Valid(@1,Entry(CSWeatherCountKey)) && Valid(@3,Entry(CSWeatherCountKey)) && !Valid(@0,Entry(CSWeatherCountKey)));
+    CHECK(!Valid(@YES,Entry(CSWeatherCountKey)) && !Valid(@1.5,Entry(CSWeatherCountKey)) && !Valid(@4,Entry(CSWeatherCountKey)));
+    CHECK(Valid(@"杭州市临平区",Entry(CSWeatherCityKey)) && !Valid(@"北京\n",Entry(CSWeatherCityKey)));
+    CHECK(!Valid([@"杭" stringByPaddingToLength:65 withString:@"州" startingAtIndex:0],Entry(CSWeatherCityKey)));
+    CHECK(!Entry(@"com.wechat.enhance.calendar_image.weather_token"));
     NSArray *guardIdentifiers=@[@"enabled",@"scoped_queries",@"environment",@"frameworks",@"provision_path",
         @"provision_read",@"receipt",@"crash_block",@"crash_monitor",@"checks",@"images",@"safe_mode",
         @"friend_scope",@"device_checks",@"basic_data",@"cc_data",@"detection_results",
@@ -131,6 +267,10 @@ int main(void) { @autoreleasepool {
     NSDictionary *tabbarSwipe=Entry(@"com.wechat.enhance.tabbar_style.swipe_switch");
     CHECK([tabbarSwipe[@"module"] isEqual:@"tabbar"] && [tabbarSwipe[@"scope"] isEqual:@"global"] && [tabbarSwipe[@"type"] isEqual:@"bool"]);
     CHECK(Valid(@YES,tabbarSwipe) && Valid(@NO,tabbarSwipe) && !Valid(@"YES",tabbarSwipe) && !Valid(@2,tabbarSwipe));
+    NSDictionary *centerCrystal=Entry(@"com.wechat.enhance.tabbar_style.center_crystal_enabled");
+    CHECK([centerCrystal[@"module"] isEqual:@"tabbar"] && [centerCrystal[@"scope"] isEqual:@"global"] &&
+          [centerCrystal[@"type"] isEqual:@"bool"]);
+    CHECK(Valid(@YES,centerCrystal) && Valid(@NO,centerCrystal) && !Valid(@"YES",centerCrystal) && !Valid(@2,centerCrystal));
     for (NSString *component in @[@"red",@"green",@"blue",@"alpha"]) {
         NSString *key=[@"com.wechat.enhance.tabbar_style.selected_icon_color." stringByAppendingString:component];
         NSDictionary *entry=Entry(key);

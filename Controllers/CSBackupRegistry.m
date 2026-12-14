@@ -1,4 +1,6 @@
 #import "CSBackupRegistry.h"
+#import "CSCalendarImagePreferences.h"
+#import "CSCalendarMemoSchema.h"
 #import "CSScheduledTaskStore.h"
 #import "CSGroupChatStore.h"
 #import "CSAutomationStore.h"
@@ -6,6 +8,7 @@
 #import "CSGroupAppearance.h"
 #import "CSInputTextDimensions.h"
 #import "CSUICleanPreferences.h"
+#import "CSVideoParsePreferences.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 
@@ -30,6 +33,54 @@ static BOOL CSStrings(id value) {
 static BOOL CSOnlyKeys(NSDictionary *value, NSArray *keys) {
     for (id key in value) if (![key isKindOfClass:NSString.class] || ![keys containsObject:key]) return NO;
     return YES;
+}
+static NSString *const CSStatisticsPrefix=@"com.wechat.enhance.message_statistics.";
+static NSArray<NSString *> *CSStatisticsFields(void) {
+    return @[@"top10_remark",@"ai.enabled",@"ai.prompt",@"ai.connection",@"incoming"];
+}
+static NSString *CSStatisticsField(NSString *key) {
+    if (![key isKindOfClass:NSString.class] || ![key hasPrefix:CSStatisticsPrefix]) return nil;
+    NSRange separator=[key rangeOfString:@"." options:NSBackwardsSearch];
+    if (separator.location<=CSStatisticsPrefix.length || !CSAccountID([key substringFromIndex:NSMaxRange(separator)])) return nil;
+    NSString *field=[key substringWithRange:NSMakeRange(CSStatisticsPrefix.length,separator.location-CSStatisticsPrefix.length)];
+    return [CSStatisticsFields() containsObject:field] ? field : nil;
+}
+static BOOL CSStatisticsIdentity(id value) {
+    return CSNonemptyString(value) && [value length]<=256 &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location==NSNotFound &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
+}
+static BOOL CSStatisticsIncomingValid(id value, NSString *account) {
+    if (![value isKindOfClass:NSDictionary.class] || [value count]>100000) return NO;
+    for (id conversation in value) {
+        NSDictionary *rule=value[conversation];
+        if (!CSStatisticsIdentity(conversation) || [conversation isEqual:account] ||
+            ![rule isKindOfClass:NSDictionary.class] || !CSOnlyKeys(rule,@[@"statistics",@"analyze",@"aiMembers"]) ||
+            !CSBoolean(rule[@"statistics"]) || !CSBoolean(rule[@"analyze"])) return NO;
+        NSArray *members=rule[@"aiMembers"];
+        BOOL group=[conversation hasSuffix:@"@chatroom"];
+        if (![members isKindOfClass:NSArray.class] || members.count>100000 ||
+            (!group && members.count) || (group && [rule[@"analyze"] boolValue] && !members.count)) return NO;
+        NSMutableSet *seen=[NSMutableSet set];
+        for (id member in members) {
+            if (!CSStatisticsIdentity(member) || [member isEqual:account] || [member hasSuffix:@"@chatroom"] ||
+                [seen containsObject:member]) return NO;
+            [seen addObject:member];
+        }
+    }
+    return YES;
+}
+static BOOL CSVideoParseSettingsValid(id value) {
+    NSDictionary *settings = CSParseDictionary(value);
+    NSDictionary *normalized = CSParseNormalizeSettings(settings, YES);
+    if (!normalized) return NO;
+    if ([settings[@"defaultQuality"] isEqual:@"standard"]) {
+        // Older versions saved this value for the built-in profile.
+        NSMutableDictionary *legacy = [normalized mutableCopy];
+        legacy[@"defaultQuality"] = @"standard";
+        normalized = legacy;
+    }
+    return [settings isEqualToDictionary:normalized];
 }
 static BOOL CSProfile(id value) {
     if (![value isKindOfClass:NSDictionary.class]) return NO;
@@ -64,6 +115,22 @@ static BOOL CSContacts(id value) {
 }
 
 @implementation CSBackupRegistry
++ (NSArray<NSString *> *)statisticsKeysForAccount:(NSString *)account {
+    if (!CSAccountID(account)) return @[];
+    NSMutableArray *keys=[NSMutableArray array];
+    for (NSString *field in CSStatisticsFields())
+        [keys addObject:[NSString stringWithFormat:@"%@%@.%@",CSStatisticsPrefix,field,account]];
+    return [keys copy];
+}
++ (NSString *)memoAccountForKey:(NSString *)key {
+    if (![key isKindOfClass:NSString.class] || ![key hasPrefix:CSCalendarMemoPrefix]) return nil;
+    NSString *owner=[key substringFromIndex:CSCalendarMemoPrefix.length];
+    return CSCalendarMemoOwnerKey(owner) ? owner : nil;
+}
++ (NSString *)statisticsAccountForKey:(NSString *)key {
+    NSString *field=CSStatisticsField(key);
+    return field ? [key substringFromIndex:CSStatisticsPrefix.length+field.length+1] : nil;
+}
 + (BOOL)isRetiredClientGuardDomain:(id)domain key:(id)key {
     if (![domain isKindOfClass:NSString.class] || ![domain isEqual:@"standard"] || ![key isKindOfClass:NSString.class]) return NO;
     static NSSet *keys; static dispatch_once_t once;
@@ -93,9 +160,28 @@ static BOOL CSContacts(id value) {
     dispatch_once(&once, ^{
         // Every row is an exact domain/key identity. Do not replace this with prefix matching.
         NSArray *rows=@[
+            @[@"standard",CSVideoParseSettingsPreferenceKey,@"video_parse",@"dictionary",@"global",@""],
             @[@"standard",@"com.wechat.enhance.home_theme.index",@"home_theme",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.home_theme.custom_rgb",@"home_theme",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.home.icon_background",@"home_theme",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.home.disclosure_arrow",@"home_theme",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.message_statistics.enabled",@"message_statistics",@"bool",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.friend_check.progress_position",@"friend_check",@"dictionary",@"global",@""],
             @[@"standard",@"com.wechat.enhance.moments_layout.enabled",@"moments_layout",@"bool",@"global",@""],
+            @[@"standard",CSCalendarImageEnabledKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarEnabledKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarAboveKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarTopGapKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSCalendarBottomGapKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSCalendarTodayRGBKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSCalendarImagePathKey,@"calendar_image",@"string",@"global",@"file"],
+            @[@"standard",CSWeatherEnabledKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSWeatherStyleKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSWeatherSourceKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSWeatherCityKey,@"calendar_image",@"string",@"global",@""],
+            @[@"standard",CSWeatherCountKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSWeatherAirKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSWeatherRemindKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.ad_purification.enabled",@"ad_purification",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.ad_purification.articles",@"ad_purification",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.ad_purification.subscriptions",@"ad_purification",@"bool",@"global",@""],
@@ -320,6 +406,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_size",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_border_width",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.center_button_scale",@"tabbar",@"number",@"global",@""],
+            @[@"standard",@"com.wechat.enhance.tabbar_style.center_crystal_enabled",@"tabbar",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_background_color.red",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_background_color.green",@"tabbar",@"number",@"global",@""],
             @[@"standard",@"com.wechat.enhance.tabbar_style.function_background_color.blue",@"tabbar",@"number",@"global",@""],
@@ -409,6 +496,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.tweak.hide_channels_enabled",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_chat_time_enabled",@"ui",@"bool",@"global",@""],
             @[@"standard",CSHideContactsSearchBarEnabledKey,@"ui",@"bool",@"global",@""],
+            @[@"standard",CSHideDesktopLoginEnabledKey,@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_channels",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_game",@"ui",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.tweak.hide_discover_listen",@"ui",@"bool",@"global",@""],
@@ -526,7 +614,7 @@ static BOOL CSContacts(id value) {
     return entries;
 }
 + (NSDictionary<NSString *,NSString *> *)moduleTitles {
-    return @{@"home_theme":@"首页调色",@"avatar":@"头像",@"background":@"后台与隐私模糊",@"privacy":@"收藏保护",@"layout":@"布局与字体",@"bubble":@"气泡与连续消息",@"groups":@"会话分组",@"list":@"列表圆角",@"input":@"输入文本",@"message_time":@"消息时间",@"red_envelopes":@"红包设置",@"tabbar":@"底栏样式",@"attachments":@"附件布局",@"updates":@"更新控制",@"entry":@"插件入口",@"ui":@"界面精简",@"navigation":@"聊天导航",@"touch":@"触摸轨迹",@"version":@"版本设置",@"backup":@"备份设置",@"revoke":@"防撤回",@"message_actions":@"消息操作",@"transfers":@"转账设置",@"timeline":@"朋友圈尾巴",@"games":@"游戏设置",@"custom_text":@"界面文字",@"scheduled_tasks":@"定时任务",@"ai_reply":@"AI 自动回复",@"group_chat_tools":@"群聊功能",@"automation":@"自动功能",@"client_guard":@"反检测",@"ad_purification":@"广告净化",@"moments_layout":@"朋友圈布局",@"quick_panel":@"快捷面板"};
+    return @{@"home_theme":@"首页调色",@"avatar":@"头像",@"background":@"后台与隐私模糊",@"privacy":@"收藏保护",@"layout":@"布局与字体",@"bubble":@"气泡与连续消息",@"groups":@"会话分组",@"list":@"列表圆角",@"input":@"输入文本",@"message_time":@"消息时间",@"red_envelopes":@"红包设置",@"tabbar":@"底栏样式",@"attachments":@"附件布局",@"updates":@"更新控制",@"entry":@"插件入口",@"ui":@"界面精简",@"navigation":@"聊天导航",@"touch":@"触摸轨迹",@"version":@"版本设置",@"backup":@"备份设置",@"revoke":@"防撤回",@"message_actions":@"消息操作",@"transfers":@"转账设置",@"timeline":@"朋友圈尾巴",@"games":@"游戏设置",@"custom_text":@"界面文字",@"scheduled_tasks":@"定时任务",@"ai_reply":@"AI 自动回复",@"group_chat_tools":@"群聊功能",@"automation":@"自动功能",@"client_guard":@"反检测",@"ad_purification":@"广告净化",@"moments_layout":@"朋友圈布局",@"calendar_image":@"日历图片",@"calendar_memos":@"日历备忘录",@"quick_panel":@"快捷面板",@"video_parse":@"视频解析",@"message_statistics":@"消息统计",@"friend_check":@"好友检测浮窗"};
 }
 + (NSDictionary *)entryForDomain:(NSString *)domain key:(NSString *)key {
     if (![domain isKindOfClass:NSString.class] || ![key isKindOfClass:NSString.class]) return nil;
@@ -541,6 +629,14 @@ static BOOL CSContacts(id value) {
         return @{@"domain":CSAutomationBackupDomain,@"key":key,@"module":@"automation",@"type":@"dictionary",@"scope":@"account"};
     if ([domain isEqual:@"standard"] && [key hasPrefix:CSSelectionPrefix] && CSAccountID([key substringFromIndex:CSSelectionPrefix.length]))
         return @{@"domain":@"standard",@"key":key,@"module":@"groups",@"type":@"dictionary",@"scope":@"account"};
+    if ([domain isEqual:@"standard"] && [self memoAccountForKey:key])
+        return @{@"domain":domain,@"key":key,@"module":@"calendar_memos",@"type":@"dictionary",@"scope":@"account"};
+    NSString *field=[domain isEqual:@"standard"] ? CSStatisticsField(key) : nil;
+    if (field) {
+        BOOL incoming=[field isEqual:@"incoming"];
+        NSString *type=incoming ? @"dictionary" : ([field isEqual:@"ai.prompt"] || [field isEqual:@"ai.connection"]) ? @"string" : @"bool";
+        return @{@"domain":domain,@"key":key,@"module":@"message_statistics",@"type":type,@"scope":incoming ? @"relationship" : @"account"};
+    }
     return nil;
 }
 + (BOOL)validateValue:(id)value entry:(NSDictionary *)entry error:(NSError **)error {
@@ -553,6 +649,15 @@ static BOOL CSContacts(id value) {
         if ([type isEqual:@"bool"]) valid=CSBoolean(value);
         else if ([type isEqual:@"number"]) {
             valid=CSNumber(value);
+            if (valid && [registered[@"module"] isEqual:@"calendar_image"]) {
+                NSInteger minimum=[key isEqual:CSWeatherCountKey] ? 1 : 0;
+                NSInteger maximum=[key isEqual:CSCalendarTodayRGBKey] ? 0xffffff : CSCalendarMaxGap;
+                if ([key isEqual:CSWeatherStyleKey]) maximum=2;
+                if ([key isEqual:CSWeatherSourceKey]) maximum=1;
+                if ([key isEqual:CSWeatherCountKey]) maximum=3;
+                valid=CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID() &&
+                    [value doubleValue]>=minimum && [value doubleValue]<=maximum && [value doubleValue]==[value integerValue];
+            }
             if (valid && [key isEqual:CSGroupRegionCornerPercentKey]) valid=CSGroupValidRegionCornerPercent(value);
             if (valid && [key isEqual:CSGroupRegionHorizontalInsetKey]) valid=CSGroupValidRegionHorizontalInset(value);
             if (valid && [key isEqual:CSInputTextBaseHeightPreference]) valid=CSInputTextBaseHeight(value)>0;
@@ -585,6 +690,12 @@ static BOOL CSContacts(id value) {
         }
         else if ([type isEqual:@"string"]) {
             valid=[value isKindOfClass:NSString.class] && [value length]<=1048576;
+            if (valid && [key isEqual:CSWeatherCityKey]) valid=CSWeatherValidCity(value);
+            if (valid && [registered[@"module"] isEqual:@"message_statistics"]) {
+                if ([CSStatisticsField(key) isEqual:@"ai.prompt"])
+                    valid=[value length]<=4000 && [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length>0;
+                else valid=CSStatisticsIdentity(value) && [value length]<=200;
+            }
             if (valid && [key isEqual:@"com.wechat.enhance.tabbar_style.function_action"]) valid=[CSQuickActionIdentifiers() containsObject:value];
             if (valid && [key isEqual:@"com.wechat.enhance.quick_panel.background_style"]) valid=[@[@"default",@"color",@"image"] containsObject:value];
             if (valid && ([@[@"com.wechat.enhance.quick_panel.background_color_hex",@"com.wechat.enhance.quick_panel.text_color_hex",@"com.wechat.enhance.quick_panel.icon_color_hex"] containsObject:key])) {
@@ -609,7 +720,20 @@ static BOOL CSContacts(id value) {
                 }
             } else valid=CSStrings(value);
         } else if ([type isEqual:@"dictionary"]) {
-            if ([key isEqual:@"com.wechat.enhance.clown.warmth.targets"]) {
+            if ([registered[@"module"] isEqual:@"calendar_memos"]) {
+                valid=CSCalendarMemoValidState(value,[self memoAccountForKey:key]);
+            } else if ([key isEqual:CSVideoParseSettingsPreferenceKey]) {
+                valid = CSVideoParseSettingsValid(value);
+            } else if ([registered[@"module"] isEqual:@"message_statistics"]) {
+                valid=CSStatisticsIncomingValid(value,[self statisticsAccountForKey:key]);
+            } else if ([key isEqual:@"com.wechat.enhance.friend_check.progress_position"]) {
+                valid=[value isKindOfClass:NSDictionary.class] && [value count]==2;
+                if (valid) for (NSString *axis in @[@"x",@"y"]) {
+                    id coordinate=value[axis];
+                    if (!CSNumber(coordinate) || CFGetTypeID((__bridge CFTypeRef)coordinate)==CFBooleanGetTypeID() ||
+                        [coordinate doubleValue]<0 || [coordinate doubleValue]>1) { valid=NO; break; }
+                }
+            } else if ([key isEqual:@"com.wechat.enhance.clown.warmth.targets"]) {
                 valid = [value isKindOfClass:NSDictionary.class] && [value count] <= 10000;
                 if (valid) for (id account in value) {
                     id profile = value[account];

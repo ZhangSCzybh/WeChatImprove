@@ -17,6 +17,11 @@
 @property(nonatomic, readonly) CGPoint trackingPoint, pressOrigin;
 @property(nonatomic, readonly) CGFloat dragAnchor;
 - (void)cancelInteraction;
+- (CGFloat)itemWidth;
+- (CGPoint)selectionPosition;
+- (void)updateGeometry;
+- (void)updateSelectionPositionAnimated:(BOOL)animated layoutChange:(BOOL)layoutChange;
+- (void)updateMask;
 @end
 
 @interface CSWeChatGlassController : UIViewController
@@ -26,6 +31,8 @@
 
 @interface CSWeChatGlassItem : UIControl
 @property(nonatomic, readonly) UIView *liquidGlassContentView;
+@property(nonatomic, readonly) UIView *itemView;
+@property(nonatomic, readonly) UIView *customContentView;
 @end
 
 @interface CSWeChatGlassState : NSObject
@@ -42,7 +49,14 @@
 - (void)performFunctionAction;
 @end
 
-static char CSWeChatGlassStateKey;
+// A transition copy has no home controller. Keep only the horizontal
+// selection geometry, without making the copy an interactive home bar.
+@interface CSGlassTransitionSelection : NSObject
+@property(nonatomic) CGFloat width, centerX;
+@end
+@implementation CSGlassTransitionSelection @end
+
+static char CSWeChatGlassStateKey, CSGlassTransitionSelectionKey;
 static __weak CSWeChatGlassBar *CSActiveHomeGlassBar;
 
 static BOOL CSUsesClass(id object, NSString *name) {
@@ -145,6 +159,8 @@ static CSTabBarLayout CSCenteredGlassLayout(CSWeChatGlassBar *bar) {
 }
 
 CGFloat CSTabBarWeChatGlassItemWidth(id object, CGFloat nativeWidth) {
+    CSGlassTransitionSelection *selection=objc_getAssociatedObject(object,&CSGlassTransitionSelectionKey);
+    if (selection) return selection.width;
     CSWeChatGlassBar *bar=object;
     CSTabBarLayout layout=CSCenteredGlassLayout(bar);
     if (layout.structure!=CSTabBarStructureCentered) return nativeWidth;
@@ -177,6 +193,8 @@ void CSTabBarWeChatGlassDidUpdateGeometry(id object) {
 }
 
 CGPoint CSTabBarWeChatGlassSelectionPosition(id object, CGPoint nativePosition) {
+    CSGlassTransitionSelection *selection=objc_getAssociatedObject(object,&CSGlassTransitionSelectionKey);
+    if (selection) return CGPointMake(selection.centerX,nativePosition.y);
     CSWeChatGlassBar *bar=object;
     CSTabBarLayout layout=CSCenteredGlassLayout(bar);
     if (layout.structure!=CSTabBarStructureCentered || bar.dragging) return nativePosition;
@@ -213,14 +231,6 @@ NSUInteger CSTabBarWeChatGlassIndexAtPoint(id object, CGPoint point, NSUInteger 
     return point.x<layout.mainRect.x ? (rtl ? 3 : 0) : (rtl ? 0 : 3);
 }
 
-static void CSPositionFunctionIcon(CSWeChatGlassState *state, BOOL centered) {
-    CGRect bounds=state.button.bounds;
-    CGFloat edge=MIN(CGRectGetWidth(bounds),CGRectGetHeight(bounds));
-    CGFloat iconSize=centered ? MIN(42,MAX(22,edge*.56)) : MIN(32,MAX(20,edge*.48));
-    CGRect iconFrame=CGRectMake((CGRectGetWidth(bounds)-iconSize)/2,(CGRectGetHeight(bounds)-iconSize)/2,iconSize,iconSize);
-    if (!CGRectEqualToRect(state.icon.frame,iconFrame)) state.icon.frame=iconFrame;
-}
-
 static void CSUpdateFunctionAppearance(CSWeChatGlassState *state, BOOL centered) {
     CSTabBarPreferences *preferences=CSTabBarPreferences.current;
     UIButton *button=state.button;
@@ -235,15 +245,30 @@ static void CSUpdateFunctionAppearance(CSWeChatGlassState *state, BOOL centered)
         NSString *symbol=[CSQuickPanelPreferences symbolNameForActionIdentifier:state.action] ?: @"qrcode.viewfinder";
         state.icon.image=[[UIImage systemImageNamed:symbol] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
     }
-    BOOL hasEffect=CSTabBarConfigureFunctionGlass(button,!centered);
-    state.material.hidden=centered || hasEffect;
-    if (!state.material.hidden) {
-        CGRect bounds=button.bounds;
-        if (!CGRectEqualToRect(state.material.frame,bounds)) state.material.frame=bounds;
-        CGFloat radius=MIN(CGRectGetWidth(bounds),CGRectGetHeight(bounds))/2;
-        [state.material applyMaterial:CSTabBarMaterialLiquidGlass cornerRadius:radius traitCollection:traits];
+    BOOL crystal=centered && preferences.centerCrystalEnabled;
+    // A custom fill replaces only the separated key's glass, including its fallback.
+    UIColor *background=crystal ? nil : preferences.functionBackgroundColor;
+    BOOL useGlass=!centered && !background;
+    BOOL hasEffect=CSTabBarConfigureFunctionGlass(button,useGlass);
+    CGRect bounds=button.bounds;
+    CGFloat edge=MIN(CGRectGetWidth(bounds),CGRectGetHeight(bounds));
+    CGFloat iconSize=centered ? MIN(42,MAX(22,edge*.56)) : MIN(32,MAX(20,edge*.48));
+    button.backgroundColor=background ?: UIColor.clearColor;
+    button.layer.cornerRadius=edge/2;
+    button.layer.borderWidth=crystal ? 0 : preferences.functionBorderWidth;
+    if (button.layer.borderWidth>0) {
+        UIColor *outline=preferences.borderColor ?: [UIColor colorWithWhite:dark ? 1 : 0 alpha:.18];
+        button.layer.borderColor=[outline resolvedColorWithTraitCollection:traits].CGColor;
     }
-    CSPositionFunctionIcon(state,centered);
+    state.material.hidden=!crystal && (!useGlass || hasEffect);
+    if (crystal) {
+        iconSize=[state.material applyCenterCrystalInBounds:bounds scale:preferences.centerButtonScale traitCollection:traits];
+    } else if (!state.material.hidden) {
+        if (!CGRectEqualToRect(state.material.frame,bounds)) state.material.frame=bounds;
+        [state.material applyMaterial:CSTabBarMaterialLiquidGlass cornerRadius:edge/2 traitCollection:traits];
+    }
+    CGRect iconFrame=CGRectMake(CGRectGetMidX(bounds)-iconSize/2,CGRectGetMidY(bounds)-iconSize/2,iconSize,iconSize);
+    if (!CGRectEqualToRect(state.icon.frame,iconFrame)) state.icon.frame=iconFrame;
 }
 
 static void CSCreateFunctionButton(CSWeChatGlassState *state) {
@@ -325,12 +350,103 @@ UIView *CSTabBarWeChatGlassHitTest(id object, CGPoint point, UIEvent *event, BOO
     return [button hitTest:[(UIView *)object convertPoint:point toView:button] withEvent:event];
 }
 
+static void CSGlassCopyCenteredSelection(CSWeChatGlassBar *bar, CSWeChatGlassBar *snapshot) {
+    if (CSCenteredGlassLayout(bar).structure!=CSTabBarStructureCentered || bar.dragging ||
+        ![bar respondsToSelector:@selector(itemWidth)] || ![bar respondsToSelector:@selector(selectionPosition)] ||
+        ![snapshot respondsToSelector:@selector(updateGeometry)] ||
+        ![snapshot respondsToSelector:@selector(updateSelectionPositionAnimated:layoutChange:)] ||
+        ![snapshot respondsToSelector:@selector(updateMask)]) return;
+    CGFloat width=[bar itemWidth], centerX=[bar selectionPosition].x;
+    if (!isfinite(width) || width<=0 || !isfinite(centerX)) return;
+    CSGlassTransitionSelection *selection=[CSGlassTransitionSelection new];
+    selection.width=width;
+    selection.centerX=centerX;
+    objc_setAssociatedObject(snapshot,&CSGlassTransitionSelectionKey,selection,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // WeChat already laid out an ordinary four-slot lens before returning
+    // its snapshot. Recompute it before the first frame and on later layouts.
+    [UIView performWithoutAnimation:^{
+        [snapshot updateGeometry];
+        [snapshot updateSelectionPositionAnimated:NO layoutChange:NO];
+        [snapshot updateMask];
+    }];
+}
+
+// WeChat rebuilds the transition bar with generic WCTabBarItemViews. Their
+// layout stretches the snapshots of the outer controls to the new slots.
+// Keep the native platter and lens, but carry over the inner views (including
+// badges) at their actual positions in the live bar's coordinate system.
+static void CSGlassCopyTransitionItems(CSWeChatGlassBar *bar, UIView *snapshot) {
+    if (!CSUsesClass(snapshot,@"WCLiquidGlassTabBarView") ||
+        ![snapshot respondsToSelector:@selector(itemViews)] || !CSGlassIsHorizontal(bar) ||
+        !CGRectEqualToRect(bar.bounds,snapshot.bounds)) return;
+    NSArray *sources=bar.itemViews, *targets=((CSWeChatGlassBar *)snapshot).itemViews;
+    if (sources.count!=4 || targets.count!=4) return;
+    NSMutableArray<UIView *> *copies=[NSMutableArray arrayWithCapacity:4];
+    NSMutableArray<UIView *> *originals=[NSMutableArray arrayWithCapacity:4];
+    for (NSUInteger index=0;index<4;index++) {
+        CSWeChatGlassItem *source=sources[index], *target=targets[index];
+        if (![source respondsToSelector:@selector(itemView)] ||
+            ![target respondsToSelector:@selector(customContentView)]) return;
+        UIView *inner=source.itemView, *old=target.customContentView;
+        if (![inner isKindOfClass:UIView.class] || ![inner isDescendantOfView:bar] ||
+            ![old isKindOfClass:UIView.class] || ![old isDescendantOfView:snapshot] ||
+            inner.hidden || inner.alpha<=.01) return;
+        [inner layoutIfNeeded];
+        CGRect frame=[inner convertRect:inner.bounds toView:bar];
+        if (!CSValidRect(frame)) return;
+        UIView *copy=[inner snapshotViewAfterScreenUpdates:YES];
+        if (!copy || copy==inner || copy.superview) return;
+        copy.frame=frame;
+        copy.userInteractionEnabled=NO;
+        copy.accessibilityElementsHidden=YES;
+        [copies addObject:copy];
+        [originals addObject:old];
+    }
+    CSGlassCopyCenteredSelection(bar,(id)snapshot);
+    for (UIView *old in originals) old.hidden=YES;
+    for (UIView *copy in copies) [snapshot addSubview:copy];
+}
+
+static UIView *CSGlassTransitionAction(CSWeChatGlassState *state) {
+    UIButton *button=state.button;
+    CSTabBarPreferences *p=CSTabBarPreferences.current;
+    // Recreate live glass on pop because a bitmap can omit the effect.
+    UIView *copy=nil;
+    if (!state.material.hidden && p.structure==CSTabBarStructureCentered && p.centerCrystalEnabled) {
+        copy=[[UIView alloc] initWithFrame:button.bounds];
+        CSTabBarMaterialView *disc=[CSTabBarMaterialView new];
+        [copy addSubview:disc];
+        [disc applyCenterCrystalInBounds:copy.bounds scale:p.centerButtonScale traitCollection:state.bar.traitCollection];
+    } else if (button.configuration && state.icon.image) {
+        UIButton *glass=[UIButton buttonWithType:UIButtonTypeCustom];
+        glass.frame=button.bounds;
+        if (CSTabBarConfigureFunctionGlass(glass,YES)) copy=glass;
+    } else if (state.material.hidden && state.icon.image) {
+        copy=[[UIView alloc] initWithFrame:button.bounds];
+    }
+    if (!copy) return [button snapshotViewAfterScreenUpdates:NO];
+    copy.backgroundColor=button.backgroundColor;
+    copy.layer.cornerRadius=button.layer.cornerRadius;
+    copy.layer.borderWidth=button.layer.borderWidth;
+    copy.layer.borderColor=button.layer.borderColor;
+    UIImageView *icon=[[UIImageView alloc] initWithFrame:state.icon.frame];
+    icon.image=state.icon.image;
+    icon.contentMode=state.icon.contentMode;
+    [copy addSubview:icon];
+    return copy;
+}
+
 UIView *CSTabBarWeChatGlassSnapshot(id object, UIView *nativeSnapshot) {
-    if (!nativeSnapshot || nativeSnapshot==object ||
-        !CSTabBarWeChatGlassFunctionRect(object,NULL)) return nativeSnapshot;
+    // Navigation can disable hits before asking for its transition copy.
+    // The copy still needs the visible items, even while touches are blocked.
+    if (!nativeSnapshot || nativeSnapshot==object || !CSTabBarIsNativeGlassBar(object) ||
+        !CSTabBarPreferences.current.enabled) return nativeSnapshot;
     CSWeChatGlassState *state=CSGlassState(object,NO);
     UIButton *button=state.button;
-    UIView *action=[button snapshotViewAfterScreenUpdates:NO];
+    if (!button.superview || button.superview!=state.bar.superview || !state.bar.window ||
+        !CSGlassIsHorizontal(state.bar)) return nativeSnapshot;
+    CSGlassCopyTransitionItems(state.bar,nativeSnapshot);
+    UIView *action=CSGlassTransitionAction(state);
     if (!action) return nativeSnapshot;
     CGRect rect=[button convertRect:button.bounds toView:state.bar];
     [nativeSnapshot addSubview:action];

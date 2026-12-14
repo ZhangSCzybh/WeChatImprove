@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 @property (nonatomic, strong) CSSettingItem *swipeSwitchItem;
 @property (nonatomic, strong) CSSettingItem *previewItem, *structureItem, *functionActionItem;
 @property (nonatomic, strong) CSSettingItem *functionGapItem, *functionSizeItem, *centerButtonScaleItem;
+@property (nonatomic, strong) CSSettingItem *centerCrystalItem;
 @property (nonatomic, strong) CSSettingItem *functionBackgroundColorItem, *functionIconColorItem;
 @property (nonatomic, strong) CSSettingItem *functionBorderWidthItem;
 @property (nonatomic, strong) CSSettingItem *resetItem, *descriptionItem;
@@ -36,6 +37,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 @property (nonatomic) BOOL weChatGlassActive;
 @property (nonatomic, copy) NSString *functionAction;
 @property (nonatomic) CGFloat functionGap, functionSize, centerButtonScale;
+@property (nonatomic) BOOL centerCrystalEnabled;
 @property (nonatomic) CGFloat functionBorderWidth;
 
 @property (nonatomic, strong) CSSettingItem *chatIconItem;
@@ -132,6 +134,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
     self.swipeSwitch=p.swipeSwitch;
     self.structure=p.structure; self.functionAction=p.functionAction;
     self.functionGap=p.functionGap; self.functionSize=p.functionSize; self.centerButtonScale=p.centerButtonScale;
+    self.centerCrystalEnabled=p.centerCrystalEnabled;
     self.functionBorderWidth=p.functionBorderWidth;
     self.cornerRadius=p.cornerRadius; self.positionOffset=p.lift; self.scale=p.scale;
     self.contentWidth=p.contentWidth; self.contentHeight=p.contentHeight; self.borderWidth=p.borderWidth;
@@ -758,6 +761,14 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         iconName:[CSQuickPanelPreferences symbolNameForActionIdentifier:self.functionAction]
         iconColor:UIColor.systemOrangeColor detail:[CSQuickPanelPreferences titleForActionIdentifier:self.functionAction]];
     self.functionActionItem.actionBlock=^{ [weakSelf showFunctionActionPicker]; };
+    self.centerCrystalItem=[CSSettingItem switchItemWithTitle:@"极光水晶圆钮"
+        iconName:@"circle.circle.fill" iconColor:UIColor.systemIndigoColor
+        switchValue:self.centerCrystalEnabled valueChangedBlock:^(BOOL isOn) {
+            weakSelf.centerCrystalEnabled=isOn;
+            [weakSelf saveValue:@(isOn) forKey:kTabBarCenterCrystalEnabledKey];
+            [weakSelf rebuildSections];
+            [weakSelf.tableView reloadData];
+        }];
     self.functionBackgroundColorItem=[CSSettingItem itemWithTitle:@"功能键背景颜色"
         iconName:@"circle.fill" iconColor:UIColor.systemOrangeColor detail:nil];
     self.functionBackgroundColorItem.actionBlock=^{ [weakSelf showFunctionColorOptions:YES]; };
@@ -890,9 +901,12 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [CSSettingSection sectionWithHeader:@"底栏结构" items:structureItems]]];
     if (self.structure!=CSTabBarStructureClassic) {
         NSMutableArray *items = [NSMutableArray arrayWithObject:self.functionActionItem];
-        if (!weChatGlass) [items addObject:self.functionBackgroundColorItem];
+        BOOL centered = self.structure==CSTabBarStructureCentered;
+        BOOL showCustomSurface = !(centered && self.centerCrystalEnabled);
+        if (centered) [items addObject:self.centerCrystalItem];
+        if (showCustomSurface) [items addObject:self.functionBackgroundColorItem];
         [items addObject:self.functionIconColorItem];
-        if (!weChatGlass) [items addObject:self.functionBorderWidthItem];
+        if (showCustomSurface) [items addObject:self.functionBorderWidthItem];
         if (self.structure==CSTabBarStructureSeparated) {
             [items addObjectsFromArray:@[self.functionGapItem,self.functionSizeItem]];
         } else {
@@ -1330,7 +1344,8 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         [defaults setBool:NO forKey:kTabBarStyleEnabledKey];
         [defaults setBool:NO forKey:kTabBarHideTextKey];
         [defaults removeObjectForKey:kTabBarSwipeSwitchKey];
-        for (NSString *key in @[kTabBarStructureKey,kTabBarMaterialKey,kTabBarFunctionActionKey,kTabBarFunctionGapKey,kTabBarFunctionSizeKey,kTabBarCenterButtonScaleKey,kTabBarFunctionBorderWidthKey])
+        for (NSString *key in @[kTabBarStructureKey,kTabBarMaterialKey,kTabBarFunctionActionKey,kTabBarFunctionGapKey,
+                kTabBarFunctionSizeKey,kTabBarCenterButtonScaleKey,kTabBarCenterCrystalEnabledKey,kTabBarFunctionBorderWidthKey])
             [defaults removeObjectForKey:key];
         
         [defaults removeObjectForKey:kTabBarIconChatKey];

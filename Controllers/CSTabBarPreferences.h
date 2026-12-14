@@ -37,6 +37,7 @@ static NSString * const kTabBarFunctionGapKey = @"com.wechat.enhance.tabbar_styl
 static NSString * const kTabBarFunctionSizeKey = @"com.wechat.enhance.tabbar_style.function_size";
 static NSString * const kTabBarFunctionBorderWidthKey = @"com.wechat.enhance.tabbar_style.function_border_width";
 static NSString * const kTabBarCenterButtonScaleKey = @"com.wechat.enhance.tabbar_style.center_button_scale";
+static NSString * const kTabBarCenterCrystalEnabledKey = @"com.wechat.enhance.tabbar_style.center_crystal_enabled";
 static NSString * const kTabBarFunctionBackgroundColorKey = @"com.wechat.enhance.tabbar_style.function_background_color";
 static NSString * const kTabBarFunctionBackgroundColorRedKey = @"com.wechat.enhance.tabbar_style.function_background_color.red";
 static NSString * const kTabBarFunctionBackgroundColorGreenKey = @"com.wechat.enhance.tabbar_style.function_background_color.green";
@@ -110,6 +111,7 @@ static NSString * const CSTabBarPreferencesDidChange = @"com.wechat.enhance.tabb
 @property(nonatomic) CSTabBarMaterial material;
 @property(nonatomic, copy) NSString *functionAction;
 @property(nonatomic) CGFloat functionGap, functionSize, centerButtonScale;
+@property(nonatomic) BOOL centerCrystalEnabled;
 // Effective optional override; missing or invalid values preserve legacy custom
 // borders, otherwise use a thin centered outline or no separated outline.
 @property(nonatomic) CGFloat functionBorderWidth;

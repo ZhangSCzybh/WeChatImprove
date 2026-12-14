@@ -10,7 +10,9 @@ typedef void (^CSBackupCompletion)(id _Nullable result,NSError * _Nullable error
 - (void)list:(CSBackupCompletion)completion;
 - (void)load:(NSDictionary *)record completion:(CSBackupCompletion)completion;
 - (void)create:(NSString *)name completion:(CSBackupCompletion)completion;
+- (void)create:(NSString *)name includingMemosForEpoch:(NSUInteger)epoch completion:(CSBackupCompletion)completion;
 - (void)importURL:(NSURL *)url completion:(CSBackupCompletion)completion;
+- (void)encodeSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion;
 - (void)exportSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion;
 - (void)exportOriginal:(NSDictionary *)record completion:(CSBackupCompletion)completion;
 - (void)remove:(NSDictionary *)record completion:(CSBackupCompletion)completion;

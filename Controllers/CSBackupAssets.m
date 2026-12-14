@@ -1,6 +1,7 @@
 #import "CSBackupAssets.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
+#import "CSCalendarImagePreferences.h"
 #import "CSBackupRestoreDiagnostics.h"
 #import <ImageIO/ImageIO.h>
 #import <sys/stat.h>
@@ -81,7 +82,8 @@ static NSString *Materialize(NSString *reference,NSString *name,NSDictionary *as
             NSString *path=[f[@"present"] boolValue]?f[@"value"]:nil;
             // These renderers use their system appearance when an old image no
             // longer exists. Export that effective unset state without changing defaults.
-            BOOL optionalImage=[entry[@"module"] isEqual:@"tabbar"] || [field[@"key"] isEqual:@"com.wechat.enhance.quick_panel.background_image_path"];
+            BOOL optionalImage=[entry[@"module"] isEqual:@"tabbar"] || [field[@"key"] isEqual:CSCalendarImagePathKey] ||
+                [field[@"key"] isEqual:@"com.wechat.enhance.quick_panel.background_image_path"];
             if(optionalImage && (!path.length || RecordMissing(path,field,nil,missing ?: [NSMutableArray array]))) {
                 f[@"present"]=@NO; [f removeObjectForKey:@"value"];
                 [result addObject:f]; continue;

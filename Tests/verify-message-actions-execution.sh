@@ -24,12 +24,14 @@ body=download[download.index('{'):download.rindex('}')+1].replace('%orig;', 'voi
 (out/'VoiceDownloadHookUnderTest.h').write_text('static NSUInteger voiceHookNativeCalls, voiceHookCoordinatorReads;\nstatic CSMessageActionCoordinator *voiceHookCoordinator;\nstatic CSMessageActionCoordinator *TestVoiceCoordinator(void) { voiceHookCoordinatorReads++; return voiceHookCoordinator; }\nstatic void TestNativeVoiceCallback(NSString *chat, unsigned int localID, long long serverID, unsigned int endFlag, unsigned int error) '+body+'\n')
 menu=(root/'Hooks/RepeatHooks.xm').read_text()
 classes=('CommonMessageCellView','TextMessageCellView','ImageMessageCellView','EmoticonMessageCellView','VideoMessageCellView','VoiceMessageCellView','AppEmoticonMessageCellView','AppFileMessageCellView','ShareCardMessageCellView','GameMessageCellView')
-extracted=['static CSMessageActionMenuAdapter *menuHookAdapter;']
+extracted=['static CSMessageActionMenuAdapter *menuHookAdapter;', 'static id CSVideoParseMenuItems(__unused id cell, id items) { return items; }',
+           'static id CSBackupRestoreMenuItems(__unused id cell, id items) { return items; }']
 for cls in classes:
     match=re.search(r'%hook '+cls+r'\n(.*?)%end',menu,re.S)
     body=re.search(r'- \(id\)operationMenuItems \{.*?\}',match.group(1),re.S).group() if match else '- (id)operationMenuItems { return %orig; }'
-    # This suite exercises the existing message actions with the independent display-edit layer inactive.
+    # Existing message actions are tested with the independent display-edit and video parsing layers inactive.
     body=re.sub(r'\[CSClownMenuAdapter itemsByAddingActionsForCell:self items:(\[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig\])\]',r'\1',body)
+    body=body.replace('[CSClownMenuAdapter itemsByAddingActionsForCell:self items:items]', 'items')
     assert 'CSClownMenuAdapter' not in body
     body=body.replace('CSMessageActionMenuAdapter itemsByAddingActionsForCell','menuHookAdapter itemsByAddingActionsForCell').replace('%orig','self.nativeItems')
     if cls in ('EmoticonMessageCellView','AppEmoticonMessageCellView'):
@@ -39,7 +41,7 @@ for cls in classes:
 (out/'RepeatMenuHooksUnderTest.h').write_text('\n'.join(extracted))
 dedup=menu.split('%hook BaseMessageCellView',1)[1].split('%end',1)[0]
 dedup=dedup.replace('[CSMessageActionMenuAdapter itemsBeforeNativeDedupForCell:self items:items]', '[menuHookAdapter itemsBeforeNativeDedupForCell:self items:items]')
-dedup=dedup.replace('return %orig(prepared);', 'self.observedInput=prepared; return prepared;')
+dedup=re.sub(r'return %orig\((.*)\);',r'self.observedInput=\1; return self.observedInput;',dedup)
 assert '%orig' not in dedup
 (out/'MenuDedupHookUnderTest.h').write_text('''
 @interface TestMenuDedupCell : TestCell

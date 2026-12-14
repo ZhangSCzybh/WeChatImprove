@@ -1,0 +1,226 @@
+<div id="wechat-center-key" class="viz-carousel viz-dotted-background" aria-label="居中功能键的六种样式" data-previous-label="上一款" data-next-label="下一款">
+  <section data-variant="水晶圆钮" aria-label="水晶圆钮" data-skin="lens">
+    <div class="ck-scenes">
+      <div class="ck-scene ck-day" aria-label="浅色外观">
+        <nav class="ck-bar" aria-label="微信底栏">
+          <span class="ck-highlight" aria-hidden="true"></span>
+          <button type="button" class="ck-tab" aria-label="微信"><i data-lucide="message-circle" aria-hidden="true"></i></button>
+          <button type="button" class="ck-tab" aria-label="通讯录"><i data-lucide="user-round" aria-hidden="true"></i><i data-lucide="align-left" aria-hidden="true"></i></button>
+          <button type="button" class="ck-action" aria-label="扫一扫">
+            <span class="ck-disc"><span class="ck-glyph"><i data-lucide="scan-line" aria-hidden="true"></i></span></span>
+          </button>
+          <button type="button" class="ck-tab" aria-label="发现"><i data-lucide="compass" aria-hidden="true"></i></button>
+          <button type="button" class="ck-tab" aria-label="我" aria-current="page"><i data-lucide="user-round" aria-hidden="true"></i></button>
+        </nav>
+      </div>
+    </div>
+  </section>
+  <section data-variant="极简分隔线" aria-label="极简分隔线" data-skin="bare" hidden></section>
+  <section data-variant="薄荷方糖" aria-label="薄荷方糖" data-skin="mint" hidden></section>
+  <section data-variant="黑白悬浮" aria-label="黑白悬浮" data-skin="raise" hidden></section>
+  <section data-variant="翡翠胶囊" aria-label="翡翠胶囊" data-skin="jade" hidden></section>
+  <section data-variant="极光细环" aria-label="极光细环" data-skin="prism" hidden></section>
+</div>
+<style>
+#wechat-center-key .ck-scenes {
+  display:grid; gap:12px; width:min(100%,478px); margin:24px auto 16px;
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+#wechat-center-key .ck-scene {
+  container-type:inline-size; position:relative; display:grid; place-items:center;
+  height:138px; border-radius:24px; isolation:isolate;
+  background:light-dark(#ededee,#161617);
+  --ink:light-dark(#161618,#f3f3f5);
+  --glass:light-dark(#f6f6f7,#29292b);
+  --mark:light-dark(#dfdfe0,#474749);
+  --rim:light-dark(#ffffff,#616164);
+  --line:light-dark(#1c233327,#ffffff29);
+  --shine:light-dark(#fff,#ffffff55);
+  --drop:light-dark(#1821341c,#0007);
+  --lift:light-dark(#18213413,#0006);
+  --side:light-dark(#b4b4b6,#69696b);
+  --x:89.37%;
+}
+#wechat-center-key .ck-day { color-scheme:light }
+#wechat-center-key .ck-night { color-scheme:dark }
+#wechat-center-key .ck-bar {
+  display:grid; width:80.2%; height:14.55cqw; position:relative; isolation:isolate;
+  grid-template-columns:21.25% 21.25% 15% 21.25% 21.25%; align-items:center;
+  color:var(--ink); border-radius:999px;
+  background:linear-gradient(180deg,light-dark(#fdfdfd,#343435) 0%,var(--glass) 35%,var(--glass) 74%,light-dark(#f9f9fa,#2d2d30));
+  box-shadow:0 8px 22px -7px var(--drop),0 2px 5px -2px var(--lift),
+             inset 0 1.25px 1px var(--rim),inset 0 -1px 1px light-dark(#ffffffad,#ffffff13);
+}
+#wechat-center-key .ck-bar::before {
+  content:""; position:absolute; inset:-.8px; pointer-events:none; border-radius:inherit;
+  padding:1px; background:linear-gradient(156deg,var(--rim),var(--side) 16%,var(--rim) 41%,var(--line) 74%,var(--rim));
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor; mask-composite:exclude;
+}
+#wechat-center-key .ck-highlight {
+  position:absolute; pointer-events:none; height:86%; width:20.8%; left:var(--x); top:7%;
+  transform:translateX(-50%); border-radius:999px; background:var(--mark);
+  transition:left .32s cubic-bezier(.22,.88,.28,1.08);
+}
+#wechat-center-key .ck-bar button {
+  appearance:none; position:relative; display:flex; align-items:center; justify-content:center;
+  min-width:0; width:100%; min-height:44px; height:100%; margin:0; padding:0;
+  border:0; background:none; color:inherit; box-shadow:none; border-radius:999px;
+  touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+}
+#wechat-center-key .ck-bar .ck-action { justify-self:center; width:max(44px,16cqw); z-index:2 }
+#wechat-center-key .ck-tab[aria-label="通讯录"] { width:calc(100% - 2cqw); justify-self:start; padding-left:2cqw }
+#wechat-center-key .ck-tab[aria-label="发现"] { width:calc(100% - 2cqw); justify-self:end; padding-right:2cqw }
+#wechat-center-key .ck-tab svg {
+  --icon-size:6.12cqw; width:var(--icon-size); height:var(--icon-size); stroke-width:2; color:inherit;
+  transition:transform .15s ease; flex:none;
+}
+#wechat-center-key .ck-tab[aria-label="微信"] svg { transform:scaleX(1.09) }
+#wechat-center-key .ck-tab[aria-label="通讯录"] svg:first-child { --icon-size:5.65cqw; transform:translateX(-.9cqw) }
+#wechat-center-key .ck-tab[aria-label="通讯录"] svg:last-child { position:absolute; --icon-size:2.8cqw; stroke-width:3.4; transform:translate(2.05cqw,-.35cqw) scaleX(-1) }
+#wechat-center-key .ck-tab[aria-current="page"]:not([aria-label="发现"]) svg { fill:currentColor }
+#wechat-center-key .ck-tab[aria-current="page"] svg.lucide-compass { fill:var(--ink) }
+#wechat-center-key .ck-tab[aria-current="page"] svg.lucide-compass path { stroke:var(--mark); fill:var(--mark) }
+#wechat-center-key .ck-tab[aria-label="我"][aria-current="page"] svg path { stroke-width:3.5; stroke-linecap:round }
+#wechat-center-key .ck-disc {
+  display:grid; place-items:center; position:relative; width:10.3cqw; height:10.3cqw;
+  flex:none; border-radius:50%; color:var(--ink); isolation:isolate;
+  transition:transform .23s cubic-bezier(.18,.9,.32,1.35);
+}
+#wechat-center-key .ck-glyph { display:grid; place-items:center; position:relative; z-index:1 }
+#wechat-center-key .ck-glyph svg { --icon-size:var(--glyph,5.5cqw); width:var(--icon-size); height:var(--icon-size); stroke-width:2.2; color:inherit }
+#wechat-center-key .ck-action:active .ck-disc { transform:scale(.91) }
+#wechat-center-key .ck-action.ck-hit .ck-disc { animation:ck-tap .36s ease-out }
+@keyframes ck-tap { 0%{scale:.91} 48%{scale:1.045} 100%{scale:1} }
+
+#wechat-center-key [data-skin="lens"] .ck-disc {
+  background:radial-gradient(ellipse 64% 26% at 50% 1%,var(--shine),transparent),
+    linear-gradient(147deg,light-dark(#fefefe,#56585d),light-dark(#eaedf0,#33353b) 56%,light-dark(#fafbfd,#46474b));
+  box-shadow:0 0 0 .65px light-dark(#828a933b,#ffffff50),0 .55cqw 1.55cqw var(--drop),
+    inset 0 0 0 .35cqw light-dark(#ffffffc2,#ffffff1a),inset 0 .4cqw .6cqw var(--shine),inset 0 -.55cqw .8cqw light-dark(#b9bec854,#11131770);
+}
+#wechat-center-key [data-skin="lens"] .ck-disc::after {
+  position:absolute; content:""; inset:3%; border-radius:50%;
+  border-bottom:.38cqw solid light-dark(#fff,#ffffff56); transform:rotate(-26deg);
+}
+#wechat-center-key [data-skin="bare"] .ck-disc {
+  width:100%; height:78%; border-radius:0; color:var(--ink);
+}
+#wechat-center-key [data-skin="bare"] .ck-disc::before,
+#wechat-center-key [data-skin="bare"] .ck-disc::after {
+  content:""; position:absolute; height:65%; width:1px; background:linear-gradient(transparent,var(--line) 20%,var(--line) 80%,transparent);
+}
+#wechat-center-key [data-skin="bare"] .ck-disc::before { left:19% }
+#wechat-center-key [data-skin="bare"] .ck-disc::after { right:19% }
+#wechat-center-key [data-skin="bare"] .ck-glyph svg { stroke-width:1.8 }
+#wechat-center-key [data-skin="bare"] .ck-glyph svg.lucide-scan-line path:last-child { stroke:light-dark(#059859,#42e394); stroke-width:2.5 }
+
+#wechat-center-key [data-skin="mint"] .ck-disc {
+  width:9.7cqw; height:9.7cqw; border-radius:32%; color:light-dark(#066344,#a7ffdd);
+  background:radial-gradient(ellipse at 12% 0%,light-dark(#f4fff9,#316258),transparent 66%),
+    linear-gradient(130deg,light-dark(#c4f4e0,#224f40),light-dark(#92e7c4,#103d36));
+  box-shadow:0 .48cqw 1.15cqw light-dark(#00644321,#0005),inset 0 0 0 .22cqw light-dark(#45c19163,#58dba86b),
+    inset 0 .45cqw .5cqw light-dark(#ffffffc7,#a0ffdf4d),inset 0 -.3cqw .75cqw #0384641b;
+}
+#wechat-center-key [data-skin="raise"] .ck-disc {
+  width:11.25cqw; height:11.25cqw; top:-3.35cqw;
+  background:linear-gradient(158deg,light-dark(#48494e,#ffffff),light-dark(#101113,#eeeef0) 75%);
+  color:light-dark(#fff,#131416);
+  box-shadow:0 0 0 .45cqw var(--glass),0 1cqw 1.8cqw var(--drop),inset 0 .28cqw .2cqw #fff5,inset 0 -.35cqw .55cqw #0002;
+}
+#wechat-center-key [data-skin="raise"] .ck-disc::after {
+  content:""; width:3.8cqw; height:.62cqw; position:absolute; bottom:-2.33cqw;
+  border-radius:99px; background:var(--line);
+}
+#wechat-center-key [data-skin="jade"] .ck-disc {
+  width:10.75cqw; height:7.85cqw; border-radius:999px; color:#fff;
+  background:radial-gradient(ellipse 60% 70% at 34% 0%,#aaffd858,transparent),
+    linear-gradient(160deg,#0cce78 0%,#03b668 45%,#008855 100%);
+  box-shadow:0 .6cqw 1.4cqw light-dark(#00955539,#0006),inset 0 .3cqw .27cqw #ffffff7d,
+    inset 0 -.35cqw .75cqw #00664248, inset 0 0 0 .2cqw #079b61;
+}
+#wechat-center-key [data-skin="jade"] .ck-glyph svg { stroke-width:2.12 }
+#wechat-center-key [data-skin="prism"] .ck-disc {
+  background:conic-gradient(from 28deg,#87dce7,#929aff,#e7b3f3,#fff0bd,#58e7b6,#9ae2ff,#87dce7);
+  box-shadow:0 0 1.55cqw #7dace937,0 .48cqw .75cqw var(--lift);
+}
+#wechat-center-key [data-skin="prism"] .ck-disc::before {
+  content:""; position:absolute; inset:.48cqw; border-radius:50%;
+  background:linear-gradient(134deg,light-dark(#fff,#34363e),light-dark(#eef0f7,#1b1c25));
+  box-shadow:inset 0 .4cqw .5cqw var(--shine);
+}
+@media (max-width:420px) { #wechat-center-key .ck-scene { height:115px } }
+@media (prefers-reduced-motion:reduce) {
+  #wechat-center-key .ck-highlight, #wechat-center-key .ck-disc { transition:none }
+  #wechat-center-key .ck-action.ck-hit .ck-disc { animation:none }
+}
+</style>
+<script>
+(() => {
+  const root=document.getElementById("wechat-center-key");
+  const variants=Array.from(root.querySelectorAll("[data-skin]"));
+  const original=variants[0].querySelector(".ck-scenes");
+  const day=original.querySelector(".ck-day");
+  const night=day.cloneNode(true);
+  night.classList.replace("ck-day","ck-night");
+  night.setAttribute("aria-label","深色外观");
+  original.append(night);
+  for(const variant of variants.slice(1)) variant.append(original.cloneNode(true));
+  const actions={"扫一扫":"scan-line","二维码":"qr-code","搜索":"search","收藏":"star","快捷面板":"layout-grid"};
+  const settings={action:"扫一扫",size:23};
+  const centers=["10.625%","31.875%","68.125%","89.375%"];
+  function select(index) {
+    for(const scene of root.querySelectorAll(".ck-scene")) {
+      scene.style.setProperty("--x",centers[index]);
+      scene.querySelectorAll(".ck-tab").forEach((tab,i)=>{
+        if(i===index)tab.setAttribute("aria-current","page");
+        else tab.removeAttribute("aria-current");
+      });
+    }
+  }
+  function render() {
+    const symbol=actions[settings.action] || "scan-line";
+    for(const variant of variants) {
+      const size=settings.size+(variant.dataset.skin==="raise" ? 1 : variant.dataset.skin==="jade" ? -2 : 0);
+      variant.style.setProperty("--glyph",(size/430*100)+"cqw");
+      for(const action of variant.querySelectorAll(".ck-action")) {
+        action.setAttribute("aria-label",settings.action);
+        if(action.dataset.symbol===symbol)continue;
+        action.dataset.symbol=symbol;
+        const icon=document.createElement("i");
+        icon.setAttribute("aria-hidden","true");
+        icon.setAttribute("data-lucide",symbol);
+        action.querySelector(".ck-glyph").replaceChildren(icon);
+      }
+    }
+    if(globalThis.lucide)lucide.createIcons({attrs:{width:16,height:16}});
+  }
+  function load(saved) {
+    const index=saved?.privateContent?.tab;
+    select(Number.isInteger(index)&&index>=0&&index<4 ? index : 3);
+  }
+  root.querySelectorAll(".ck-bar").forEach(bar=>{
+    bar.querySelectorAll(".ck-tab").forEach((tab,index)=>tab.addEventListener("click",()=>{
+      select(index);
+      window.openai?.setWidgetState?.({modelContent:null,privateContent:{tab:index}})?.catch(()=>{});
+    }));
+    const action=bar.querySelector(".ck-action");
+    action.addEventListener("click",()=>{
+      action.classList.remove("ck-hit");
+      void action.offsetWidth;
+      action.classList.add("ck-hit");
+    });
+  });
+  load(window.openai?.widgetState);
+  window.addEventListener("openai:set_globals",e=>{
+    const globals=e.detail?.globals;
+    if(globals && "widgetState" in globals)load(globals.widgetState);
+  });
+  render();
+  if(globalThis.Tweak){
+    const tweak=new Tweak({container:root,onChange:render});
+    tweak.addSelect(settings,"action",{label:"功能图标",options:Object.keys(actions)});
+    tweak.addSlider(settings,"size",{label:"图标尺寸",min:19,max:27,step:1,unit:"pt"});
+  }
+})();
+</script>

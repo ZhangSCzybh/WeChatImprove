@@ -3,6 +3,9 @@
 #import "../Controllers/CSMessageStatisticsCommand.h"
 #import "../Controllers/CSMessageStatisticsCoordinator.h"
 #import "../Controllers/CSMessageStatisticsSettings.h"
+#import "../Controllers/CSVideoParseCoordinator.h"
+#import "../Controllers/CSVideoParseCore.h"
+#import "../Controllers/CSVideoParseNativeSend.h"
 #import <objc/runtime.h>
 #import <substrate.h>
 
@@ -50,6 +53,30 @@ static void CSMessageStatisticsInstallComposerHook(void) {
     IMP replacement=imp_implementationWithBlock(^(UIViewController *source,id text,id reply,id partialReply,
                                                    BOOL pasted,BOOL voice,id report) {
         if (CSMessageStatisticsHandleComposerCommand(source,text,reply,partialReply,voice)) return;
+        if (NSThread.isMainThread && !reply && !partialReply && !voice && [text isKindOfClass:NSString.class] &&
+            CSVideoParseAutomaticEnabled()) {
+            NSString *account=[CSMessageCurrentAccount() copy];
+            NSString *conversation=[CSVideoParseConversation(source) copy];
+            if (account.length && conversation.length) {
+                NSUInteger epoch=CSBackupAccountEpoch();
+                NSString *originalText=[text copy];
+                __weak UIViewController *weakSource=source;
+                __block BOOL replayed=NO;
+                if (CSVideoParseConfirmOutgoing(source,originalText,^{
+                    UIViewController *chat=weakSource;
+                    if (replayed || !chat || !NSThread.isMainThread) return;
+                    CSBackupPerformAtAccountEpoch(epoch,^{
+                        if (replayed || CSBackupAccountIsSuspended() || ![account isEqualToString:CSMessageCurrentAccount()] ||
+                            ![conversation isEqualToString:CSVideoParseConversation(chat)]) return;
+                        replayed=YES;
+                        @try {
+                            ((void(*)(id,SEL,id,id,id,BOOL,BOOL,id))original)(chat,selector,originalText,reply,partialReply,pasted,voice,report);
+                        } @catch (__unused NSException *exception) {}
+                    });
+                })) return;
+                if (replayed) return;
+            }
+        }
         ((void(*)(id,SEL,id,id,id,BOOL,BOOL,id))original)(source,selector,text,reply,partialReply,pasted,voice,report);
     });
     MSHookMessageEx(cls,selector,replacement,&original);

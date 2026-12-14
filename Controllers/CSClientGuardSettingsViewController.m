@@ -1,5 +1,6 @@
 #import "CSClientGuardSettingsViewController.h"
 #import "CSClientGuard.h"
+#import "CSSettingsNavigation.h"
 
 // This page owns its subtitle layout. Shared switch rows intentionally discard
 // their detail text, so resource/restart states need a local cell instead.
@@ -92,11 +93,12 @@
         self.extendedLayoutIncludesOpaqueBars=NO;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        self.automaticallyAdjustsScrollViewInsets=NO;
+        self.automaticallyAdjustsScrollViewInsets=CSSettingsUsesGlassNavigation();
 #pragma clang diagnostic pop
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
         self.hidesBottomBarWhenPushed=YES;
         self.title=@"反检测诊断";
+        CSSettingsPrepareGlassNavigation(self);
     }
     return self;
 }
@@ -124,14 +126,17 @@
         [text.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [text.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
     ]];
+    CSSettingsConnectGlassScrollView(self, text);
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reloadSummary]; }
 - (void)reloadSummary {
     CGPoint offset=self.diagnosticText.contentOffset;
     self.diagnosticText.text=CSClientGuardDiagnosticSummary();
     [self.diagnosticText layoutIfNeeded];
-    CGFloat maximum=MAX(0,self.diagnosticText.contentSize.height-CGRectGetHeight(self.diagnosticText.bounds));
-    offset.y=MIN(MAX(0,offset.y),maximum);
+    UIEdgeInsets inset=self.diagnosticText.adjustedContentInset;
+    CGFloat minimum=-inset.top;
+    CGFloat maximum=MAX(minimum,self.diagnosticText.contentSize.height-CGRectGetHeight(self.diagnosticText.bounds)+inset.bottom);
+    offset.y=MIN(MAX(minimum,offset.y),maximum);
     [self.diagnosticText setContentOffset:offset animated:NO];
 }
 - (void)recheck {

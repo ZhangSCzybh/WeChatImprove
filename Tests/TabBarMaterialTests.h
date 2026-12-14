@@ -116,9 +116,42 @@ static void TestSharedMaterialComponent(void) {
         MaterialCheck(view.usingNativeGlass && view.effect);
     }
 }
+static void TestCenterCrystalMaterial(void) {
+    UITraitCollection *traits=[UITraitCollection new];
+    CSTabBarMaterialView *view=[CSTabBarMaterialView new];
+    CGRect target=CGRectMake(0,0,69,62);
+    for (NSNumber *dark in @[@NO,@YES]) {
+        traits.userInterfaceStyle=dark.boolValue ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        for (NSNumber *reduced in @[@NO,@YES]) {
+            CSTestReduceTransparencyEnabled=reduced.boolValue;
+            CGFloat side=[view applyCenterCrystalInBounds:target scale:1 traitCollection:traits];
+            MaterialCheck(equal(side,24) && CGRectEqualToRect(view.frame,CGRectMake(12.5,9,44,44)));
+            MaterialCheck(reduced.boolValue ? MaterialHasVisibleOpaqueFill(view) : view.usingNativeGlass);
+            CAGradientLayer *ring=(id)view.contentView.layer.sublayers.lastObject;
+            MaterialCheck([ring.type isEqual:kCAGradientLayerConic] && !ring.hidden && ring.colors.count>3);
+            MaterialCheck([ring.colors.firstObject isEqual:ring.colors.lastObject]);
+            CAShapeLayer *mask=(id)ring.mask;
+            MaterialCheck(mask.path && mask.lineWidth>=1 && mask.lineWidth<=2);
+            NSUInteger count=view.contentView.layer.sublayers.count;
+            UIVisualEffect *effect=view.effect;
+            [view applyCenterCrystalInBounds:target scale:1 traitCollection:traits];
+            MaterialCheck(view.effect==effect && count==view.contentView.layer.sublayers.count);
+            [view applyMaterial:CSTabBarMaterialStandard cornerRadius:22 traitCollection:traits];
+            MaterialCheck(ring.hidden && [ring.type isEqual:kCAGradientLayerAxial]);
+        }
+    }
+    CSTestReduceTransparencyEnabled=NO;
+    CSTestGlassAvailable=NO;
+    [view applyCenterCrystalInBounds:CGRectMake(0,0,44,44) scale:.75 traitCollection:traits];
+    MaterialCheck(!view.usingNativeGlass && [view.effect isKindOfClass:UIBlurEffect.class]);
+    MaterialCheck(equal(view.bounds.size.width,32) && equal(view.bounds.size.height,32));
+    [view applyMaterial:CSTabBarMaterialLiquidGlass cornerRadius:16 traitCollection:traits];
+    CAGradientLayer *fallback=(id)view.contentView.layer.sublayers.lastObject;
+    MaterialCheck(!fallback.hidden && [fallback.type isEqual:kCAGradientLayerAxial] && fallback.colors.count==4);
+}
 static void TestTabBarMaterials(NSString *suite) {
     NSDictionary *saved=[isolated persistentDomainForName:suite];[isolated setPersistentDomain:@{} forName:suite];
-    TestMaterialPreferences(suite);TestFunctionBorderPreferences(suite);TestSharedMaterialComponent();
+    TestMaterialPreferences(suite);TestFunctionBorderPreferences(suite);TestSharedMaterialComponent();TestCenterCrystalMaterial();
     CSTestGlassAvailable=YES;CSTestGlassCreationMode=0;CSTestReduceTransparencyEnabled=NO;
     [isolated setPersistentDomain:saved forName:suite];RefreshClickPreferences();
     NSLog(@"tabbar legacy material preference/shared material: PASS (%lu checks)",(unsigned long)materialChecks);

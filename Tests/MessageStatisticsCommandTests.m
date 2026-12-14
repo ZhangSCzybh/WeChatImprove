@@ -33,6 +33,30 @@ static NSUInteger lastCustomDays;
 static NSUInteger lastAIDays;
 static NSString *lastConversation;
 static UIViewController *lastSource;
+static NSUInteger accountEpoch=1;
+static NSString *activeAccount=@"account";
+static BOOL suspendedAccount;
+static BOOL automaticVideoEnabled;
+static dispatch_block_t deferredVideoOriginal;
+
+static NSString *CSMessageCurrentAccount(void) { return activeAccount; }
+static NSUInteger CSBackupAccountEpoch(void) { return accountEpoch; }
+static BOOL CSBackupAccountIsSuspended(void) { return suspendedAccount; }
+static BOOL CSVideoParseAutomaticEnabled(void) { return automaticVideoEnabled; }
+static BOOL CSBackupPerformAtAccountEpoch(NSUInteger epoch, dispatch_block_t handoff) {
+    if (epoch!=accountEpoch) return NO;
+    handoff();
+    return YES;
+}
+static NSString *CSVideoParseConversation(UIViewController *chat) {
+    id conversation=((BaseMsgContentViewController *)chat).conversation;
+    return [conversation isKindOfClass:NSString.class] ? conversation : nil;
+}
+static BOOL CSVideoParseConfirmOutgoing(__unused UIViewController *chat, NSString *text, dispatch_block_t sendOriginal) {
+    if (![text hasPrefix:@"https://video.example/"]) return NO;
+    deferredVideoOriginal=[sendOriginal copy];
+    return YES;
+}
 
 static BOOL CSMessageStatisticsIsEnabled(void) {return featureEnabled;}
 static id CSMessageNativeObject(id object, NSString *selector) {
@@ -202,6 +226,29 @@ static void TestComposerHook(void) {
     Send(page,@"/pkc aifx");
     Check(aiCommandCalls==3 && page.nativeSends==8 && [page.lastNativeArguments.firstObject isEqualToString:@"/pkc aifx"],
           @"the v9 prefix follows the normal send route");
+
+    Send(page,@"https://video.example/disabled");
+    Check(page.nativeSends==9 && !deferredVideoOriginal,@"automatic parsing off keeps the existing send route");
+    automaticVideoEnabled=YES;
+    NSMutableString *share=[NSMutableString stringWithString:@"https://video.example/video"];
+    [page AsyncSendMessage:share replyingMsg:nil referPartialInfo:nil isPasted:YES fromVoiceRecord:NO atSendReportSnapshot:report];
+    Check(page.nativeSends==9 && deferredVideoOriginal,@"a recognized share defers native sending while confirmation is pending");
+    [share appendString:@"-changed"];
+    deferredVideoOriginal();
+    deferredVideoOriginal();
+    Check(page.nativeSends==10 && [page.lastNativeArguments isEqualToArray:
+        @[@"https://video.example/video",NSNull.null,NSNull.null,@YES,@NO,report]],
+        @"send-original keeps the captured text and metadata and runs exactly once");
+
+    Send(page,@"https://video.example/chat-change");
+    page.conversation=@"different";
+    deferredVideoOriginal();
+    Check(page.nativeSends==10,@"a delayed original is never sent after changing conversations");
+    Send(page,@"https://video.example/account-change");
+    accountEpoch++;
+    deferredVideoOriginal();
+    Check(page.nativeSends==10,@"a delayed original is never sent across an account boundary");
+    deferredVideoOriginal=nil;
 }
 
 int main(void) {

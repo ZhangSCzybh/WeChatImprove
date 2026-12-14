@@ -17,10 +17,16 @@
 + (BOOL)isLiquidGlassRedesignEnabled;
 @end
 
+@interface WAMainFrameTaskBarView : UIView
+@property(nonatomic,readonly) UIView *fakeNavigationBarRightButton;
+@property(nonatomic,readonly) UIView *fakeNavigationBarRightButtonHost;
+@end
+
 static BOOL CSHomePlusHidden;
 static char CSHomePlusHiddenByPluginKey;
 static char CSHomePlusScrolledKey;
 static NSHashTable<NewMainFrameRightTopMenuBtn *> *CSHomePlusWrappers;
+static NSHashTable<WAMainFrameTaskBarView *> *CSHomePlusPullBars;
 static NSMapTable<NewMainFrameViewController *, NSArray<UIBarButtonItem *> *> *CSHomePlusNativeItems;
 
 static BOOL CSHomePlusIsOwner(id owner) {
@@ -36,11 +42,9 @@ static BOOL CSHomePlusShouldHide(id owner) {
     return CSHomePlusHidden && CSHomePlusIsOwner(owner) && !objc_getAssociatedObject(owner, &CSHomePlusScrolledKey);
 }
 
-static void CSHomePlusUpdateWrapper(NewMainFrameRightTopMenuBtn *wrapper) {
-    if (![wrapper respondsToSelector:@selector(m_addButton)] || ![wrapper respondsToSelector:@selector(delegate)]) return;
-    UIView *button=wrapper.m_addButton;
+static void CSHomePlusSetHidden(UIView *button, BOOL hidden) {
     if (![button isKindOfClass:UIView.class]) return;
-    if (CSHomePlusShouldHide(wrapper.delegate)) {
+    if (hidden) {
         if (!button.hidden) {
             objc_setAssociatedObject(button,&CSHomePlusHiddenByPluginKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             button.hidden=YES;
@@ -49,6 +53,21 @@ static void CSHomePlusUpdateWrapper(NewMainFrameRightTopMenuBtn *wrapper) {
         objc_setAssociatedObject(button,&CSHomePlusHiddenByPluginKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         button.hidden=NO;
     }
+}
+
+static void CSHomePlusUpdateWrapper(NewMainFrameRightTopMenuBtn *wrapper) {
+    if (![wrapper respondsToSelector:@selector(m_addButton)] || ![wrapper respondsToSelector:@selector(delegate)]) return;
+    CSHomePlusSetHidden(wrapper.m_addButton,CSHomePlusShouldHide(wrapper.delegate));
+}
+
+// The pull-down bar has its own add-only button and glass host. It never
+// represents the normal scrolled search/add pair.
+static void CSHomePlusUpdatePullBar(WAMainFrameTaskBarView *bar) {
+    if (![bar respondsToSelector:@selector(fakeNavigationBarRightButton)]) return;
+    [CSHomePlusPullBars addObject:bar];
+    CSHomePlusSetHidden(bar.fakeNavigationBarRightButton,CSHomePlusHidden);
+    if ([bar respondsToSelector:@selector(fakeNavigationBarRightButtonHost)])
+        CSHomePlusSetHidden(bar.fakeNavigationBarRightButtonHost,CSHomePlusHidden);
 }
 
 static void CSHomePlusObserveItems(NSArray<UIBarButtonItem *> *items, id owner) {
@@ -97,6 +116,7 @@ static void CSHomePlusReload(void) {
     BOOL hidden=[NSUserDefaults.standardUserDefaults boolForKey:CSHideHomePlusEnabledKey];
     if (hidden==CSHomePlusHidden) return;
     CSHomePlusHidden=hidden;
+    for (WAMainFrameTaskBarView *bar in CSHomePlusPullBars.allObjects) CSHomePlusUpdatePullBar(bar);
     for (NewMainFrameRightTopMenuBtn *wrapper in CSHomePlusWrappers.allObjects) CSHomePlusUpdateWrapper(wrapper);
     if (!CSHomePlusUsesGlass()) return;
     for (NewMainFrameViewController *owner in CSHomePlusNativeItems.keyEnumerator.allObjects) {
@@ -146,6 +166,19 @@ static void CSHomePlusSettingsChanged(CFNotificationCenterRef center, void *obse
 %end
 %end
 
+%group CSHomePlusPullNavigation
+%hook WAMainFrameTaskBarView
+- (void)initFakeNavigationBarView {
+    %orig;
+    CSHomePlusUpdatePullBar(self);
+}
+- (void)layoutFakeNavigationBarRightButton {
+    %orig;
+    CSHomePlusUpdatePullBar(self);
+}
+%end
+%end
+
 %group CSHomePlusLegacyScroll
 %hook NewMainFrameRightTopMenuBtn
 - (void)setSearchBtnAlpha:(CGFloat)alpha animated:(BOOL)animated completion:(void (^)(void))completion {
@@ -163,6 +196,12 @@ static void CSHomePlusSettingsChanged(CFNotificationCenterRef center, void *obse
         CSHomePlusNativeItems=[NSMapTable weakToStrongObjectsMapTable];
         CSHomePlusReload();
         %init(CSHomePlusNavigation);
+        Class pullBar=NSClassFromString(@"WAMainFrameTaskBarView");
+        if (class_getInstanceMethod(pullBar,@selector(initFakeNavigationBarView)) &&
+            class_getInstanceMethod(pullBar,@selector(layoutFakeNavigationBarRightButton))) {
+            CSHomePlusPullBars=[NSHashTable weakObjectsHashTable];
+            %init(CSHomePlusPullNavigation);
+        }
         if (class_getInstanceMethod(menu, @selector(setSearchBtnAlpha:animated:completion:))) {
             %init(CSHomePlusLegacyScroll);
         }

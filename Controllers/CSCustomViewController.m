@@ -13,6 +13,7 @@
 #import "CSBackgroundBlurSettingsViewController.h"
 #import "CSAdPurificationSettingsViewController.h"
 #import "CSMomentsLayoutSettingsViewController.h"
+#import "CSCalendarImageSettingsViewController.h"
 #import "CSTouchTrailViewController.h"
 #import "CSGameCheatsViewController.h"
 #import "CSFavoriteSettingsViewController.h"
@@ -24,6 +25,7 @@
 #import "CSReleaseNotesViewController.h"
 #import "CSNativeRewardPresenter.h"
 #import "CSNativeSettingsHost.h"
+#import "CSSettingsNavigation.h"
 #import "CSUpdateControlViewController.h"
 #import "CSMessageTimeSettingsViewController.h"
 #import "CSInputTextSettingsViewController.h"
@@ -40,6 +42,7 @@
 #import "CSQuickPanelSettingsViewController.h"
 #import "CSMessageStatisticsViewController.h"
 #import "CSFriendRelationshipViewController.h"
+#import "CSVideoParseSettingsViewController.h"
 #import "CSScheduledTaskSettingsViewController.h"
 #import "CSBackupSettingsViewController.h"
 #import "CSOtherSettingsViewController.h"
@@ -842,6 +845,10 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
                                                          iconName:@"rectangle.grid.2x2.fill"
                                                         iconColor:UIColor.systemPinkColor
                                                            detail:nil];
+    CSSettingItem *calendarImageItem = [CSSettingItem itemWithTitle:@"日历图片"
+                                                         iconName:@"calendar"
+                                                        iconColor:UIColor.systemGreenColor
+                                                           detail:nil];
     
     CSSettingSection *uiSection = [CSSettingSection sectionWithHeader:@"界面定制"
                                                               items:@[navigationTitleItem,
@@ -859,7 +866,8 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
                                                                      messageTimeItem,
                                                                      backgroundBlurItem,
                                                                      adPurificationItem,
-                                                                     momentsLayoutItem]];
+                                                                     momentsLayoutItem,
+                                                                     calendarImageItem]];
     
     // 功能增强组
     CSSettingItem *backgroundRunItem = [CSSettingItem itemWithTitle:@"后台运行" 
@@ -917,6 +925,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     CSSettingItem *quickPanelItem = [CSSettingItem itemWithTitle:@"快捷面板" iconName:@"square.grid.2x2.fill" iconColor:UIColor.systemGreenColor detail:nil];
     CSSettingItem *messageStatisticsItem = [CSSettingItem itemWithTitle:@"消息统计" iconName:@"chart.bar" iconColor:UIColor.systemBlueColor detail:nil];
     CSSettingItem *friendRelationshipItem = [CSSettingItem itemWithTitle:@"好友检测" iconName:@"person.crop.circle.badge.checkmark" iconColor:UIColor.systemGreenColor detail:nil];
+    CSSettingItem *videoParseItem = [CSSettingItem itemWithTitle:@"视频解析" iconName:@"play.rectangle" iconColor:UIColor.systemPurpleColor detail:nil];
     CSSettingSection *enhancementSection = [CSSettingSection sectionWithHeader:@"功能增强" 
                                                                       items:@[backgroundRunItem,
                                                                              gameCheatsItem,
@@ -934,7 +943,8 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
                                                                              automationItem,
                                                                              quickPanelItem,
                                                                              messageStatisticsItem,
-                                                                             friendRelationshipItem]];
+                                                                             friendRelationshipItem,
+                                                                             videoParseItem]];
     
     // 添加插件设置组
     CSSettingItem *entrySettingsItem = [CSSettingItem itemWithTitle:@"入口设置"
@@ -1039,6 +1049,9 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     [self.tableView registerClass:CSSettingsHomeCell.class forCellReuseIdentifier:CSSettingsHomeCell.reuseIdentifier];
     [self.tableView registerClass:CSSettingsHomePaletteCell.class forCellReuseIdentifier:CSSettingsHomePaletteCell.reuseIdentifier];
     [self.view addSubview:self.tableView];
+    UIViewController *host = CSNativeSettingsHostForContent(self);
+    CSSettingsPrepareGlassNavigation(host);
+    CSSettingsConnectGlassScrollView(host, self.tableView);
     self.homeFooter=[UIView new];
     self.emptySearchLabel=[UILabel new];
     self.emptySearchLabel.numberOfLines=0;
@@ -1373,6 +1386,10 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
             CSMomentsLayoutSettingsViewController *momentsVC = [[CSMomentsLayoutSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
             [self.navigationController pushViewController:momentsVC animated:YES];
         }
+        else if ([item.title isEqualToString:@"日历图片"]) {
+            CSCalendarImageSettingsViewController *calendarVC = [[CSCalendarImageSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+            [self.navigationController pushViewController:calendarVC animated:YES];
+        }
         // 处理触摸轨迹点击
         else if ([item.title isEqualToString:@"触摸轨迹"]) {
             CSTouchTrailViewController *touchTrailVC = [[CSTouchTrailViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
@@ -1494,6 +1511,9 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
         }
         else if ([item.title isEqualToString:@"好友检测"]) {
             [self.navigationController pushViewController:[CSFriendRelationshipViewController new] animated:YES];
+        }
+        else if ([item.title isEqualToString:@"视频解析"]) {
+            [self.navigationController pushViewController:[[CSVideoParseSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
         }
         // 处理复读功能点击
         else if ([item.title isEqualToString:@"复读功能"]) {

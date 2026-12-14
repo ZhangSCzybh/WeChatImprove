@@ -1,5 +1,9 @@
 #import "CSBackupEngine.h"
 #import "CSBackupRegistry.h"
+#import "CSVideoParsePreferences.h"
+#import "CSCalendarImagePreferences.h"
+#import "CSCalendarMemoSchema.h"
+#import "CSUICleanPreferences.h"
 #import "CSBackupCodec.h"
 #import "CSBackupAssets.h"
 #import "CSBackupMutation.h"
@@ -33,6 +37,46 @@ static BOOL IsReset(NSDictionary *snapshot) {return [snapshot[@"operation"] isEq
 static NSString *Identity(NSDictionary *f){return [NSString stringWithFormat:@"%@/%@",f[@"domain"],f[@"key"]];}
 static BOOL RetiredGuardField(NSDictionary *field){return [CSBackupRegistry isRetiredClientGuardDomain:field[@"domain"] key:field[@"key"]];}
 static BOOL HasRetiredGuardFields(NSArray *fields){for(NSDictionary *field in fields)if(RetiredGuardField(field))return YES;return NO;}
+static BOOL JournalIncludesKeys(NSDictionary *journal, NSSet *keys) {
+    for (NSString *part in @[@"before", @"after"])
+        for (NSDictionary *field in journal[part])
+            if ([field[@"domain"] isEqual:@"standard"] && [keys containsObject:field[@"key"]]) return YES;
+    return NO;
+}
+// Recreate the field set hashed by earlier prepared transactions. Never omit
+// a key that the transaction itself reads or writes.
+static NSMutableSet *EarlierRegistryExclusions(NSDictionary *journal) {
+    NSMutableSet *excluded=[NSMutableSet set];
+    if (!journal[@"guardRegistryRevision"]) return excluded;
+    NSSet *video=[NSSet setWithObject:CSVideoParseSettingsPreferenceKey];
+    if (!journal[@"videoParseRegistryRevision"] && !JournalIncludesKeys(journal,video)) [excluded unionSet:video];
+    if (!journal[@"appearanceRegistryRevision"]) {
+        NSMutableSet *added=[NSMutableSet setWithArray:@[@"com.wechat.enhance.home.icon_background",
+            @"com.wechat.enhance.home.disclosure_arrow",@"com.wechat.enhance.friend_check.progress_position",
+            @"com.wechat.enhance.message_statistics.enabled"]];
+        [added addObjectsFromArray:[CSBackupRegistry statisticsKeysForAccount:journal[@"account"]]];
+        if (!JournalIncludesKeys(journal,added)) [excluded unionSet:added];
+    }
+    if (!journal[@"calendarImageRegistryRevision"]) {
+        NSSet *added=[NSSet setWithArray:@[CSCalendarImageEnabledKey,CSCalendarEnabledKey,CSCalendarAboveKey,CSCalendarImagePathKey]];
+        if (!JournalIncludesKeys(journal,added)) [excluded unionSet:added];
+    }
+    if (!journal[@"calendarMemoRegistryRevision"]) {
+        NSMutableSet *added=[NSMutableSet setWithArray:@[CSCalendarTopGapKey,CSCalendarBottomGapKey,CSCalendarTodayRGBKey]];
+        NSString *memoKey=CSCalendarMemoOwnerKey(journal[@"account"]);
+        if (memoKey) [added addObject:memoKey];
+        if (!JournalIncludesKeys(journal,added)) [excluded unionSet:added];
+    }
+    if (!journal[@"weatherRegistryRevision"]) {
+        NSSet *added=[NSSet setWithArray:@[CSWeatherEnabledKey, CSWeatherStyleKey, CSWeatherSourceKey, CSWeatherCityKey,
+                                         CSWeatherCountKey, CSWeatherAirKey, CSWeatherRemindKey]];
+        if (!JournalIncludesKeys(journal,added)) [excluded unionSet:added];
+    }
+    NSSet *desktopLogin = [NSSet setWithObject:CSHideDesktopLoginEnabledKey];
+    if (!journal[@"desktopLoginRegistryRevision"] && !JournalIncludesKeys(journal, desktopLogin))
+        [excluded unionSet:desktopLogin];
+    return excluded;
+}
 static NSString *StartupSession(void){static NSString *identifier;static dispatch_once_t once;dispatch_once(&once,^{identifier=NSUUID.UUID.UUIDString;});return identifier;}
 @interface CSBackupEngine ()
 @property(nonatomic) NSDictionary<NSString *,NSUserDefaults *> *defaults;
@@ -94,15 +138,16 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     return [self runRestoreStage:@"cancel" category:CSBackupRestoreState details:@{}
         work:^id(NSError **failure){return [self cancelPendingContent:failure]?@YES:nil;} error:error]!=nil;
 }
-- (NSArray *)preferenceFields:(NSError **)error {
+- (NSArray *)preferenceFieldsForAccount:(NSString *)account excluding:(NSSet *)excluded error:(NSError **)error {
     __block NSArray *fields=nil;__block NSError *readError=nil;
-    if(!self.readPreferencesOnMain||NSThread.isMainThread)fields=[self readRawFields:&readError];
-    else dispatch_sync(dispatch_get_main_queue(),^{fields=[self readRawFields:&readError];});
+    void (^read)(void)=^{fields=[self readRawFieldsForAccount:account excluding:excluded error:&readError];};
+    if(!self.readPreferencesOnMain||NSThread.isMainThread)read();
+    else dispatch_sync(dispatch_get_main_queue(),read);
     if(!fields&&error)*error=readError;return fields;
 }
-- (NSArray *)rawFields:(NSError **)error {
-    NSArray *fields=[self preferenceFields:error];if(!fields)return nil;
-    NSMutableArray *result=[fields mutableCopy];NSString *account=self.context()[@"account"];
+- (NSArray *)rawFieldsForAccount:(NSString *)account excluding:(NSSet *)excluded error:(NSError **)error {
+    NSArray *fields=[self preferenceFieldsForAccount:account excluding:excluded error:error];if(!fields)return nil;
+    NSMutableArray *result=[fields mutableCopy];
     if(account.length){NSDictionary *scheduled=[self scheduledFieldForAccount:account error:error];if(!scheduled)return nil;if([scheduled[@"present"] boolValue])[result addObject:scheduled];NSDictionary *ai=[self aiFieldForAccount:account error:error];if(!ai)return nil;if([ai[@"present"] boolValue])[result addObject:ai];NSDictionary *groups=[self groupChatFieldForAccount:account error:error];if(!groups)return nil;if([groups[@"present"] boolValue])[result addObject:groups];NSDictionary *automation=[self automationFieldForAccount:account error:error];if(!automation)return nil;if([automation[@"present"] boolValue])[result addObject:automation];}
     [result sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [Identity(a) compare:Identity(b)];}];return result;
 }
@@ -131,29 +176,42 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     // Only the portable configuration file is read; the owned-action ledger stays local.
     NSMutableDictionary *field=[@{@"domain":CSAutomationBackupDomain,@"key":account,@"present":state?@YES:@NO} mutableCopy];if(state)field[@"value"]=state;return field;
 }
-- (NSArray *)readRawFields:(NSError **)error {
+- (NSArray *)readRawFieldsForAccount:(NSString *)owner excluding:(NSSet *)excluded error:(NSError **)error {
     NSMutableDictionary *values=[NSMutableDictionary dictionary];
     for(NSString *alias in self.domains)values[alias]=[self.defaults[alias] persistentDomainForName:self.domains[alias]]?:@{};
     NSMutableArray *entries=[CSBackupRegistry.entries mutableCopy];NSMutableSet *keys=[NSMutableSet setWithArray:[values[@"standard"] allKeys]];
     id profiles=values[@"standard"][Profiles];if([profiles isKindOfClass:NSDictionary.class])for(NSString *account in profiles)[keys addObject:[Selection stringByAppendingString:account]];
     for(NSString *key in keys)if([key hasPrefix:Selection]){NSDictionary *entry=[CSBackupRegistry entryForDomain:@"standard" key:key];if(entry)[entries addObject:entry];}
+    NSString *memoKey=CSCalendarMemoOwnerKey(owner);
+    if (memoKey && values[@"standard"][memoKey] && ![excluded containsObject:CSCalendarMemoPrefix])
+        [entries addObject:[CSBackupRegistry entryForDomain:@"standard" key:memoKey]];
+    // Capture the current account only, including absent values for selective reset.
+    for (NSString *key in [CSBackupRegistry statisticsKeysForAccount:owner])
+        [entries addObject:[CSBackupRegistry entryForDomain:@"standard" key:key]];
     NSMutableArray *fields=[NSMutableArray array];
-    for(NSDictionary *entry in entries){NSString *domain=entry[@"domain"],*key=entry[@"key"];id value=values[domain][key];
+    for(NSDictionary *entry in entries){
+        if([excluded containsObject:entry[@"key"]] && [entry[@"domain"] isEqual:@"standard"])continue;
+        NSString *domain=entry[@"domain"],*key=entry[@"key"];id value=values[domain][key];
         if(value&&![CSBackupRegistry validateValue:value entry:entry error:error])return nil;
         NSMutableDictionary *field=[@{@"domain":domain,@"key":key,@"present":(value?@YES:@NO)} mutableCopy];if(value)field[@"value"]=value;[fields addObject:field];}
     [fields sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [Identity(a) compare:Identity(b)];}];return fields;
 }
 - (NSDictionary *)capture:(NSString *)name kind:(NSString *)kind error:(NSError **)error {
-    return [self capture:name kind:kind allowingMissingAssets:NO error:error];
+    // Only explicit opt-in may publish memo text to an unencrypted file.
+    return [self capture:name kind:kind allowingMissingAssets:NO excluding:[NSSet setWithObject:CSCalendarMemoPrefix] error:error];
 }
 - (NSDictionary *)capture:(NSString *)name kind:(NSString *)kind allowingMissingAssets:(BOOL)allowMissing error:(NSError **)error {
+    return [self capture:name kind:kind allowingMissingAssets:allowMissing excluding:nil error:error];
+}
+- (NSDictionary *)capture:(NSString *)name kind:(NSString *)kind allowingMissingAssets:(BOOL)allowMissing
+    excluding:(NSSet *)excluded error:(NSError **)error {
     // Retry instead of publishing a snapshot spanning an observed configuration/image change.
     for(NSUInteger attempt=0;attempt<3;attempt++) {
         uint64_t generation=CSBackupResourceRevision();if(CSBackupResourceWriteInProgress())continue;
-        NSDictionary *context=self.context();NSArray *raw=[self rawFields:error];if(!raw)return nil;
+        NSDictionary *context=self.context();NSArray *raw=[self rawFieldsForAccount:context[@"account"] excluding:excluded error:error];if(!raw)return nil;
         NSMutableArray *missing=allowMissing?[NSMutableArray array]:nil;
         NSMutableDictionary *assets=[NSMutableDictionary dictionary];NSArray *fields=[CSBackupAssets captureFields:raw root:self.resourceRoot assets:assets missing:missing error:error];if(!fields)return nil;
-        NSArray *again=[self rawFields:error];if(!again)return nil;NSMutableDictionary *secondAssets=[NSMutableDictionary dictionary];
+        NSArray *again=[self rawFieldsForAccount:context[@"account"] excluding:excluded error:error];if(!again)return nil;NSMutableDictionary *secondAssets=[NSMutableDictionary dictionary];
         NSMutableArray *secondMissing=allowMissing?[NSMutableArray array]:nil;
         NSArray *second=[CSBackupAssets captureFields:again root:self.resourceRoot assets:secondAssets missing:secondMissing error:error];if(!second)return nil;
         if(CSBackupResourceWriteInProgress()||generation!=CSBackupResourceRevision()||![context isEqual:self.context()]||![fields isEqual:second]||![assets isEqual:secondAssets]||![raw isEqual:again]||(allowMissing&&![missing isEqual:secondMissing]))continue;
@@ -185,7 +243,24 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     EngineFail(error,@"配置或图片正在变化，未保存混合快照，请停止编辑后重试");return nil;
 }
 - (NSDictionary *)save:(NSString *)name error:(NSError **)error {
-    NSDictionary *snapshot=[self capture:name kind:@"manual" error:error];if(!snapshot)return nil;
+    return [self save:name includingMemos:NO error:error];
+}
+- (NSDictionary *)save:(NSString *)name includingMemos:(BOOL)include error:(NSError **)error {
+    return [self save:name includingMemos:include expectedEpoch:nil error:error];
+}
+- (NSDictionary *)save:(NSString *)name includingMemos:(BOOL)include expectedEpoch:(NSNumber *)epoch error:(NSError **)error {
+    NSDictionary *owner=include ? self.context() : nil;
+    if (include && epoch && ![owner[@"epoch"] isEqual:epoch]) {
+        EngineFail(error,@"微信账号已变化，请重新确认备份范围。"); return nil;
+    }
+    if (include && !CSCalendarMemoOwnerKey(owner[@"account"])) { EngineFail(error,@"请先登录需要备份的微信账号"); return nil; }
+    NSDictionary *snapshot=include ? [self capture:name kind:@"manual" allowingMissingAssets:NO error:error] :
+        [self capture:name kind:@"manual" error:error];
+    if (!snapshot) return nil;
+    if (include && (![owner isEqual:self.context()] || ![owner[@"account"] isEqual:snapshot[@"source"][@"account"]] ||
+        (owner[@"epoch"] && ![owner[@"epoch"] isEqual:snapshot[@"source"][@"epoch"]]))) {
+        EngineFail(error,@"备份期间微信账号已变化，请重新选择备份范围"); return nil;
+    }
     return [self.store publish:snapshot error:error]?snapshot:nil;
 }
 - (NSDictionary *)previewContent:(NSDictionary *)snapshot modules:(NSSet *)modules accounts:(NSSet *)accounts error:(NSError **)error {
@@ -211,12 +286,33 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
         [warnings addObject:[NSString stringWithFormat:@"备份来自插件 %@；已校验 v2 资源引用，图片会按当前资源目录重新生成路径。",source[@"pluginVersion"]?:@"未知版本"]];
     BOOL relationships=[source[@"installationID"] isEqual:context[@"installationID"]]&&[context[@"account"] length]&&[source[@"account"] isEqual:context[@"account"]];
     NSMutableArray *retiredKeys=[NSMutableArray array];
+    BOOL useWeather=[byID[[@"standard/" stringByAppendingString:CSWeatherEnabledKey]][@"value"] boolValue];
+    for (NSDictionary *field in snapshot[@"fields"]) {
+        if ([field[@"key"] isEqual:CSWeatherEnabledKey]) { useWeather=[field[@"value"] boolValue]; break; }
+    }
     for(NSDictionary *field in snapshot[@"fields"]) {
         if(RetiredGuardField(field)){[retiredKeys addObject:field[@"key"]];continue;}
         NSDictionary *entry=[CSBackupRegistry entryForDomain:field[@"domain"] key:field[@"key"]];if(![modules containsObject:entry[@"module"]])continue;
+        if ([entry[@"module"] isEqual:@"calendar_memos"]) {
+            NSString *owner=[CSBackupRegistry memoAccountForKey:field[@"key"]];
+            if (reset || ![accounts containsObject:owner] || ![owner isEqual:context[@"account"]] || ![owner isEqual:source[@"account"]]) {
+                [warnings addObject:@"已跳过未选中或非当前账号的日历备忘录。"];
+                continue;
+            }
+        }
+        if ([entry[@"module"] isEqual:@"message_statistics"]) {
+            NSString *owner=[CSBackupRegistry statisticsAccountForKey:field[@"key"]];
+            if (owner && (![accounts containsObject:owner] || ![owner isEqual:context[@"account"]])) {
+                [warnings addObject:@"已跳过未选中或非当前账号的消息统计偏好及会话授权。"];
+                continue;
+            }
+        }
         if([entry[@"scope"] isEqual:@"relationship"]&&!relationships){[warnings addObject:@"已跳过联系人/群关系配置：仅允许同一本机来源及同一当前账号恢复。"];continue;}
         NSMutableDictionary *f=[field mutableCopy];NSString *key=f[@"key"];
-        if([f[@"domain"] isEqual:CSScheduledTaskBackupDomain]) {
+        if ([key isEqual:CSCalendarEnabledKey] && useWeather && [f[@"value"] boolValue]) {
+            f[@"value"]=@NO;
+            [warnings addObject:@"日历与天气事项不能同时显示，恢复后将保留天气事项。"];
+        } else if([f[@"domain"] isEqual:CSScheduledTaskBackupDomain]) {
             if(![accounts containsObject:key]||![key isEqual:context[@"account"]]||![key isEqual:source[@"account"]]){
                 [warnings addObject:@"已跳过其他账号的定时任务：请登录备份原账号后选择恢复。"];continue;
             }
@@ -260,7 +356,15 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     return @{@"snapshot":snapshot,@"fields":desired,@"writes":writes,@"changes":changes,@"warnings":[NSOrderedSet orderedSetWithArray:warnings].array,@"revision":Revision(current,HasRuntimeFields(desired)),@"context":context,@"modules":modules.allObjects,@"accounts":accounts.allObjects};
 }
 - (NSArray *)beforeFields:(NSArray *)fields error:(NSError **)error {
-    NSArray *raw=[self preferenceFields:error];if(!raw)return nil;NSMutableDictionary *byID=[NSMutableDictionary dictionary];for(NSDictionary *f in raw)byID[Identity(f)]=f;
+    // Verification and rollback must use the original owner's preference keys
+    // even if the live WeChat account changed during the transaction.
+    NSString *owner=@"";
+    for (NSDictionary *field in fields) {
+        if (![field[@"domain"] isEqual:@"standard"]) continue;
+        NSString *account=[CSBackupRegistry statisticsAccountForKey:field[@"key"]] ?: [CSBackupRegistry memoAccountForKey:field[@"key"]];
+        if (account) { owner=account; break; }
+    }
+    NSArray *raw=[self preferenceFieldsForAccount:owner excluding:nil error:error];if(!raw)return nil;NSMutableDictionary *byID=[NSMutableDictionary dictionary];for(NSDictionary *f in raw)byID[Identity(f)]=f;
     NSMutableArray *result=[NSMutableArray array];for(NSDictionary *f in fields){
         if(RetiredGuardField(f))continue;
         // Rollback may run after an account change; verify the journal's original file.
@@ -288,19 +392,34 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     if(![rebuilt[@"fields"] isEqual:preview[@"fields"]]||![rebuilt[@"writes"] isEqual:preview[@"writes"]]||![rebuilt[@"revision"] isEqual:preview[@"revision"]])return EngineFail(error,@"恢复计划已变化，请重新预览");
     // Only transaction before-images are persisted; no backup file is published here.
     NSArray *before=[self beforeFields:preview[@"fields"] error:error];NSDictionary *beforeWrites=[self beforeWrites:preview[@"writes"] error:error];if(!before||!beforeWrites)return NO;
-    NSDictionary *journal=@{@"operation":reset?@"reset":@"restore",@"version":@1,@"guardRegistryRevision":@1,@"transactionID":NSUUID.UUID.UUIDString,@"state":@"prepared",@"sourceID":preview[@"snapshot"][@"id"],@"account":preview[@"context"][@"account"],@"installationID":preview[@"context"][@"installationID"],@"revision":preview[@"revision"],@"before":before,@"after":preview[@"fields"],@"beforeWrites":beforeWrites,@"afterWrites":preview[@"writes"]};
+    NSDictionary *journal=@{@"operation":reset?@"reset":@"restore",@"version":@1,@"guardRegistryRevision":@1,@"videoParseRegistryRevision":@1,
+        @"appearanceRegistryRevision":@1,@"calendarImageRegistryRevision":@1,@"calendarMemoRegistryRevision":@1,@"weatherRegistryRevision":@1,
+        @"desktopLoginRegistryRevision":@1,@"transactionID":NSUUID.UUID.UUIDString,@"state":@"prepared",@"sourceID":preview[@"snapshot"][@"id"],@"account":preview[@"context"][@"account"],@"installationID":preview[@"context"][@"installationID"],@"revision":preview[@"revision"],@"before":before,@"after":preview[@"fields"],@"beforeWrites":beforeWrites,@"afterWrites":preview[@"writes"]};
     if(![self validJournal:journal error:error])return NO;
     BOOL ok=[self.store writeJournal:journal error:error];if(ok)CSBackupCheckpoint(self, @"prepared");return ok;
 }
 - (BOOL)validJournal:(NSDictionary *)journal error:(NSError **)error {
     if(![journal[@"version"] isEqual:@1]||![@[@"prepared",@"applying",@"rollingBack",@"rolledBack",@"committed"] containsObject:journal[@"state"]])return EngineFail(error,@"恢复日志版本或状态无效");
     if(journal[@"guardRegistryRevision"]&&![journal[@"guardRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志反检测登记版本无效");
+    if(journal[@"videoParseRegistryRevision"]&&![journal[@"videoParseRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志视频解析登记版本无效");
+    if(journal[@"appearanceRegistryRevision"]&&![journal[@"appearanceRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志首页及消息统计登记版本无效");
+    if(journal[@"weatherRegistryRevision"]&&![journal[@"weatherRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志天气事项登记版本无效");
+    if(journal[@"calendarMemoRegistryRevision"]&&![journal[@"calendarMemoRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志备忘录登记版本无效");
+    if(journal[@"calendarImageRegistryRevision"]&&![journal[@"calendarImageRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志日历图片登记版本无效");
+    if(journal[@"desktopLoginRegistryRevision"]&&![journal[@"desktopLoginRegistryRevision"] isEqual:@1])return EngineFail(error,@"恢复日志电脑微信登录登记版本无效");
     id attempt=journal[@"startupAttempt"];
     if(attempt&&(![attempt isKindOfClass:NSDictionary.class]||![attempt[@"sessionID"] isKindOfClass:NSString.class]||![[NSUUID alloc]initWithUUIDString:attempt[@"sessionID"]]||![attempt[@"startedAt"] isKindOfClass:NSDate.class]))return EngineFail(error,@"恢复启动记录无效，原事务已保留");
     for(NSString *key in @[@"startupFailure",@"resolutionReason"])if(journal[key]&&(![journal[key] isKindOfClass:NSString.class]||[journal[key] length]>2048))return EngineFail(error,@"恢复失败说明无效");
     if(journal[@"resolution"]&&(![journal[@"resolution"] isEqual:@"cancelledBeforeApply"]||![journal[@"state"] isEqual:@"rolledBack"]))return EngineFail(error,@"恢复撤销状态无效");
     for(NSString *part in @[@"before",@"after"]){NSArray *fields=journal[part];if(![fields isKindOfClass:NSArray.class]||fields.count>4096)return EngineFail(error,@"恢复日志配置列表无效");
         NSMutableSet *seen=[NSMutableSet set];for(NSDictionary *f in fields){if(![f isKindOfClass:NSDictionary.class])return EngineFail(error,@"恢复字段损坏");NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];BOOL retired=RetiredGuardField(f);if((!entry&&!retired)||![f[@"present"] isKindOfClass:NSNumber.class]||[seen containsObject:Identity(f)])return EngineFail(error,@"恢复日志包含未登记或重复的配置");[seen addObject:Identity(f)];if(retired){if(![CSBackupRegistry validateRetiredClientGuardField:f error:error])return NO;continue;}if([f[@"present"] boolValue]&&![CSBackupRegistry validateValue:f[@"value"] entry:entry error:error])return NO;
+            if ([entry[@"module"] isEqual:@"calendar_memos"] &&
+                ![[CSBackupRegistry memoAccountForKey:f[@"key"]] isEqual:journal[@"account"]])
+                return EngineFail(error,@"日历备忘录恢复日志所属账号无效");
+            if ([entry[@"module"] isEqual:@"message_statistics"]) {
+                NSString *owner=[CSBackupRegistry statisticsAccountForKey:f[@"key"]];
+                if (owner && ![owner isEqual:journal[@"account"]]) return EngineFail(error,@"消息统计恢复日志所属账号无效");
+            }
             if([f[@"domain"] isEqual:CSAIReplyBackupDomain]&&(![f[@"key"] isEqual:journal[@"account"]]||([f[@"present"] boolValue]&&(!f[@"value"][@"history"]||!f[@"value"][@"handled"]))))return EngineFail(error,@"AI 回复恢复日志所属账号或状态无效");
             if([f[@"domain"] isEqual:CSGroupChatBackupDomain]&&![f[@"key"] isEqual:journal[@"account"]])return EngineFail(error,@"群聊功能恢复日志所属账号无效");
             if([f[@"domain"] isEqual:CSAutomationBackupDomain]&&![f[@"key"] isEqual:journal[@"account"]])return EngineFail(error,@"自动功能恢复日志所属账号无效");
@@ -440,7 +559,21 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     NSDictionary *context=self.context();
     if(!rollback){
         if(![context[@"installationID"] isEqual:journal[@"installationID"]]||![context[@"account"] length]||![context[@"account"] isEqual:journal[@"account"]])return EngineFail(error,@"当前账号未就绪或已变化，恢复保持待处理；可在备份页取消");
-        NSDictionary *current=[self capture:@"恢复核验" kind:@"protection" allowingMissingAssets:[journal[@"operation"] isEqual:@"reset"] error:error];if(!current)return NO;
+        // Earlier prepared plans covered the complete prior registry. Use that
+        // field set for both the portable and raw (reset) revision components.
+        NSMutableSet *excluded=EarlierRegistryExclusions(journal);
+        BOOL reset=[journal[@"operation"] isEqual:@"reset"];
+        NSDictionary *current=[self capture:@"恢复核验" kind:@"protection" allowingMissingAssets:reset excluding:excluded error:error];
+        if (!current) return NO;
+        // beta19 added the crystal switch without a journal marker. Older plans
+        // can match only their exact original digest and may never target it.
+        NSSet *crystal=[NSSet setWithObject:@"com.wechat.enhance.tabbar_style.center_crystal_enabled"];
+        if (!journal[@"appearanceRegistryRevision"] && journal[@"guardRegistryRevision"] &&
+            !JournalIncludesKeys(journal,crystal) && ![Revision(current,HasRuntimeFields(journal[@"after"])) isEqual:journal[@"revision"]]) {
+            [excluded unionSet:crystal];
+            current=[self capture:@"旧版恢复核验" kind:@"protection" allowingMissingAssets:reset excluding:excluded error:error];
+            if (!current) return NO;
+        }
         if(![Revision(current,HasRuntimeFields(journal[@"after"])) isEqual:journal[@"revision"]]){
             // A beta01 revision hashed all historical guard entries even when
             // the selected module was unrelated. It cannot authorize any new
@@ -510,7 +643,7 @@ static NSString *StartupSession(void){static NSString *identifier;static dispatc
     return [self.store archiveJournal:error];
 }
 - (NSDictionary *)resetSnapshot:(NSError **)error {
-    NSDictionary *snapshot=[self capture:@"重置插件配置" kind:@"manual" allowingMissingAssets:YES error:error];if(!snapshot)return nil;
+    NSDictionary *snapshot=[self capture:@"重置插件配置" kind:@"manual" allowingMissingAssets:YES excluding:[NSSet setWithObject:CSCalendarMemoPrefix] error:error];if(!snapshot)return nil;
     NSMutableDictionary *result=[snapshot mutableCopy];NSMutableArray *fields=[NSMutableArray array];for(NSDictionary *f in snapshot[@"fields"])[fields addObject:@{@"domain":f[@"domain"],@"key":f[@"key"],@"present":@NO}];result[@"fields"]=fields;result[@"assets"]=@{};result[@"operation"]=@"reset";result[@"warnings"]=@[];[result removeObjectsForKeys:@[@"integrity",@"resetRawRevision",@"missingAssets"]];return result;
 }
 @end
