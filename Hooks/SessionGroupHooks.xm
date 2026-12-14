@@ -40,6 +40,19 @@ static CSGroupListAdapter *Adapter(id owner) {
     if (!a) a=[CSGroupListAdapter adapterForController:CSGroupReadObject(owner,@"m_delegate")];
     return a;
 }
+// A search bar enables UITableView header auto-hide, which can survive replacing
+// it with the composite header. UIKit runs this BEFORE the scroll delegate.
+static void (*MainHeaderAutoHideOriginal)(UITableView *,SEL,CGFloat,CGPoint *);
+static void MainHeaderAutoHide(UITableView *table,SEL selector,CGFloat velocity,CGPoint *target) {
+    CSGroupListAdapter *adapter=[CSGroupListAdapter adapterForTable:table];
+    if (target && adapter.table==table && [adapter shouldKeepCardScrollTargetY:target->y]) return;
+    MainHeaderAutoHideOriginal(table,selector,velocity,target);
+}
+static void InstallMainHeaderAutoHideHook(void) {
+    // Register only on the chat table and only on systems with the matching ABI.
+    CSCloseFriendInstallHook(@"MainFrameTableView",@"_updateTableHeaderViewForAutoHideWithVelocity:targetOffset:",
+        (IMP)MainHeaderAutoHide,(IMP *)&MainHeaderAutoHideOriginal,"v@:d^{CGPoint=dd}");
+}
 static BOOL (*MainScrollToTopOriginal)(id,SEL,id);
 static BOOL MainScrollToTop(id owner,SEL selector,id scrollView) {
     BOOL accepted=MainScrollToTopOriginal ? MainScrollToTopOriginal(owner,selector,scrollView) : YES;
@@ -671,6 +684,7 @@ static void InstallFoldedSessionHooks(void) {
 %ctor {
     CSBackupWhenReady(^{
         InstallMenuTouchGate();
+        InstallMainHeaderAutoHideHook();
         InstallMainScrollToTopHook();
         InstallMainTabPositioningHooks();
         InstallFoldedSessionHooks();

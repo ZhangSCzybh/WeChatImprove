@@ -3,6 +3,7 @@
 #import <dispatch/dispatch.h>
 #import <math.h>
 #import <objc/runtime.h>
+#import "../Controllers/CSCalendarImagePreferences.h"
 
 // Replay real adapter preview, commit and rollback methods. Native rendering,
 // preference acceptance and the pixel animator are observable bounded inputs.
@@ -247,6 +248,7 @@ static CSGroupNativeSessionCoordinator *coordinator;
 @property(nonatomic,strong) CSCloseFriendListShield *privacyShield;
 @property(nonatomic,copy) NSArray *cachedNativeSections;
 @property(nonatomic,strong) UIView *headerContainer;
+@property(nonatomic,strong) UIView *calendarCard;
 @property(nonatomic) NSUInteger viewportGeneration,pendingViewportRestores;
 @property(nonatomic) NSUInteger changeDepth,menuState,modelRevision,snapshotEpoch,nativeModelRevision;
 @property(nonatomic) NSUInteger privacyNotificationDepth;

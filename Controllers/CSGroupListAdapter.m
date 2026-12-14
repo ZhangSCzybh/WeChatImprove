@@ -2372,6 +2372,29 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     return viewport>0 && isfinite(viewport) && isfinite(content) &&
         isfinite(inset.top) && isfinite(inset.bottom) && content+inset.top+inset.bottom>viewport+0.5;
 }
+- (BOOL)shouldKeepCardScrollTargetY:(CGFloat)projectedY {
+    UIView *card=self.calendarCard, *header=self.headerContainer;
+    UITableView *table=self.table;
+    if (!card || !header || card.superview!=header || card.hidden || header.hidden ||
+        !self.controller || self.searching || self.presentationSuspended || self.nativePresentation ||
+        self.updatingHeader || self.swipeActive || table.editing || [self groupPanMoving] ||
+        ![header isDescendantOfView:table] || ![self hasScrollableContent]) return NO;
+
+    // Exclude pull-down, bounce, and short lists. The velocity has already been
+    // integrated by UIScrollView, so no deceleration or distance estimate is needed.
+    UIEdgeInsets inset=table.adjustedContentInset;
+    CGFloat current=table.contentOffset.y+inset.top, projected=projectedY+inset.top;
+    CGFloat limit=table.contentSize.height+inset.top+inset.bottom-CGRectGetHeight(table.bounds);
+    if (!isfinite(current) || !isfinite(projected) ||
+        current<0 || current>limit || projected<=0 || projected>=limit) return NO;
+
+    CGRect headerRect=[header convertRect:header.bounds toView:table];
+    CGFloat start=CGRectGetMinY(headerRect), end=CGRectGetMaxY(headerRect);
+    // The search view is retained even when the shortcut removes it from the header.
+    if (self.nativeHeader.superview==header)
+        start=CGRectGetMaxY([self.nativeHeader convertRect:self.nativeHeader.bounds toView:table]);
+    return projected>=start && projected<end && !CGRectIsEmpty(card.bounds);
+}
 - (BOOL)canRestoreAnchor {
     UITableView *table=self.table;
     // Do not turn a pull-down/bounce or a native top-area transition into a

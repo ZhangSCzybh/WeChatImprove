@@ -14,6 +14,7 @@ def method(text,marker):
    if not depth: return text[start:end+1]
  raise AssertionError(marker)
 markers=['- (UIView *)nativeTableHeaderView','- (void)setNativeTableHeaderView:', '- (void)prepareForNativeSearch', '- (BOOL)keepsGroupHeaderDuringSearch', '- (void)publishHeader:', '- (CGRect)calendarFrameForWidth:', '- (void)layout {']
+markers+=['- (BOOL)hasScrollableContent {', '- (BOOL)shouldKeepCardScrollTargetY:']
 out.write_text('\n'.join(method(source,m) for m in markers) + '\n' +
                method(source, '- (void)refresh {').replace('- (void)refresh {', '- (void)refreshProjection {', 1))
 markers=['- (void)showSearchBar:', '- (void)onSearch {','- (void)setSearchBarActive:', '- (void)onFTSSearchEnd {','- (void)cancelSearch {',
@@ -32,3 +33,9 @@ table=hooks[hooks.index('%hook UITableView'):]
 out.with_name('SearchTableHooks.h').write_text(
  method(table,'- (UIView *)tableHeaderView').replace('%orig','[super tableHeaderView]')+'\n'+
  method(table,'- (void)setTableHeaderView:').replace('%orig','[super setTableHeaderView:header]'))
+
+# The Catalyst test drives the real UITableView auto-hide pass, before its delegate.
+out.with_name('CardScrollBodies.h').write_text(method(source,'- (BOOL)hasScrollableContent {')+'\n'+
+    method(source,'- (BOOL)shouldKeepCardScrollTargetY:'))
+out.with_name('CardScrollHook.h').write_text(hooks[hooks.index('static void (*MainHeaderAutoHideOriginal)'):
+    hooks.index('static BOOL (*MainScrollToTopOriginal)')])

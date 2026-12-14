@@ -59,6 +59,8 @@ FOUNDATION_EXPORT NSNotificationName const CSGroupTabBadgeSourceDidRefreshNotifi
 - (void)beginUserScrolling;
 /// Native list dragging excludes an admitted horizontal group gesture.
 - (void)beginUserDragging;
+/// Whether the projected visible top is within the mounted plugin header.
+- (BOOL)shouldKeepCardScrollTargetY:(CGFloat)projectedY;
 - (void)endSwipeEditing;
 /// Wake pending work after the host custom menu handles a pan or visibility change.
 - (void)nativeMenuDidChange;

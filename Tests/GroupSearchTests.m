@@ -13,6 +13,10 @@
 #define CGRectGetHeight NSHeight
 #define CGRectGetWidth NSWidth
 #define CGRectEqualToRect NSEqualRects
+#define CGRectGetMinY NSMinY
+#define CGRectGetMaxY NSMaxY
+#define CGRectIsEmpty NSIsEmptyRect
+typedef NSEdgeInsets UIEdgeInsets;
 typedef double UIScrollViewDecelerationRate;
 static BOOL enabled=YES,appActive=YES,privacyEnabled;
 static NSString *account=@"A";
@@ -60,8 +64,16 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 - (void)removeFromSuperview;
 - (void)addSubview:(UIView *)view;
 - (BOOL)isDescendantOfView:(UIView *)view;
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view;
 @end
 @implementation UIView
+@synthesize frame=_frame;
+- (void)setFrame:(CGRect)frame { _frame=frame; self.bounds=NSMakeRect(0,0,NSWidth(frame),NSHeight(frame)); }
+- (CGRect)convertRect:(CGRect)rect toView:(UIView *)view {
+    for (UIView *v=self; v && v!=view; v=v.superview)
+        rect=NSOffsetRect(rect,NSMinX(v.frame)-NSMinX(v.bounds),NSMinY(v.frame)-NSMinY(v.bounds));
+    return rect;
+}
 - (void)removeFromSuperview { self.removals++; [self.superview.children removeObject:self]; self.superview=nil; }
 - (void)addSubview:(UIView *)view {
     [view removeFromSuperview]; if (!self.children) self.children=[NSMutableArray array];
@@ -118,6 +130,9 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @end
 @implementation Pan @end
 @interface UITableView : UIView
+@property(nonatomic) CGPoint contentOffset;
+@property(nonatomic) CGSize contentSize;
+@property(nonatomic) UIEdgeInsets adjustedContentInset;
 @property(nonatomic,strong) UIView *tableHeaderView;
 @property(nonatomic,strong) NSMutableArray *installedHeaders;
 @property(nonatomic,weak) id testAdapter;
@@ -130,6 +145,8 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @implementation UITableView
 @synthesize tableHeaderView=_tableHeaderView;
 - (void)setTableHeaderView:(UIView *)header {
+    if (_tableHeaderView.superview==self && _tableHeaderView!=header) [_tableHeaderView removeFromSuperview];
+    if (header && header.superview!=self) [self addSubview:header];
     _tableHeaderView=header;
     [self.installedHeaders addObject:header ?: NSNull.null];
 }
@@ -397,6 +414,10 @@ int main(void) { @autoreleasepool {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES} forName:NSArgumentDomain];
     CSGroupListAdapter *cardList=List();
+    Host *cardOwner=[Host new]; cardList.controller=cardOwner;
+    cardList.table.contentSize=NSMakeSize(430,3200);
+    cardList.table.adjustedContentInset=NSEdgeInsetsMake(103,0,83,0);
+    Check([cardList shouldKeepCardScrollTargetY:65-103],@"calendar above tabs allows partial visibility");
     Check(NSEqualRects(cardList.calendarCard.frame,NSMakeRect(15,0,400,123)) &&
           NSMinY(cardList.chrome.frame)==133 && NSHeight(cardList.headerContainer.frame)==185,
           @"calendar defaults above groups with one gap");
@@ -426,14 +447,18 @@ int main(void) { @autoreleasepool {
     [cardList layout];
     Check(cardList.chrome.hidden && NSMinY(cardList.calendarCard.frame)==47 &&
           NSHeight(cardList.headerContainer.frame)==180,@"standalone calendar follows native search");
+    Check(![cardList shouldKeepCardScrollTargetY:25-103] && [cardList shouldKeepCardScrollTargetY:93-103],
+          @"standalone card excludes the visible search bar");
     [cardList prepareForNativeSearch];
     Check(DisplayedHeader(cardList)==cardList.nativeHeader,@"standalone card yields to native search");
     cardList.searching=NO;
     [defaults setVolatileDomain:@{CSCalendarImageEnabledKey:@YES} forName:NSArgumentDomain];
     [cardList layout];
     Check(DisplayedHeader(cardList)==cardList.nativeHeader && !cardList.calendarCard.superview,@"no gap for missing image");
+    Check(![cardList shouldKeepCardScrollTargetY:93-103],@"pending image leaves search behavior alone");
     cardList.calendarCard.loaded=YES;
     cardList.calendarCard.onHeightChanged();
+    Check([cardList shouldKeepCardScrollTargetY:93-103],@"loaded image allows a partial stop");
     Check(NSHeight(cardList.headerContainer.frame)==157 && DisplayedHeader(cardList)==cardList.headerContainer,
           @"asynchronous image completion mounts the independently enabled card");
     cardList.chromeVisible=YES;
@@ -457,6 +482,8 @@ int main(void) { @autoreleasepool {
         CSCalendarAboveKey:@NO,CSCalendarTopGapKey:@7,CSCalendarBottomGapKey:@3} forName:NSArgumentDomain];
     cardList.calendarCard.loaded=YES;
     [cardList layout];
+    Check([cardList shouldKeepCardScrollTargetY:147-103] && ![cardList shouldKeepCardScrollTargetY:400-103],
+          @"weather and image below groups use the published height, including custom gaps");
     Check(NSMinY(cardList.calendarCard.frame)==59 && NSHeight(cardList.headerContainer.frame)==397,
           @"restored conflict uses weather below groups with one banner and custom gaps");
     [defaults setVolatileDomain:@{} forName:NSArgumentDomain];

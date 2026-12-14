@@ -2,13 +2,13 @@
 
 面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、好友检测、自动回复和配置备份等功能，可在插件设置中按需开启。
 
-**正式版 `3.1-4`** · **`arm64` / `arm64e`** · **最低编译目标 iOS 15.0**
+**正式版 `3.1-5`** · **`arm64` / `arm64e`** · **最低编译目标 iOS 15.0**
 
-在会话首页添加横幅、两周日历或天气事项卡片，点按日期管理备忘录。聊天中可解析公开分享链接，预览视频和图集。配置备份可通过文件传输助手发送和恢复。本版还更新了原生液态玻璃下的设置导航、底栏和朋友圈布局，并支持隐藏首页电脑登录提示。
+本版修复了会话首页卡片随搜索栏自动收起或展开的问题。轻滑列表时，图片、两周日历和天气事项可以停在只露出一部分的位置。快速滑动时，列表仍按原有惯性减速。
 
-[正式版发布说明](packages/3.1-4/README.md) · [日历图片与天气事项](#日历图片与天气事项) · [视频解析](#视频解析)
+[正式版发布说明](packages/3.1-5/README.md) · [日历图片与天气事项](#日历图片与天气事项) · [视频解析](#视频解析)
 
-[历史安装包](packages/) · [上一正式版 3.1-3](packages/3.1-3/README.md)
+[历史安装包](packages/) · [上一正式版 3.1-4](packages/3.1-4/README.md)
 
 [功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [源码编译](#源码编译) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
 
@@ -56,12 +56,12 @@
 
 | 环境／产物 | 下载 | 说明 |
 | --- | --- | --- |
-| Rootless | [3.1-4 安装包](packages/3.1-4/com.wechat.improve_3.1-4_iphoneos-arm64.deb) | `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
-| Rootful | [3.1-4 安装包](packages/3.1-4/com.wechat.improve_3.1-4_iphoneos-arm.deb) | `/Library/MobileSubstrate/DynamicLibraries/` |
-| 独立动态库 | [WeChatImprove.dylib](packages/3.1-4/WeChatImprove.dylib) | 与 Rootful 包内动态库一致 |
-| 校验与调试 | [SHA-256 清单](packages/3.1-4/SHA256SUMS) · [调试符号](packages/3.1-4/symbols.zip) | [构建信息](packages/3.1-4/BUILD-INFO.json) |
+| Rootless | [3.1-5 安装包](packages/3.1-5/com.wechat.improve_3.1-5_iphoneos-arm64.deb) | `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
+| Rootful | [3.1-5 安装包](packages/3.1-5/com.wechat.improve_3.1-5_iphoneos-arm.deb) | `/Library/MobileSubstrate/DynamicLibraries/` |
+| 独立动态库 | [WeChatImprove.dylib](packages/3.1-5/WeChatImprove.dylib) | 与 Rootful 包内动态库一致 |
+| 校验与调试 | [SHA-256 清单](packages/3.1-5/SHA256SUMS) · [调试符号](packages/3.1-5/symbols.zip) | [构建信息](packages/3.1-5/BUILD-INFO.json) |
 
-**从测试版升级**　按 Debian 版本规则，`3.1-4` 排在 `3.1-4-beta01` 至 `3.1-4-beta32` 之前。若包管理器提示降级，先在 **设置 → 备份配置** 手动备份，再用本地安装或降级功能覆盖安装同一包 ID `com.wechat.improve`。无需卸载测试版。
+**从测试版切换到正式版**　按 Debian 版本规则，`3.1-5` 排在 `3.1-5-beta01` 和 `3.1-5-beta02` 之前。若包管理器提示降级，先在 **设置 → 备份配置** 手动备份，再用本地安装或降级功能覆盖安装同一包 ID `com.wechat.improve`。无需卸载测试版。
 
 1. 使用设备上适配当前环境的包管理器或安装工具安装，并按工具提示重新加载注入环境。
 2. 完全退出并重新打开微信，进入 **我 → 设置 → 再也不会**。
@@ -94,6 +94,8 @@
 ### 日历图片与天气事项
 
 进入 **美化 → 日历图片**，可在设置页预览会话首页。**日历和天气事项只能开启一项，也可全部关闭。** 图片可独立显示，或搭配其中一项。打开「显示在分组上方」可将整张卡片移到分组前，也可分别设置上下间距。未启用聊天分组时，卡片位于搜索栏下方。
+
+无论卡片在分组上方、下方还是单独显示，都可以拖到一半停住再松手，无需额外设置。原生搜索栏和下拉操作仍由微信处理。
 
 | 开关 | 使用方式 |
 | --- | --- |
@@ -266,6 +268,9 @@ docs/          功能说明与专项审计
 `Tests/verify-*.sh` 使用 macOS SDK，部分脚本需要 Python 3，支持 `--ios` 的脚本还会执行 iOS 编译检查。可以按修改范围选择相应的验证脚本。
 
 ```bash
+bash Tests/verify-group-card-scroll.sh
+bash Tests/verify-group-search.sh
+bash Tests/verify-group-initial-viewport.sh
 bash Tests/verify-calendar-image-dates.sh
 bash Tests/verify-calendar-image-crop.sh
 bash Tests/verify-calendar-memo-store.sh
@@ -291,9 +296,9 @@ bash Tests/verify-client-guard.sh
 bash Tests/verify-quick-panel-appearance.sh
 ```
 
-主机测试覆盖策略、接口调用和生命周期。界面交互、后台表现和插件共存需在微信真机验收。 [安装包发布记录](packages/)
+`verify-group-card-scroll.sh` 使用 Mac Catalyst 的 UIKit 列表，比较修复前后的松手落点，覆盖上下滑动、停住后松手、快速滑出卡片区域及下拉操作。界面交互、后台表现和插件共存需在微信真机验收。 [安装包发布记录](packages/)
 
-本版构建环境和实际执行的验证项目可查阅随包记录。 [构建信息](packages/3.1-4/BUILD-INFO.json) · [构建与测试日志](packages/3.1-4/build-logs.zip)
+本版构建环境和实际执行的验证项目可查阅随包记录。 [构建信息](packages/3.1-5/BUILD-INFO.json) · [构建与测试日志](packages/3.1-5/build-logs.zip)
 
 ## 常见问题
 
