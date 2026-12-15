@@ -1,9 +1,0 @@
-Package: com.wechat.improve
-Name: WeChatImprove
-Version: 3.1-6
-Architecture: iphoneos-arm
-Description: 微信增强插件，支持时光机器、聊天分组、日历与天气事项、界面定制、消息增强和配置备份。
-Maintainer: 再也不会
-Author: 再也不会
-Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000)

@@ -1,6 +1,0 @@
-#import "CSSettingsTableViewController.h"
-
-NS_ASSUME_NONNULL_BEGIN
-@interface CSMessageStatisticsViewController : CSSettingsTableViewController
-@end
-NS_ASSUME_NONNULL_END

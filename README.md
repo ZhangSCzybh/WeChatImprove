@@ -1,16 +1,16 @@
 # WeChatImprove
 
-面向 iOS 微信的 Theos 插件，使用 Objective-C / Logos 接入微信原生界面，提供聊天分组、界面定制、消息增强、好友检测、自动回复和配置备份等功能，可在插件设置中按需开启。
+WeChatImprove 是一款面向 iOS 微信的插件，提供聊天分组、界面定制、消息增强、好友检测、自动回复和配置备份等功能，可在插件设置中按需开启。
 
 **正式版 `3.1-6`** · **`arm64` / `arm64e`** · **最低编译目标 iOS 15.0**
 
 本版新增**时光机器**。从好友或群聊的聊天信息页进入，可翻看那年今日、对照往年聊天、珍藏原话，生成年度回忆录与纪念海报。首页支持为不同聊天分组设置专属封面，天气事项可合并备忘录和系统日历，长按文字消息可直接创建备忘录。
 
-[正式版发布说明](packages/3.1-6/README.md) · [时光机器](#时光机器) · [日历图片与天气事项](#日历图片与天气事项) · [视频解析](#视频解析)
+[下载安装包](#安装与入口) · [正式版发布说明](packages/3.1-6/README.md) · [时光机器](#时光机器) · [日历图片与天气事项](#日历图片与天气事项) · [视频解析](#视频解析)
 
-[历史安装包](packages/) · [上一正式版 3.1-5](packages/3.1-5/README.md)
+[历史安装包](packages/) · [上一正式版 3.1-5](packages/3.1-5/README.md) · [问题反馈](https://github.com/ZhangSCzybh/WeChatImprove/issues)
 
-[功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [源码编译](#源码编译) · [开发与验证](#开发与验证) · [常见问题](#常见问题)
+[功能概览](#功能概览) · [安装与入口](#安装与入口) · [使用说明](#使用说明) · [配置与备份](#配置与备份) · [常见问题](#常见问题)
 
 ## 功能概览
 
@@ -60,7 +60,7 @@
 | Rootless | [3.1-6 安装包](packages/3.1-6/com.wechat.improve_3.1-6_iphoneos-arm64.deb) | `/var/jb/Library/MobileSubstrate/DynamicLibraries/` |
 | Rootful | [3.1-6 安装包](packages/3.1-6/com.wechat.improve_3.1-6_iphoneos-arm.deb) | `/Library/MobileSubstrate/DynamicLibraries/` |
 | 独立动态库 | [WeChatImprove.dylib](packages/3.1-6/WeChatImprove.dylib) | 与 Rootful 包内动态库一致 |
-| 校验与调试 | [SHA-256 清单](packages/3.1-6/SHA256SUMS) · [调试符号](packages/3.1-6/symbols.zip) | [构建信息](packages/3.1-6/BUILD-INFO.json) |
+| 文件校验 | [SHA-256 清单](packages/3.1-6/SHA256SUMS) | 下载后核对所选文件的 SHA-256 值 |
 
 **从测试版切换到正式版**　按 Debian 版本规则，`3.1-6` 排在 `3.1-6-beta01` 至 `3.1-6-beta16` 之前。先在 **设置 → 备份配置 → 创建备份** 选择需要的内容。若包管理器提示降级，可用本地安装或降级功能覆盖安装同一包 ID `com.wechat.improve`，无需卸载测试版。来自 `3.1-5` 正式版的用户可直接升级。
 
@@ -258,88 +258,6 @@
 
 仅支持当前 `.wcbak` 格式。图片缺失或损坏时，在对应设置页修复引用后重新备份。恢复事务正在使用的文件，需先取消计划或完成恢复／回滚后再删除。
 
-## 源码编译
-
-需要 macOS、Xcode（编译器需支持 `#embed` 嵌入时光机器插画）、可用的 iPhoneOS SDK、[Theos](https://theos.dev/docs/installation) 及对应方案的打包工具。保留完整的 `Headers/` 和 `HeadersFile/` 私有接口声明。
-
-```bash
-git clone https://github.com/ZhangSCzybh/WeChatImprove.git
-cd WeChatImprove
-xcrun --sdk iphoneos --show-sdk-path
-
-task_version=$(awk '/^Version:/{print $2}' control)
-task_project=$PWD
-task_build_root=$(mktemp -d "${TMPDIR:-/tmp}/wechat-${task_version}.XXXXXX")
-
-for task_scheme in rootless rootful; do
-  make package -j4 THEOS="$HOME/theos" SCHEME="$task_scheme" \
-    _THEOS_LOCAL_DATA_DIR="$task_build_root/build-$task_scheme" \
-    _THEOS_SWIFT_AUXILIARY_DIR="$task_build_root/swift-$task_scheme" \
-    THEOS_PACKAGE_DIR="$task_project/packages/$task_version" \
-    PACKAGE_VERSION="$task_version" PACKAGE_BUILDNAME= \
-    DEBUG=0 FINALPACKAGE=1 KEEP_LOGOS_INTERMEDIATES=1 || exit $?
-done
-```
-
-Makefile 内含开发机的固定 Theos 路径，命令中应显式传入本机实际 `THEOS` 路径。上述命令从 `control` 读取本版版本，为两种方案分别使用临时构建目录，将安装包写入 `packages/$task_version/`。调试符号与 Logos 中间文件保存在各自构建目录。Roothide 使用 `SCHEME=roothide`，需安装匹配的 Theos 方案支持。
-
-> `make clean` 会删除整个 `.theos/` 和 `packages/`，包括已有安装包与调试符号。清理前先将需要保留的产物保存到这两个目录之外。
-
-发布时同步维护 `control`、`Headers/CSUserInfoHelper.h` 中的 `kPluginVersionString` 和 `Controllers/CSReleaseNotesViewController.m`。`PACKAGE_VERSION` 仅覆盖当次包版本，不会更新插件内版本。可用 `dpkg-deb -f <安装包路径> Version Architecture` 核对产物元数据。
-
-## 开发与验证
-
-```text
-Controllers/   设置界面、业务策略、原生适配与渲染
-Hooks/         Logos Hook 与微信生命周期接入
-Headers/       公共声明、插件版本与辅助接口
-HeadersFile/   微信私有接口声明
-Tests/         主机回归与 iOS 编译检查脚本
-packages/      安装包、调试符号与发布记录
-docs/          功能说明与专项审计
-```
-
-`Tests/verify-*.sh` 使用 macOS SDK，部分脚本需要 Python 3，支持 `--ios` 的脚本还会执行 iOS 编译检查。可以按修改范围选择相应的验证脚本。
-
-```bash
-bash Tests/verify-group-card-scroll.sh
-bash Tests/verify-group-search.sh
-bash Tests/verify-group-initial-viewport.sh
-bash Tests/verify-calendar-image-dates.sh
-bash Tests/verify-calendar-image-crop.sh
-bash Tests/verify-calendar-memo-store.sh
-bash Tests/verify-calendar-memo-menu.sh
-bash Tests/verify-calendar-profile.sh
-bash Tests/verify-time-machine.sh
-bash Tests/verify-time-history.sh
-bash Tests/verify-time-original.sh
-bash Tests/verify-time-journal.sh
-bash Tests/verify-weather-agenda.sh
-bash Tests/verify-weather-forecast.sh
-bash Tests/verify-video-parse.sh
-bash Tests/verify-video-parse-social-adapters.sh
-bash Tests/verify-backup-file-helper.sh
-bash Tests/verify-hide-home-plus.sh
-bash Tests/verify-settings-navigation.sh
-bash Tests/verify-message-statistics-command.sh
-bash Tests/verify-native-contact-picker.sh
-bash Tests/verify-friend-relationship-classifier.sh
-bash Tests/verify-friend-relationship-coordinator.sh
-bash Tests/verify-background-run.sh
-bash Tests/verify-background-run-runtime.sh
-bash Tests/verify-ai-manager.sh
-bash Tests/verify-ai-native.sh
-bash Tests/verify-list-corners.sh
-bash Tests/verify-ad-purification-subscriptions.sh
-bash Tests/verify-message-statistics-native-reader.sh
-bash Tests/verify-client-guard.sh
-bash Tests/verify-quick-panel-appearance.sh
-```
-
-`verify-group-card-scroll.sh` 使用 Mac Catalyst 的 UIKit 列表，比较修复前后的松手落点，覆盖上下滑动、停住后松手、快速滑出卡片区域及下拉操作。界面交互、后台表现和插件共存需在微信真机验收。 [安装包发布记录](packages/)
-
-本版通过 73 组本地回归，覆盖时光机器、消息定位、分组、日历、天气及备份恢复等功能。 [构建信息](packages/3.1-6/BUILD-INFO.json) · [构建与测试日志](packages/3.1-6/build-logs.zip)
-
 ## 常见问题
 
 | 问题               | 排查方式                                                    |
@@ -354,9 +272,7 @@ bash Tests/verify-quick-panel-appearance.sh
 | 看不到系统日程 | 选择「系统日历」或「备忘录与系统日历」并允许微信读取日历。未授权时可选「备忘录」 |
 | 恢复后设置没有变化        | “准备恢复”只保存计划，需完全退出并重新打开微信                                |
 | 后台回复或定时任务延迟      | 检查功能开关、会话名单、授权及执行条件。微信被挂起时无法实时处理                        |
-| 包版本与插件显示版本不同     | 核对 `control`、`kPluginVersionString` 和 `PACKAGE_VERSION` |
-| 编译找不到 Theos 或头文件 | 显式指定本机 `THEOS` 路径，检查头文件目录与 `xcrun` 使用的 SDK              |
 
-问题反馈请附插件版本、微信实际版本、iOS 版本、注入环境、相关开关及复现步骤。界面问题可附遮挡个人信息后的截图，崩溃问题可附日志。反馈请前往 [GitHub Issues](https://github.com/ZhangSCzybh/WeChatImprove/issues)。
+问题反馈请附插件版本、微信实际版本、iOS 版本、注入环境、相关开关及复现步骤。界面问题可附遮挡个人信息后的截图，崩溃问题可附已移除个人信息的日志。反馈请前往 [GitHub Issues](https://github.com/ZhangSCzybh/WeChatImprove/issues)。
 
 本项目用于学习和研究 iOS 界面定制与 Runtime Hook。感谢 Theos 等开源工具及贡献代码、测试和反馈的使用者。
