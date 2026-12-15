@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CSQuickPanelBackgroundView : UIView
 @property(nonatomic, copy, nullable) void (^appearanceChanged)(BOOL usesLightContent);
 @property(nonatomic, readonly) BOOL usesLightContent;
+@property(nonatomic, readonly) BOOL imageLoadFailed;
 - (void)reloadAppearance;
 @end
 

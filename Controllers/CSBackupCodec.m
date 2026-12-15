@@ -1,3 +1,4 @@
+#import "CSCalendarProfile.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
 #import "CSBackupAssets.h"
@@ -66,6 +67,12 @@ static BOOL Validate(NSDictionary *s,NSError **error) {
         NSDictionary *entry=[CSBackupRegistry entryForDomain:f[@"domain"] key:f[@"key"]];
         BOOL retired=[CSBackupRegistry isRetiredClientGuardDomain:f[@"domain"] key:f[@"key"]];
         if(!entry&&!retired)return Fail(error,@"备份包含未登记或受保护的配置");
+        if ([entry[@"resource"] isEqual:@"covers"] && ![CSCalendarProfileOwner(f[@"key"]) isEqual:source[@"account"]])
+            return Fail(error,@"分组封面与备份所属账号不符");
+        NSString *timeOwner=[CSBackupRegistry timeAccountForKey:f[@"key"]];
+        if (timeOwner && (![timeOwner isEqual:source[@"account"]] || f[@"fallbackAsset"] ||
+            ([entry[@"module"] isEqual:@"time_journal"] && ![f[@"present"] boolValue])))
+            return Fail(error,@"时光机记录缺失或与备份所属账号不符");
         if ([entry[@"module"] isEqual:@"calendar_memos"] &&
             (![[CSBackupRegistry memoAccountForKey:f[@"key"]] isEqual:source[@"account"]] || ![f[@"present"] boolValue]))
             return Fail(error,@"备忘录内容缺失或与备份所属账号不符");

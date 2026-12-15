@@ -85,8 +85,16 @@ typedef NS_ENUM(NSInteger, CSQuickPanelColorTarget) {
     self.previewBackground = [[CSQuickPanelBackgroundView alloc] initWithFrame:CGRectZero];
     self.previewBackground.translatesAutoresizingMaskIntoConstraints = NO;
     [self.previewCell.contentView addSubview:self.previewBackground];
+    __block BOOL reportedFailure = NO;
     self.previewBackground.appearanceChanged = ^(BOOL lightContent) {
         weakSelf.previewContent.backgroundUsesLightContent = lightContent;
+        BOOL failed = weakSelf.previewBackground.imageLoadFailed;
+        if (reportedFailure == failed) return;
+        reportedFailure = failed;
+        UITableView *table = weakSelf.tableView;
+        NSIndexPath *row = [NSIndexPath indexPathForRow:2 inSection:CSQuickPanelSettingsSectionBackground];
+        if (!table.isEditing && [table.indexPathsForVisibleRows containsObject:row])
+            [table reloadRowsAtIndexPaths:@[row] withRowAnimation:UITableViewRowAnimationNone];
     };
     [self.previewBackground reloadAppearance];
     self.previewContent.translatesAutoresizingMaskIntoConstraints = NO;
@@ -252,7 +260,11 @@ typedef NS_ENUM(NSInteger, CSQuickPanelColorTarget) {
         NSString *detail = nil;
         if (indexPath.row == 0) detail = [self backgroundStyleTitle];
         if (indexPath.row == 1) detail = CSQuickPanelPreferences.backgroundColorHex;
-        if (indexPath.row == 2) detail = self.imageImporting ? @"正在处理…" : (CSQuickPanelPreferences.backgroundImagePath.length ? @"已选择 · 点击更换" : @"从相册选择");
+        if (indexPath.row == 2) {
+            if (self.imageImporting) detail = @"正在处理…";
+            else if (self.previewBackground.imageLoadFailed) detail = @"暂时无法读取 · 点击更换";
+            else detail = CSQuickPanelPreferences.backgroundImagePath.length ? @"已选择 · 点击更换" : @"从相册选择";
+        }
         item = [CSSettingItem itemWithTitle:titles[indexPath.row] iconName:symbols[indexPath.row]
             iconColor:indexPath.row == 4 ? UIColor.systemOrangeColor : color detail:detail];
     } else if (indexPath.section == CSQuickPanelSettingsSectionColors) {

@@ -1428,7 +1428,10 @@ void CSTabBarInstallObservers(void) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                 void (^update)(void)=^{
                     if ([note.name isEqual:UIApplicationWillResignActiveNotification]) CSAnimationInactive=YES;
-                    if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) CSAnimationInactive=NO;
+                    if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) {
+                        CSAnimationInactive=NO;
+                        if ([CSTabBarPreferences hasRecoveredIcon]) CSRefreshPreferences();
+                    }
                     if (note.object && [note.name isEqual:UISceneWillDeactivateNotification]) [CSInactiveAnimationScenes addObject:note.object];
                     if (note.object && [note.name isEqual:UISceneDidActivateNotification]) [CSInactiveAnimationScenes removeObject:note.object];
                     CSResumeVisibleAnimations();

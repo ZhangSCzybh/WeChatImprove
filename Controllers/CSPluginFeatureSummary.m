@@ -1,5 +1,6 @@
+#import "CSTimeBook.h"
 #import "CSPluginFeatureSummary.h"
-#import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
 #import "CSBackupBootstrap.h"
 #import "CSInputTextDimensions.h"
 #import "CSMessageStatisticsSettings.h"
@@ -142,6 +143,26 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
     } accountSnapshots:accounts epoch:epoch accountReady:ready && epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended()];
     BOOL statisticsEnabled=[states[@"message_statistics"] boolValue];
     BOOL summaryEnabled=!statisticsEnabled && account.length && ready && CSMessageStatisticsAIIsEnabled(account);
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    BOOL hasCover=NO;
+    if (ready && account.length && ![states[@"calendar_image"] boolValue]) {
+        NSDictionary *profiles=[defaults dictionaryForKey:CSCalendarProfileKey(account)];
+        BOOL groups=[defaults boolForKey:@"com.wechat.enhance.chat_group.enabled"];
+        if (profiles.count && groups) {
+            NSDictionary *stored=[defaults dictionaryForKey:@"com.wechat.enhance.chat_group.account_profiles"][account];
+            NSMutableDictionary *visible=[NSMutableDictionary dictionary];
+            visible[CSCalendarDefaultTab]=profiles[CSCalendarDefaultTab];
+            if (![stored isKindOfClass:NSDictionary.class]) stored=nil;
+            NSArray *hidden=[stored[@"hiddenPresetTabs"] isKindOfClass:NSArray.class] ? stored[@"hiddenPresetTabs"] : @[];
+            for (NSString *tab in @[@"preset_1",@"preset_2",@"preset_3"])
+                if (![hidden containsObject:tab]) visible[tab]=profiles[tab];
+            if ([stored[@"customTabs"] isKindOfClass:NSArray.class]) for (NSDictionary *tab in stored[@"customTabs"])
+                if ([tab isKindOfClass:NSDictionary.class] && [tab[@"id"] isKindOfClass:NSString.class])
+                    visible[tab[@"id"]]=profiles[tab[@"id"]];
+            profiles=visible;
+        }
+        hasCover=CSCalendarHasActiveProfile(profiles,groups);
+    }
     // A native account boundary can advance the epoch from another thread while
     // global defaults are being read. Keep global modules, reject the old account.
     BOOL accountsCurrent=ready && CSBackupIsReady() && epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended();
@@ -149,6 +170,7 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
     NSUInteger count=0;
     for (NSString *module in states)
         if ([states[module] boolValue] && (accountsCurrent || ![accountModules containsObject:module])) count++;
+    if (accountsCurrent && hasCover) count++;
     if (accountsCurrent && summaryEnabled) count++;
     return count;
 }
@@ -184,7 +206,7 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
         @[@"background_blur", @"legacy", @[@"com.wechat.tweak.background.blur.enabled"]],
         @[@"ads", @"standard", @[@"com.wechat.enhance.ad_purification.enabled"]],
         @[@"moments", @"standard", @[@"com.wechat.enhance.moments_layout.enabled"]],
-        @[@"calendar_image", @"standard", @[CSCalendarImageEnabledKey, CSCalendarEnabledKey, CSWeatherEnabledKey]],
+        @[@"calendar_image", @"standard", @[CSCalendarImageEnabledKey, CSCalendarEnabledKey, CSWeatherEnabledKey, CSCalendarMessageMemoKey]],
         @[@"background", @"legacy", @[@"BackgroundRunEnabled"]],
         @[@"games", @"standard", @[@"GameCheat_Enabled"]],
         @[@"revoke", @"standard", @[@"com.wechat.enhance.revoke.enabled", @"com.wechat.tweak.hide_revoke_message_enabled"]],
@@ -207,6 +229,8 @@ static NSDictionary *AccountSnapshot(id source, BOOL stored, NSUInteger epoch) {
             @"com.wechat.tweak.disable.immediateRenameUpdate"]]
     ];
     for (NSArray *row in rules) states[row[0]]=@(AnyFeature(reader, row[1], row[2]));
+    NSDictionary *timeOptions=reader(@"standard",CSTimeOptionsKey);
+    states[@"time_machine"]=@(CSTimeOptionsValid(timeOptions) && [timeOptions[@"enabled"] boolValue]);
     NSInteger theme=FeatureInteger(reader(@"standard", @"com.wechat.enhance.home_theme.index"));
     states[@"home_theme"]=@(theme>=1 && theme<=4);
     states[@"entry"]=@(HasCustomEntry(reader));

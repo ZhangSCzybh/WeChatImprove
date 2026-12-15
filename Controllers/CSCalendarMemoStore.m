@@ -95,6 +95,8 @@ static BOOL MemoFailure(NSError **error, NSString *message) {
         if (byDay!=NSOrderedSame) return byDay;
         NSComparisonResult byCompletion=[a[@"completed"] compare:b[@"completed"]];
         if (byCompletion!=NSOrderedSame) return byCompletion;
+        NSComparisonResult byTime=[(a[@"time"] ?: @"") compare:(b[@"time"] ?: @"")];
+        if (byTime!=NSOrderedSame) return byTime;
         return [a[@"createdAt"] compare:b[@"createdAt"]];
     }] ?: @[];
 }
@@ -120,6 +122,21 @@ static BOOL MemoFailure(NSError **error, NSString *message) {
     return YES;
 }
 - (BOOL)saveMemoID:(NSString *)identifier date:(NSString *)dateKey content:(NSString *)content error:(NSError **)error {
+    NSString *time=identifier ? self.items[identifier][@"time"] : nil;
+    return [self saveMemoID:identifier date:dateKey content:content time:time source:nil error:error];
+}
+- (NSDictionary *)memoForSource:(NSDictionary *)source {
+    if (!self.isCurrent || !source[@"sourceID"] || !source[@"sourceSession"]) return nil;
+    NSDictionary *latest=nil;
+    for (NSDictionary *item in self.items.allValues) {
+        if ([source[@"sourceID"] isEqual:item[@"sourceID"]] && [source[@"sourceSession"] isEqual:item[@"sourceSession"]] &&
+            (!latest || [item[@"updatedAt"] compare:latest[@"updatedAt"]]==NSOrderedDescending)) latest=item;
+    }
+    return latest;
+}
+- (BOOL)saveMemoID:(NSString *)identifier date:(NSString *)dateKey content:(NSString *)content
+              time:(NSString *)time source:(NSDictionary *)source error:(NSError **)error {
+    if (time && !CSCalendarMemoValidClock(time)) return MemoFailure(error,@"请选择有效的时间。");
     if (!CSCalendarMemoValidDay(dateKey)) return MemoFailure(error,@"请选择有效的日期。");
     NSString *text=[content stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!text.length || text.length>4096) return MemoFailure(error,@"请填写备忘录内容，最长 4096 个字符。");
@@ -131,7 +148,12 @@ static BOOL MemoFailure(NSError **error, NSString *message) {
     } else {
         identifier=NSUUID.UUID.UUIDString;
         item=[@{@"id":identifier,@"createdAt":now,@"completed":@NO} mutableCopy];
+        if (source) {
+            for (NSString *key in @[@"sourceID",@"sourceName",@"sourceSession",@"sourceTimestamp"])
+                item[key]=[source[key] copy];
+        }
     }
+    item[@"time"]=[time copy];
     item[@"date"]=[dateKey copy]; item[@"content"]=[text copy]; item[@"updatedAt"]=now;
     return [self commitItem:item identifier:identifier error:error];
 }

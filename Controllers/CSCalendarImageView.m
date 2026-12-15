@@ -1,9 +1,14 @@
 #import "CSCalendarImageView.h"
+#import "CSTimeMachineView.h"
 #import "CSCalendarImageDates.h"
 #import "CSCalendarImagePreferences.h"
 #import "CSCalendarImageStore.h"
+#import "CSManagedImageLoad.h"
 #import "CSCalendarMemoStore.h"
 #import "CSWeatherHomeView.h"
+#import "CSWeatherAccess.h"
+#import "CSBackupBootstrap.h"
+#import <EventKit/EventKit.h>
 #import "CSListCornerConfiguration.h"
 #import <math.h>
 
@@ -22,7 +27,11 @@ static const CGFloat CSCalendarGridHeight = 148;
 @interface CSCalendarFortnightView : UIView
 @property(nonatomic, strong) UILabel *period, *today;
 @property(nonatomic, copy) NSArray<UILabel *> *weekdays, *numbers;
-@property(nonatomic, copy) NSArray<UIView *> *dots;
+@property(nonatomic, copy) NSArray<NSArray<UIView *> *> *dots;
+@property(nonatomic, copy) NSSet<NSString *> *eventDays, *festivalDays;
+@property(nonatomic, copy) NSArray *markerScope;
+@property(nonatomic, copy) NSString *gridTimeZone;
+@property(nonatomic) NSUInteger markerGeneration;
 @property(nonatomic, copy) NSArray<CSCalendarDayButton *> *buttons;
 @property(nonatomic, copy) void (^onSelectDate)(NSString *);
 @property(nonatomic) NSInteger todayRGB;
@@ -59,10 +68,12 @@ static const CGFloat CSCalendarGridHeight = 148;
             UILabel *number=[self labelWithSize:15.5 weight:UIFontWeightMedium];
             number.isAccessibilityElement=NO;
             [numbers addObject:number];
-            UIView *dot=[UIView new];
-            dot.layer.cornerRadius=2;
-            [dots addObject:dot];
-            [self addSubview:dot];
+            NSArray *markers=@[[UIView new],[UIView new],[UIView new]];
+            for (UIView *dot in markers) {
+                dot.layer.cornerRadius=2;
+                [self addSubview:dot];
+            }
+            [dots addObject:markers];
             CSCalendarDayButton *button=[CSCalendarDayButton new];
             button.layer.cornerRadius=12;
             [button addTarget:self action:@selector(selectDay:) forControlEvents:UIControlEventTouchUpInside];
@@ -79,9 +90,11 @@ static const CGFloat CSCalendarGridHeight = 148;
                                           UIApplicationSignificantTimeChangeNotification, UIApplicationDidBecomeActiveNotification]) {
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshDates:) name:name object:nil];
         }
-        for (NSString *name in @[CSCalendarMemosDidChangeNotification,@"CSBackupAccountChanged"]) {
-            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshMarkers:) name:name object:nil];
-        }
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshMarkers:)
+            name:CSCalendarMemosDidChangeNotification object:nil];
+        for (NSString *name in @[@"CSBackupAccountChanged", @"CSCalendarFortnightChanged", CSWeatherAccessChanged,
+                                 @"com.wechat.tweak.settings_changed"])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshCalendar:) name:name object:nil];
         [self refreshDates:nil];
     }
     return self;
@@ -91,21 +104,84 @@ static const CGFloat CSCalendarGridHeight = 148;
     if (self.onSelectDate && button.dateKey.length) self.onSelectDate(button.dateKey);
 }
 
+- (void)setOnSelectDate:(void (^)(NSString *))onSelectDate {
+    BOOL changed=(!_onSelectDate != !onSelectDate);
+    _onSelectDate=[onSelectDate copy];
+    if (changed) [self refreshCalendar:nil];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) [self refreshDates:nil];
+    else ++self.markerGeneration;
+}
+
+- (void)refreshCalendar:(NSNotification *)notification {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshCalendar:notification]; });
+        return;
+    }
+    NSUInteger generation=++self.markerGeneration;
+    NSUInteger epoch=CSBackupAccountEpoch();
+    BOOL ready=self.onSelectDate && CSBackupIsReady() && !CSBackupAccountIsSuspended();
+    BOOL readable=ready && CSWeatherAccess.showCalendarEvents && CSWeatherAccess.canReadEvents;
+    NSArray *scope=@[@(epoch),@(ready),@(readable),@(self.onSelectDate!=nil),self.buttons.firstObject.dateKey ?: @"",self.gridTimeZone ?: @""];
+    if (![self.markerScope isEqual:scope]) {
+        self.markerScope=scope;
+        self.eventDays=nil;
+        self.festivalDays=nil;
+        [self refreshMarkers:nil];
+    }
+    if (!ready || !self.window) return;
+    __weak typeof(self) weakSelf=self;
+    [CSWeatherAccess loadCalendarFrom:NSDate.date days:14 completion:^(NSDictionary *entries) {
+        CSCalendarFortnightView *view=weakSelf;
+        if (!view || view.markerGeneration!=generation || epoch!=CSBackupAccountEpoch() || CSBackupAccountIsSuspended()) return;
+        if (readable!=(CSWeatherAccess.showCalendarEvents && CSWeatherAccess.canReadEvents)) {
+            [view refreshCalendar:nil];
+            return;
+        }
+        NSMutableSet *events=[NSMutableSet set], *festivals=[NSMutableSet set];
+        for (NSString *day in entries) {
+            for (NSDictionary *entry in entries[day]) {
+                if ([entry[@"holiday"] boolValue]) [festivals addObject:day];
+                else [events addObject:day];
+            }
+        }
+        if ([view.eventDays isEqual:events] && [view.festivalDays isEqual:festivals]) return;
+        view.eventDays=events;
+        view.festivalDays=festivals;
+        [view refreshMarkers:nil];
+    }];
+}
+
 - (void)refreshMarkers:(NSNotification *)notification {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshMarkers:nil]; });
         return;
     }
     // The settings preview never reads memo contents or the real set of dates.
-    CSCalendarMemoStore *store=self.onSelectDate ? [CSCalendarMemoStore currentStore] : nil;
+    CSCalendarMemoStore *store=self.onSelectDate && CSBackupIsReady() && !CSBackupAccountIsSuspended() ? [CSCalendarMemoStore currentStore] : nil;
     for (NSUInteger i=0; i<self.buttons.count; i++) {
         CSCalendarDayButton *button=self.buttons[i];
         NSInteger state=self.onSelectDate ? [store markerForDate:button.dateKey] : (i==2 ? 1 : i==9 ? 2 : 0);
-        self.dots[i].hidden=state==0;
-        self.dots[i].backgroundColor=state==1 ? UIColor.systemGreenColor : UIColor.systemGrayColor;
-        button.accessibilityValue=state==1 ? @"有未完成备忘录" : state==2 ? @"备忘录已完成" : nil;
-        button.accessibilityHint=@"轻点查看或新增备忘录";
+        BOOL event=self.onSelectDate ? [self.eventDays containsObject:button.dateKey] : (i==2 || i==5);
+        BOOL holiday=self.onSelectDate ? [self.festivalDays containsObject:button.dateKey] : i==11;
+        NSArray<UIView *> *markers=self.dots[i];
+        markers[0].hidden=state==0;
+        markers[0].backgroundColor=state==1 ? UIColor.systemGreenColor : UIColor.systemGrayColor;
+        markers[1].hidden=!event;
+        markers[1].backgroundColor=UIColor.systemBlueColor;
+        markers[2].hidden=!holiday;
+        markers[2].backgroundColor=UIColor.systemOrangeColor;
+        NSMutableArray *labels=[NSMutableArray array];
+        if (state) [labels addObject:state==1 ? @"有未完成备忘录" : @"备忘录已完成"];
+        if (event) [labels addObject:@"有系统日程"];
+        if (holiday) [labels addObject:@"节日"];
+        button.accessibilityValue=[labels componentsJoinedByString:@"，"];
+        button.accessibilityHint=@"轻点查看日程和备忘录";
     }
+    [self setNeedsLayout];
 }
 
 - (void)applyTodayColor {
@@ -123,6 +199,11 @@ static const CGFloat CSCalendarGridHeight = 148;
     }
     NSDate *today = NSDate.date;
     NSTimeZone *zone = NSTimeZone.localTimeZone;
+    if ([self.gridTimeZone isEqual:zone.name] && [self.buttons.firstObject.dateKey isEqual:CSCalendarMemoDateKey(today)]) {
+        [self refreshCalendar:nil];
+        return;
+    }
+    self.gridTimeZone=zone.name;
     NSArray<NSDateComponents *> *days = CSCalendarImageDates(today, zone);
     NSArray *names = @[@"日", @"一", @"二", @"三", @"四", @"五", @"六"];
     self.period.text = CSCalendarImagePeriodTitle(days);
@@ -149,7 +230,7 @@ static const CGFloat CSCalendarGridHeight = 148;
                                     (long)date.year, (long)date.month, (long)date.day, weekday];
     }
     [self applyTodayColor];
-    [self refreshMarkers:nil];
+    [self refreshCalendar:nil];
 }
 
 - (void)layoutSubviews {
@@ -165,7 +246,13 @@ static const CGFloat CSCalendarGridHeight = 148;
         if (i<7) self.weekdays[i].frame=CGRectMake(x,35,column,19);
         self.numbers[i].frame=i ? CGRectMake(x,y+3,column,28) :
             CGRectMake(x+(column-diameter)/2,y+17-diameter/2,diameter,diameter);
-        self.dots[i].frame=CGRectMake(x+column/2-2,y+34,4,4);
+        NSUInteger visible=0;
+        for (UIView *dot in self.dots[i]) if (!dot.hidden) visible++;
+        CGFloat origin=x+column/2-(7.0*visible-3)/2;
+        for (UIView *dot in self.dots[i]) if (!dot.hidden) {
+            dot.frame=CGRectMake(origin,y+34,4,4);
+            origin+=7;
+        }
         self.buttons[i].frame=CGRectMake(x,y,column,44);
     }
     self.numbers.firstObject.layer.cornerRadius = diameter / 2;
@@ -174,6 +261,9 @@ static const CGFloat CSCalendarGridHeight = 148;
 
 @interface CSCalendarImageView ()
 @property(nonatomic, strong) UIImageView *banner;
+@property(nonatomic, strong) CSTimeMachineView *machine;
+@property(nonatomic, strong) NSCache<NSString *,UIImage *> *bannerCache;
+@property(nonatomic) BOOL awaitingBanner, bannerFailed;
 @property(nonatomic, strong) CSCalendarFortnightView *calendar;
 @property(nonatomic, strong) CSWeatherHomeView *weather;
 @property(nonatomic, copy) NSString *requestedPath;
@@ -196,24 +286,52 @@ static const CGFloat CSCalendarGridHeight = 148;
         _banner.contentMode = UIViewContentModeScaleAspectFill;
         _banner.clipsToBounds = YES;
         [self addSubview:_banner];
-        [self reloadPreferences];
+        _bannerCache = [NSCache new];
+        _bannerCache.countLimit = 6;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(retryFailedBanner:)
+            name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
 
+- (void)setPreferences:(NSUserDefaults *)preferences {
+    if (_preferences == preferences) return;
+    _preferences = preferences;
+    [self.weather removeFromSuperview];
+    self.weather = nil;
+    // The next reload rebinds the active time machine, even across group changes.
+    [self.calendar removeFromSuperview];
+    self.calendar = nil;
+    [self setNeedsLayout];
+}
+
 - (void)reloadPreferences {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSUserDefaults *defaults = self.preferences ?: NSUserDefaults.standardUserDefaults;
+    BOOL showMachine = [defaults boolForKey:CSTimeMachineEnabledKey];
+    if (showMachine && !self.machine) {
+        self.machine = [[CSTimeMachineView alloc] initWithPreferences:defaults preview:!self.onSelectDate];
+        self.machine.onImageRead = self.onImageRead;
+        [self addSubview:self.machine];
+        [self setNeedsLayout];
+    } else if (showMachine) {
+        [self.machine reloadWithPreferences:defaults];
+    } else if (self.machine) {
+        [self.machine removeFromSuperview];
+        self.machine = nil;
+        [self setNeedsLayout];
+    }
     CSListCornerSnapshot *style = CSListCornerConfiguration.sharedConfiguration.snapshot;
     CGFloat radius = style.enabled ? style.radius : 12;
     if (self.layer.cornerRadius != radius) self.layer.cornerRadius = radius;
     BOOL showCalendar = CSCalendarIsVisible(defaults);
-    BOOL showWeather = [defaults boolForKey:CSWeatherEnabledKey];
+    BOOL showWeather = !showMachine && [defaults boolForKey:CSWeatherEnabledKey];
     CGFloat oldHeight = self.weather.cardHeight;
     if (showWeather) {
         if (!self.weather) {
             self.weather=[CSWeatherHomeView new];
             [self addSubview:self.weather];
         }
+        self.weather.preferences = defaults;
         [self.weather reloadForPreview:!self.onSelectDate];
     } else if (self.weather) {
         [self.weather removeFromSuperview];
@@ -235,43 +353,70 @@ static const CGFloat CSCalendarGridHeight = 148;
         self.calendar.todayRGB=CSCalendarTodayRGB(defaults);
         [self.calendar applyTodayColor];
     }
-    NSString *path = [defaults boolForKey:CSCalendarImageEnabledKey] ? [defaults stringForKey:CSCalendarImagePathKey] : nil;
+    NSString *path = !showMachine && [defaults boolForKey:CSCalendarImageEnabledKey] ? [defaults stringForKey:CSCalendarImagePathKey] : nil;
     if (!path.length) path = nil;
     if (self.requestedPath == path || [self.requestedPath isEqualToString:path]) return;
     self.requestedPath = path;
     self.imageGeneration++;
-    self.banner.image = nil;
+    self.bannerFailed = NO;
+    UIImage *cached = path ? [self.bannerCache objectForKey:path] : nil;
+    self.awaitingBanner = path && !cached;
+    self.banner.image = cached;
+    if (cached) [self fadeInBanner];
     [self setNeedsLayout];
-    if (path) [self loadBannerAtPath:path generation:self.imageGeneration];
+    if (self.awaitingBanner) [self loadBannerAtPath:path generation:self.imageGeneration];
+}
+
+- (void)fadeInBanner {
+    if (UIAccessibilityIsReduceMotionEnabled() || !self.window) return;
+    self.banner.alpha = 0;
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState
+        animations:^{ self.banner.alpha = 1; } completion:nil];
+}
+
+- (void)retryFailedBanner:(NSNotification *)note {
+    // A banner-only card is detached at zero height. Keep it collapsed until a
+    // retry succeeds, then ask the owner to reattach it.
+    if (!self.bannerFailed || !self.requestedPath.length) return;
+    self.bannerFailed = NO;
+    [self loadBannerAtPath:self.requestedPath generation:self.imageGeneration];
 }
 
 - (void)loadBannerAtPath:(NSString *)path generation:(NSUInteger)generation {
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        @autoreleasepool {
-            NSData *bytes = [CSCalendarImageStore imageDataAtPath:path];
-            UIImage *source = bytes.length ? [UIImage imageWithData:bytes] : nil;
-            UIImage *image = [source imageByPreparingThumbnailOfSize:CGSizeMake(1536, 1536)];
-            if (!image) return;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                CSCalendarImageView *view = weakSelf;
-                if (!view || generation != view.imageGeneration) return;
-                NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-                if (![defaults boolForKey:CSCalendarImageEnabledKey] || ![[defaults stringForKey:CSCalendarImagePathKey] isEqual:path]) return;
-                view.banner.image = image;
-                [view setNeedsLayout];
-                if (view.onHeightChanged) view.onHeightChanged();
-            });
+    CSManagedImageLoad(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^BOOL{
+        CSCalendarImageView *view = weakSelf;
+        if (!view || generation != view.imageGeneration) return NO;
+        NSUserDefaults *defaults = view.preferences ?: NSUserDefaults.standardUserDefaults;
+        return ![defaults boolForKey:CSTimeMachineEnabledKey] && [defaults boolForKey:CSCalendarImageEnabledKey] &&
+            [[defaults stringForKey:CSCalendarImagePathKey] isEqual:path];
+    }, ^UIImage *{
+        NSData *data = [CSCalendarImageStore imageDataAtPath:path];
+        UIImage *source = data.length ? [UIImage imageWithData:data] : nil;
+        return [source imageByPreparingThumbnailOfSize:CGSizeMake(1536, 1536)];
+    }, ^(UIImage *image) {
+        CSCalendarImageView *view = weakSelf;
+        BOOL heightChanged = view.awaitingBanner != (image != nil);
+        view.awaitingBanner = NO;
+        view.bannerFailed = !image;
+        view.banner.image = image;
+        if (image) {
+            [view.bannerCache setObject:image forKey:path];
+            [view fadeInBanner];
         }
+        [view setNeedsLayout];
+        if (view.onImageRead) view.onImageRead(path, image != nil);
+        if (heightChanged && view.onHeightChanged) view.onHeightChanged();
     });
 }
 
 - (CGFloat)bannerHeightForWidth:(CGFloat)width {
-    return self.banner.image ? round(width * 86 / 360) : 0;
+    return self.banner.image || self.awaitingBanner ? round(width * 86 / 360) : 0;
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
     if (!isfinite(width) || width <= 0) return 0;
+    if (self.machine) return [self.machine heightForWidth:width];
     return [self bannerHeightForWidth:width] + (self.calendar ? CSCalendarGridHeight : self.weather.cardHeight);
 }
 
@@ -279,6 +424,7 @@ static const CGFloat CSCalendarGridHeight = 148;
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat bannerHeight = [self bannerHeightForWidth:width];
+    self.machine.frame = self.bounds;
     self.banner.frame = CGRectMake(0, 0, width, bannerHeight);
     self.calendar.frame = CGRectMake(0, bannerHeight, width, CSCalendarGridHeight);
     self.weather.frame = CGRectMake(0, bannerHeight, width, self.weather.cardHeight);

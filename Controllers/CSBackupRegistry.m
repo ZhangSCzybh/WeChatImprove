@@ -1,5 +1,8 @@
 #import "CSBackupRegistry.h"
-#import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
+#import "CSTimeMachineConfig.h"
+#import "CSTimeBook.h"
+#import "CSTimeJournalSchema.h"
 #import "CSCalendarMemoSchema.h"
 #import "CSScheduledTaskStore.h"
 #import "CSGroupChatStore.h"
@@ -122,6 +125,26 @@ static BOOL CSContacts(id value) {
         [keys addObject:[NSString stringWithFormat:@"%@%@.%@",CSStatisticsPrefix,field,account]];
     return [keys copy];
 }
++ (NSString *)timeAccountForKey:(NSString *)key {
+    if (![key isKindOfClass:NSString.class]) return nil;
+    NSString *prefix=[key hasPrefix:CSTimeBookPrefix] ? CSTimeBookPrefix :
+                     [key hasPrefix:CSTimeJournalPrefix] ? CSTimeJournalPrefix : nil;
+    if (!prefix) return nil;
+    NSString *account=[key substringFromIndex:prefix.length];
+    return CSAccountID(account) ? account : nil;
+}
++ (NSString *)privateJournalOwner:(NSDictionary *)snapshot {
+    if (![snapshot isKindOfClass:NSDictionary.class] || ![snapshot[@"fields"] isKindOfClass:NSArray.class]) return nil;
+    NSString *owner=nil;
+    for (NSDictionary *field in snapshot[@"fields"]) {
+        if (![field isKindOfClass:NSDictionary.class] || ![field[@"key"] isKindOfClass:NSString.class] ||
+            ![field[@"key"] hasPrefix:CSTimeJournalPrefix]) continue;
+        owner=[self timeAccountForKey:field[@"key"]];
+        if (!owner || ![snapshot[@"source"] isKindOfClass:NSDictionary.class] ||
+            ![owner isEqual:snapshot[@"source"][@"account"]]) return @"";
+    }
+    return owner;
+}
 + (NSString *)memoAccountForKey:(NSString *)key {
     if (![key isKindOfClass:NSString.class] || ![key hasPrefix:CSCalendarMemoPrefix]) return nil;
     NSString *owner=[key substringFromIndex:CSCalendarMemoPrefix.length];
@@ -168,7 +191,11 @@ static BOOL CSContacts(id value) {
             @[@"standard",@"com.wechat.enhance.message_statistics.enabled",@"message_statistics",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.friend_check.progress_position",@"friend_check",@"dictionary",@"global",@""],
             @[@"standard",@"com.wechat.enhance.moments_layout.enabled",@"moments_layout",@"bool",@"global",@""],
+            @[@"standard",CSTimeOptionsKey,@"time_machine",@"dictionary",@"global",@""],
             @[@"standard",CSCalendarImageEnabledKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarShowEventsKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarMessageMemoKey,@"calendar_image",@"bool",@"global",@""],
+            @[@"standard",CSCalendarRecognizeTimeKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",CSCalendarEnabledKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",CSCalendarAboveKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",CSCalendarTopGapKey,@"calendar_image",@"number",@"global",@""],
@@ -180,6 +207,7 @@ static BOOL CSContacts(id value) {
             @[@"standard",CSWeatherSourceKey,@"calendar_image",@"number",@"global",@""],
             @[@"standard",CSWeatherCityKey,@"calendar_image",@"string",@"global",@""],
             @[@"standard",CSWeatherCountKey,@"calendar_image",@"number",@"global",@""],
+            @[@"standard",CSWeatherDetailCountKey,@"calendar_image",@"number",@"global",@""],
             @[@"standard",CSWeatherAirKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",CSWeatherRemindKey,@"calendar_image",@"bool",@"global",@""],
             @[@"standard",@"com.wechat.enhance.ad_purification.enabled",@"ad_purification",@"bool",@"global",@""],
@@ -614,7 +642,7 @@ static BOOL CSContacts(id value) {
     return entries;
 }
 + (NSDictionary<NSString *,NSString *> *)moduleTitles {
-    return @{@"home_theme":@"首页调色",@"avatar":@"头像",@"background":@"后台与隐私模糊",@"privacy":@"收藏保护",@"layout":@"布局与字体",@"bubble":@"气泡与连续消息",@"groups":@"会话分组",@"list":@"列表圆角",@"input":@"输入文本",@"message_time":@"消息时间",@"red_envelopes":@"红包设置",@"tabbar":@"底栏样式",@"attachments":@"附件布局",@"updates":@"更新控制",@"entry":@"插件入口",@"ui":@"界面精简",@"navigation":@"聊天导航",@"touch":@"触摸轨迹",@"version":@"版本设置",@"backup":@"备份设置",@"revoke":@"防撤回",@"message_actions":@"消息操作",@"transfers":@"转账设置",@"timeline":@"朋友圈尾巴",@"games":@"游戏设置",@"custom_text":@"界面文字",@"scheduled_tasks":@"定时任务",@"ai_reply":@"AI 自动回复",@"group_chat_tools":@"群聊功能",@"automation":@"自动功能",@"client_guard":@"反检测",@"ad_purification":@"广告净化",@"moments_layout":@"朋友圈布局",@"calendar_image":@"日历图片",@"calendar_memos":@"日历备忘录",@"quick_panel":@"快捷面板",@"video_parse":@"视频解析",@"message_statistics":@"消息统计",@"friend_check":@"好友检测浮窗"};
+    return @{@"home_theme":@"首页调色",@"avatar":@"头像",@"background":@"后台与隐私模糊",@"privacy":@"收藏保护",@"layout":@"布局与字体",@"bubble":@"气泡与连续消息",@"groups":@"会话分组",@"list":@"列表圆角",@"input":@"输入文本",@"message_time":@"消息时间",@"red_envelopes":@"红包设置",@"tabbar":@"底栏样式",@"attachments":@"附件布局",@"updates":@"更新控制",@"entry":@"插件入口",@"ui":@"界面精简",@"navigation":@"聊天导航",@"touch":@"触摸轨迹",@"version":@"版本设置",@"backup":@"备份设置",@"revoke":@"防撤回",@"message_actions":@"消息操作",@"transfers":@"转账设置",@"timeline":@"朋友圈尾巴",@"games":@"游戏设置",@"custom_text":@"界面文字",@"scheduled_tasks":@"定时任务",@"ai_reply":@"AI 自动回复",@"group_chat_tools":@"群聊功能",@"automation":@"自动功能",@"client_guard":@"反检测",@"ad_purification":@"广告净化",@"moments_layout":@"朋友圈布局",@"calendar_image":@"日历图片",@"calendar_memos":@"日历备忘录",@"time_machine":@"时光机器",@"time_journal":@"时光机私人记录",@"quick_panel":@"快捷面板",@"video_parse":@"视频解析",@"message_statistics":@"消息统计",@"friend_check":@"好友检测浮窗"};
 }
 + (NSDictionary *)entryForDomain:(NSString *)domain key:(NSString *)key {
     if (![domain isKindOfClass:NSString.class] || ![key isKindOfClass:NSString.class]) return nil;
@@ -629,6 +657,13 @@ static BOOL CSContacts(id value) {
         return @{@"domain":CSAutomationBackupDomain,@"key":key,@"module":@"automation",@"type":@"dictionary",@"scope":@"account"};
     if ([domain isEqual:@"standard"] && [key hasPrefix:CSSelectionPrefix] && CSAccountID([key substringFromIndex:CSSelectionPrefix.length]))
         return @{@"domain":@"standard",@"key":key,@"module":@"groups",@"type":@"dictionary",@"scope":@"account"};
+    if ([domain isEqual:@"standard"] && CSAccountID(CSCalendarProfileOwner(key)))
+        return @{@"domain":domain,@"key":key,@"module":@"calendar_image",@"type":@"dictionary",@"scope":@"account",@"resource":@"covers"};
+    if ([domain isEqual:@"standard"] && [self timeAccountForKey:key]) {
+        BOOL book=[key hasPrefix:CSTimeBookPrefix];
+        return @{@"domain":domain,@"key":key,@"module":book ? @"time_machine" : @"time_journal",
+                 @"type":@"dictionary",@"scope":@"account",@"resource":book ? @"time_books" : @"time_records"};
+    }
     if ([domain isEqual:@"standard"] && [self memoAccountForKey:key])
         return @{@"domain":domain,@"key":key,@"module":@"calendar_memos",@"type":@"dictionary",@"scope":@"account"};
     NSString *field=[domain isEqual:@"standard"] ? CSStatisticsField(key) : nil;
@@ -649,11 +684,13 @@ static BOOL CSContacts(id value) {
         if ([type isEqual:@"bool"]) valid=CSBoolean(value);
         else if ([type isEqual:@"number"]) {
             valid=CSNumber(value);
-            if (valid && [registered[@"module"] isEqual:@"calendar_image"]) {
+            if (valid && [key isEqual:CSWeatherDetailCountKey]) {
+                valid=[CSWeatherDetailCountOptions() containsObject:value];
+            } else if (valid && [registered[@"module"] isEqual:@"calendar_image"]) {
                 NSInteger minimum=[key isEqual:CSWeatherCountKey] ? 1 : 0;
                 NSInteger maximum=[key isEqual:CSCalendarTodayRGBKey] ? 0xffffff : CSCalendarMaxGap;
                 if ([key isEqual:CSWeatherStyleKey]) maximum=2;
-                if ([key isEqual:CSWeatherSourceKey]) maximum=1;
+                if ([key isEqual:CSWeatherSourceKey]) maximum=2;
                 if ([key isEqual:CSWeatherCountKey]) maximum=3;
                 valid=CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID() &&
                     [value doubleValue]>=minimum && [value doubleValue]<=maximum && [value doubleValue]==[value integerValue];
@@ -720,7 +757,43 @@ static BOOL CSContacts(id value) {
                 }
             } else valid=CSStrings(value);
         } else if ([type isEqual:@"dictionary"]) {
-            if ([registered[@"module"] isEqual:@"calendar_memos"]) {
+            if ([key isEqual:CSTimeOptionsKey]) {
+                valid=CSTimeOptionsValid(value);
+            } else if ([registered[@"resource"] isEqual:@"time_books"]) {
+                valid=CSTimeBookValid(value,[self timeAccountForKey:key]);
+            } else if ([registered[@"resource"] isEqual:@"time_records"]) {
+                valid=CSTimeJournalValid(value,[self timeAccountForKey:key]);
+            } else if ([registered[@"resource"] isEqual:@"covers"]) {
+                valid=[value isKindOfClass:NSDictionary.class] && [value count]<=512;
+                if (valid) for (NSString *tab in value) {
+                    NSDictionary *profile=value[tab];
+                    if (!CSNonemptyString(tab) || tab.length>256 || ![profile isKindOfClass:NSDictionary.class]) { valid=NO; break; }
+                    BOOL root=[tab isEqual:CSCalendarDefaultTab];
+                    for (NSString *field in profile) {
+                        id v=profile[field];
+                        if ([field isEqual:CSTimeMachineEnabledKey] || (!root && [field isEqual:CSCalendarFollowKey])) valid=CSBoolean(v);
+                        else if ([field isEqual:CSCalendarAlbumKey]) {
+                            valid=[v isKindOfClass:NSDictionary.class] && [v count]<=512;
+                            if (valid) for (NSString *chat in v) {
+                                NSDictionary *saved=v[chat];
+                                if (!CSCalendarMemoValidSourceText(chat) || ![saved isKindOfClass:NSDictionary.class] ||
+                                    !CSOnlyKeys(saved,@[@"start",@"caption",CSCalendarPhotoKey]) ||
+                                    (saved[@"start"] && !CSCalendarMemoValidDay(saved[@"start"])) ||
+                                    (saved[@"caption"] && (!CSCalendarMemoValidSourceText(saved[@"caption"]) || [saved[@"caption"] length]>80)) ||
+                                    (saved[CSCalendarPhotoKey] && !CSNonemptyString(saved[CSCalendarPhotoKey]))) { valid=NO; break; }
+                            }
+                        }
+                        else if ([field isEqual:CSTimeMachineConfigKey])
+                            valid=CSTimeMachineConfigValid(v) && [v[@"account"] isEqual:CSCalendarProfileOwner(key)];
+                        else if ([field isEqual:CSCalendarPhotoKey] || (!root && [field isEqual:CSCalendarImagePathKey])) valid=CSNonemptyString(v);
+                        else valid=!root && [CSCalendarLocalKeys() containsObject:field] &&
+                            [self validateValue:v entry:[self entryForDomain:@"standard" key:field] error:nil];
+                        if (!valid) break;
+                    }
+                    if (!valid || [profile[CSCalendarEnabledKey] boolValue]+[profile[CSWeatherEnabledKey] boolValue]+
+                        [profile[CSTimeMachineEnabledKey] boolValue]>1) { valid=NO; break; }
+                }
+            } else if ([registered[@"module"] isEqual:@"calendar_memos"]) {
                 valid=CSCalendarMemoValidState(value,[self memoAccountForKey:key]);
             } else if ([key isEqual:CSVideoParseSettingsPreferenceKey]) {
                 valid = CSVideoParseSettingsValid(value);

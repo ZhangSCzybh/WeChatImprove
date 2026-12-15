@@ -28,6 +28,20 @@ NS_INLINE BOOL CSCalendarMemoValidTime(NSNumber *time) {
         isfinite(time.doubleValue) && time.doubleValue>=0 && time.doubleValue<253402300800.0;
 }
 
+NS_INLINE BOOL CSCalendarMemoValidClock(NSString *clock) {
+    if (![clock isKindOfClass:NSString.class] || clock.length!=5 || [clock characterAtIndex:2]!=':') return NO;
+    for (NSUInteger i=0; i<5; ++i) {
+        unichar c=[clock characterAtIndex:i];
+        if (i!=2 && (c<'0' || c>'9')) return NO;
+    }
+    return [clock substringToIndex:2].integerValue<24 && [clock substringFromIndex:3].integerValue<60;
+}
+
+NS_INLINE BOOL CSCalendarMemoValidSourceText(NSString *value) {
+    return [value isKindOfClass:NSString.class] && value.length && value.length<=256 &&
+        [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
+}
+
 /// Shared by local reads and backup validation, including the embedded owner.
 NS_INLINE BOOL CSCalendarMemoValidState(NSDictionary *state, NSString *owner) {
     if (![state isKindOfClass:NSDictionary.class] || state.count!=2 || ![state[@"account"] isEqual:owner]) return NO;
@@ -46,7 +60,18 @@ NS_INLINE BOOL CSCalendarMemoValidState(NSDictionary *state, NSString *owner) {
         NSNumber *done=item[@"completed"];
         if (![done isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)done)!=CFBooleanGetTypeID() ||
             !CSCalendarMemoValidTime(item[@"createdAt"]) || !CSCalendarMemoValidTime(item[@"updatedAt"])) return NO;
-        if (done.boolValue ? (item.count!=7 || !CSCalendarMemoValidTime(item[@"completedAt"])) : item.count!=6) return NO;
+        NSUInteger expected=done.boolValue ? 7 : 6;
+        if (done.boolValue && !CSCalendarMemoValidTime(item[@"completedAt"])) return NO;
+        if (item[@"time"]) {
+            if (!CSCalendarMemoValidClock(item[@"time"])) return NO;
+            ++expected;
+        }
+        if (item[@"sourceID"]) {
+            if (!CSCalendarMemoValidSourceText(item[@"sourceID"]) || !CSCalendarMemoValidSourceText(item[@"sourceName"]) ||
+                !CSCalendarMemoValidSourceText(item[@"sourceSession"]) || !CSCalendarMemoValidTime(item[@"sourceTimestamp"])) return NO;
+            expected+=4;
+        }
+        if (item.count!=expected) return NO;
     }
     return YES;
 }

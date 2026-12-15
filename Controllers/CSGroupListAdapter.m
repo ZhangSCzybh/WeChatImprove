@@ -5,7 +5,7 @@
 #import "CSCloseFriendListShield.h"
 #import "CSGroupPreferences.h"
 #import "CSGroupAppearance.h"
-#import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
 #import "CSCalendarImageView.h"
 #import "CSCalendarMemoListViewController.h"
 #import "CSListCornerConfiguration.h"
@@ -60,6 +60,7 @@ static BOOL Option(NSString *suffix) {
 @property (nonatomic, strong) CSGroupPreferences *preferences;
 @property (nonatomic, strong) WESessionTabContainerView *chrome;
 @property (nonatomic, strong) CSCalendarImageView *calendarCard;
+@property (nonatomic, strong) CSCalendarProfile *calendarProfile;
 @property (nonatomic, strong) UIView *headerContainer;
 @property (nonatomic, strong) UIView *nativeHeader;
 @property (nonatomic, readwrite) BOOL updatingHeader;
@@ -935,20 +936,34 @@ static CSGroupTableProxy *CSGroupInstalledDelegateProxy(UITableView *table) {
     if (owner) CSCalendarPresentMemos((UIViewController *)owner,dateKey);
 }
 - (CGRect)calendarFrameForWidth:(CGFloat)width {
-    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    if (![defaults boolForKey:CSCalendarEnabledKey] && ![defaults boolForKey:CSCalendarImageEnabledKey] &&
+    NSString *account=CSGroupCurrentAccountID();
+    NSString *tab=self.chromeVisible && [self.preferences.accountID isEqual:account] ?
+        (self.publishedTabID ?: self.preferences.selectedTabID) : CSCalendarDefaultTab;
+    if (![self.calendarProfile.account isEqual:account]) {
+        [self.calendarCard removeFromSuperview];
+        self.calendarCard=nil;
+        self.calendarProfile=nil;
+    }
+    if (!account.length) return CGRectZero;
+    if (![self.calendarProfile.tab isEqual:tab]) {
+        self.calendarProfile=[[CSCalendarProfile alloc] initWithDefaults:NSUserDefaults.standardUserDefaults account:account tab:tab];
+    } else [self.calendarProfile refresh];
+    NSUserDefaults *defaults=self.calendarProfile;
+    if (![defaults boolForKey:CSTimeMachineEnabledKey] && ![defaults boolForKey:CSCalendarEnabledKey] && ![defaults boolForKey:CSCalendarImageEnabledKey] &&
         ![defaults boolForKey:CSWeatherEnabledKey]) {
         [self.calendarCard removeFromSuperview];
         self.calendarCard=nil;
         return CGRectZero;
     }
-    if (self.searching || CSGroupIsFoldedController(self.controller) || !CSGroupCurrentAccountID().length) return CGRectZero;
+    if (self.searching || CSGroupIsFoldedController(self.controller)) return CGRectZero;
     if (!self.calendarCard) {
         self.calendarCard=[CSCalendarImageView new];
         __weak typeof(self) weakSelf=self;
         self.calendarCard.onHeightChanged=^{ [weakSelf layout]; };
         self.calendarCard.onSelectDate=^(NSString *dateKey){ [weakSelf presentMemosForDate:dateKey]; };
-    } else [self.calendarCard reloadPreferences];
+    }
+    self.calendarCard.preferences=defaults;
+    [self.calendarCard reloadPreferences];
     CSListCornerSnapshot *style=CSListCornerConfiguration.sharedConfiguration.snapshot;
     CGFloat left=style.enabled ? style.leftMargin : 15;
     CGFloat right=style.enabled ? style.rightMargin : 15;

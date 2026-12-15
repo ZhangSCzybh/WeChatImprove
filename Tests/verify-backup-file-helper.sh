@@ -17,7 +17,7 @@ manager = Path('Controllers/CSBackupManager.m').read_text()
 hook = Path('Hooks/RepeatHooks.xm').read_text()
 menu = Path('Controllers/CSBackupFileHelperMenu.m').read_text()
 (work/'BackupSendUI.h').write_text(section(settings, '- (NSString *)fileHelperFilename:', '- (void)showRecord:'))
-(work/'BackupIO.h').write_text(section(manager, '- (void)importURL:', '- (void)exportSnapshot:'))
+(work/'BackupIO.h').write_text(section(manager, '- (void)importURL:', '- (void)remove:'))
 (work/'BackupMenu.h').write_text(menu[menu.index('@interface CSBackupFileHelperMenu'):]+
     section(hook, 'static NSArray *CSAppendMessageMenuItem(', 'static NSArray *CSVideoParseMenuItems(')+
     section(hook, 'static NSArray *CSBackupRestoreMenuItems(', '%hook CommonMessageCellView'))
@@ -31,4 +31,4 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecat
     Controllers/CSGroupChatStore.m Controllers/CSGroupChatTemplate.m Controllers/CSBackupRegistry.m \
     Controllers/CSBackupCodec.m Controllers/CSBackupAssets.m Controllers/CSPluginStorage.m Controllers/CSBackupStore.m \
     Tests/BackupFileHelperTests.m -o "$work/tests"
-"$work/tests" "$work"
+TMPDIR="$work" "$work/tests" "$work"

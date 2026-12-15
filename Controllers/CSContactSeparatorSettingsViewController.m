@@ -1,3 +1,4 @@
+#import "CSImageReference.h"
 #import "CSBackupMutation.h"
 #import "CSContactSeparatorSettingsViewController.h"
 #import "CSSettingTableViewCell.h"
@@ -94,7 +95,8 @@
 - (void)loadSettings {
     CSContactSeparatorManager *manager = [CSContactSeparatorManager sharedManager];
     CSContactSeparatorConfig *config = [manager configForContactId:self.contactId];
-    
+    self.separatorImagePath = nil;
+    self.separatorImage = nil;
     if (config) {
         self.customEnabled = config.enabled;
         self.separatorText = config.separatorText ?: @"💗";
@@ -104,10 +106,9 @@
         
         if (config.separatorImagePath.length > 0) {
             self.separatorImagePath = config.separatorImagePath;
-            if ([[NSFileManager defaultManager] fileExistsAtPath:config.separatorImagePath]) {
-                NSData *imageData = [NSData dataWithContentsOfFile:config.separatorImagePath];
-                self.separatorImage = [UIImage imageWithData:imageData];
-            }
+            NSString *path = CSImageResolvedPath(config.separatorImagePath, kContactSeparatorOverridesKey, self.contactId, CSImageResourceRoot());
+            self.separatorImage = path ? [UIImage imageWithContentsOfFile:path] : nil;
+            if (self.separatorImage) self.separatorImagePath = path.lastPathComponent;
         }
     } else {
         self.customEnabled = NO;
@@ -121,12 +122,9 @@
         self.verticalOffset = [defaults objectForKey:kNavigationVerticalOffsetKey] ?
                             [defaults floatForKey:kNavigationVerticalOffsetKey] : kDefaultVerticalOffset;
         
-        NSString *imagePath = [defaults objectForKey:kNavigationSeparatorImageKey];
-        if (imagePath && [[NSFileManager defaultManager] fileExistsAtPath:imagePath]) {
-            self.separatorImagePath = imagePath;
-            NSData *imageData = [NSData dataWithContentsOfFile:imagePath];
-            self.separatorImage = [UIImage imageWithData:imageData];
-        }
+        NSString *imagePath = [manager separatorImagePathForContactId:self.contactId];
+        self.separatorImage = imagePath ? [UIImage imageWithContentsOfFile:imagePath] : nil;
+        if (self.separatorImage) self.separatorImagePath = imagePath.lastPathComponent;
     }
 }
 
@@ -333,25 +331,16 @@
 
 - (void)saveSeparatorImage:(UIImage *)image {
     CSBackupResourceMutationScope();
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-    
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    if (![fileManager fileExistsAtPath:enhanceFolderPath]) {
-        [fileManager createDirectoryAtPath:enhanceFolderPath
-               withIntermediateDirectories:YES
-                                attributes:nil
-                                     error:nil];
-    }
-    
-    NSString *fileName = [NSString stringWithFormat:@"separator_%@.png", self.contactId];
-    NSString *filePath = [enhanceFolderPath stringByAppendingPathComponent:fileName];
-    
+    if (!self.contactId.length) return;
+    NSURL *root = CSImageResourceRoot();
+    NSString *fileName = CSImageOwnedName(kContactSeparatorOverridesKey, self.contactId);
+    NSString *filePath = CSImageResolvedPath(fileName, kContactSeparatorOverridesKey, self.contactId, root);
+    if (!filePath || ![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]) return;
+
     NSData *imageData = UIImagePNGRepresentation(image);
     if ([imageData writeToFile:filePath atomically:YES]) {
         self.separatorImage = image;
-        self.separatorImagePath = filePath;
+        self.separatorImagePath = fileName;
         [self saveSettings];
         [self setupData];
         [self.tableView reloadData];

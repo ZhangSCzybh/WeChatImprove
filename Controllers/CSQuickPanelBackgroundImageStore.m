@@ -1,7 +1,7 @@
 #import "CSQuickPanelBackgroundImageStore.h"
 #import "CSBackupMutation.h"
 #import "CSManagedImageFile.h"
-#import <CommonCrypto/CommonDigest.h>
+#import "CSImageReference.h"
 #import <ImageIO/ImageIO.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -24,47 +24,15 @@ static id CSQuickPanelImageError(NSError **error, NSString *message) {
     return nil;
 }
 
-static NSString *CSQuickPanelImageNormalizedPath(NSString *path) {
-    if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) return nil;
-    unichar zero = 0;
-    if ([path rangeOfString:[NSString stringWithCharacters:&zero length:1]].location != NSNotFound) return nil;
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
-        if ([part isEqual:@"."] || [part isEqual:@".."]) return nil;
-        if (part.length) [parts addObject:part];
-    }
-    NSString *normalized = [@"/" stringByAppendingString:[parts componentsJoinedByString:@"/"]];
-    char systemVar[PATH_MAX];
-    if (([normalized isEqual:@"/var"] || [normalized hasPrefix:@"/var/"]) &&
-        realpath("/var", systemVar) && strcmp(systemVar, "/private/var") == 0) {
-        normalized = [@"/private" stringByAppendingString:normalized];
-    }
-    return normalized;
-}
-
-static NSString *CSQuickPanelRestoredImageName(NSString *key) {
-    NSData *identity = [[NSString stringWithFormat:@"standard/%@/", key] dataUsingEncoding:NSUTF8StringEncoding];
-    // CSBackupCodec hashes a canonical typed string, rather than raw UTF-8.
-    NSMutableData *canonical = [NSMutableData dataWithBytes:"s" length:1];
-    uint64_t length = CFSwapInt64HostToBig(identity.length);
-    [canonical appendBytes:&length length:sizeof(length)];
-    [canonical appendData:identity];
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(canonical.bytes, (CC_LONG)canonical.length, digest);
-    NSMutableString *hex = [NSMutableString stringWithCapacity:64];
-    for (NSUInteger index = 0; index < sizeof(digest); index++) [hex appendFormat:@"%02x", digest[index]];
-    return [NSString stringWithFormat:@"backup_%@.png", hex];
-}
-
 static int CSQuickPanelOpenImageDirectory(NSURL *directory) {
-    NSString *expected = directory.isFileURL ? CSQuickPanelImageNormalizedPath(directory.path) : nil;
+    NSString *expected = directory.isFileURL ? CSImageNormalizedPath(directory.path) : nil;
     if (!expected || [expected isEqual:@"/"]) { errno = EINVAL; return -1; }
     int descriptor = open(expected.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (descriptor < 0) return -1;
     char actual[PATH_MAX];
     if (fcntl(descriptor, F_GETPATH, actual) < 0) { int saved = errno; close(descriptor); errno = saved; return -1; }
     NSString *opened = [NSFileManager.defaultManager stringWithFileSystemRepresentation:actual length:strlen(actual)];
-    if (![CSQuickPanelImageNormalizedPath(opened) isEqual:expected]) { close(descriptor); errno = EPERM; return -1; }
+    if (![CSImageNormalizedPath(opened) isEqual:expected]) { close(descriptor); errno = EPERM; return -1; }
     return descriptor;
 }
 
@@ -90,27 +58,19 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
 + (NSString *)imageNamePrefix { return CSQuickPanelImageNamePrefix; }
 + (NSString *)backupImagePathKey { return @"com.wechat.enhance.quick_panel.background_image_path"; }
 
-+ (NSURL *)resourceDirectoryURL {
-    NSURL *library = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
-    return [library URLByAppendingPathComponent:@"Preferences/WeChatImprove" isDirectory:YES];
-}
++ (NSURL *)resourceDirectoryURL { return CSImageResourceRoot(); }
 
 + (BOOL)isManagedImagePath:(NSString *)path {
-    NSString *root = CSQuickPanelImageNormalizedPath(self.resourceDirectoryURL.path);
-    NSString *candidate = CSQuickPanelImageNormalizedPath(path);
-    if (!root || !candidate || ![candidate.stringByDeletingLastPathComponent isEqual:root]) return NO;
-    NSString *name = candidate.lastPathComponent;
-    if (name.length != 75 || ![name hasPrefix:@"backup_"] || ![name hasSuffix:@".png"]) return NO;
-    NSString *hex = [name substringWithRange:NSMakeRange(7, 64)];
-    if (![hex hasPrefix:self.imageNamePrefix]) return [name isEqual:CSQuickPanelRestoredImageName(self.backupImagePathKey)];
-    return [hex rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location == NSNotFound;
+    return CSImageReferenceName(path,self.backupImagePathKey,nil,self.resourceDirectoryURL) != nil;
 }
 
 + (NSData *)imageDataAtPath:(NSString *)path {
-    if (![self isManagedImagePath:path]) return nil;
-    int directory = CSQuickPanelOpenImageDirectory(self.resourceDirectoryURL);
+    NSURL *root = self.resourceDirectoryURL;
+    NSString *name = CSImageReferenceName(path,self.backupImagePathKey,nil,root);
+    if (!name) return nil;
+    int directory = CSQuickPanelOpenImageDirectory(root);
     if (directory < 0) return nil;
-    int descriptor = openat(directory, path.lastPathComponent.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    int descriptor = openat(directory, name.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     close(directory);
     if (descriptor < 0) return nil;
     struct stat status;
@@ -148,6 +108,7 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
     }
     if (!CSQuickPanelValidImageData(encoded)) return CSQuickPanelImageError(error, @"图片超过 4 MiB，无法保存。");
     NSURL *root = self.resourceDirectoryURL;
+    if (!CSImageDirectoryIsSafe(root)) return CSQuickPanelImageError(error, @"无法访问图片目录。");
     if (![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:error]) return nil;
     int directory = CSQuickPanelOpenImageDirectory(root);
     if (directory < 0) return CSQuickPanelImageError(error, @"无法访问图片目录。");
@@ -197,9 +158,11 @@ static BOOL CSQuickPanelValidImageData(NSData *data) {
 + (BOOL)removeImageAtPath:(NSString *)path error:(NSError **)error {
     if (error) *error = nil;
     if (!path) return YES;
-    if (![self isManagedImagePath:path]) { CSQuickPanelImageError(error, @"图片不属于当前功能，原文件已保留。"); return NO; }
+    NSURL *root = self.resourceDirectoryURL;
+    NSString *name = CSImageReferenceName(path,self.backupImagePathKey,nil,root);
+    if (!name) { CSQuickPanelImageError(error, @"图片不属于当前功能，原文件已保留。"); return NO; }
     CSBackupResourceMutationScope();
-    return CSManagedImageRemoveInDirectory(path, self.resourceDirectoryURL, error);
+    return CSManagedImageRemoveInDirectory([root URLByAppendingPathComponent:name].path, root, error);
 }
 
 @end

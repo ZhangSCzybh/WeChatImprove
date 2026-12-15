@@ -41,7 +41,7 @@ static NSArray<NSDictionary *> *UpcomingFestivals(NSString *today) {
     NSMutableArray *days=[NSMutableArray array];
     void (^add)(NSString *,NSString *)=^(NSString *key,NSString *name) {
         if ([key compare:today]!=NSOrderedAscending)
-            [days addObject:@{@"date":key,@"content":name,@"holiday":@YES}];
+            [days addObject:@{@"date":key,@"content":name}];
     };
     NSInteger year=today.integerValue;
     for (NSInteger y=year;y<=year+1;y++) {
@@ -88,45 +88,100 @@ static NSArray<NSDictionary *> *UpcomingFestivals(NSString *today) {
     }
     return days;
 }
-NSArray<NSDictionary *> *CSWeatherMemoItems(NSArray<NSDictionary *> *memos, NSDate *now, NSUInteger limit) {
+// Preserve distinct events with the same title and recurring occurrences with the same identifier.
+static NSArray *CalendarEvents(NSArray *events, NSDate *since, NSDate *until) {
+    NSMutableArray *rows=[NSMutableArray array];
+    NSMutableSet *seen=[NSMutableSet set];
+    for (NSDictionary *event in events) {
+        NSDate *start=event[@"start"], *end=event[@"end"];
+        if (!start || !end || [event[@"canceled"] boolValue] || [event[@"title"] hasPrefix:@"Canceled:"] ||
+            [end compare:since]!=NSOrderedDescending || (until && [start compare:until]!=NSOrderedAscending)) continue;
+        if ([event[@"id"] length]) {
+            NSArray *key=@[event[@"id"],start];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+        }
+        [rows addObject:event];
+    }
+    return [rows sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]];
+}
+
+static NSArray *Agenda(NSArray *memos, NSArray *events, NSDate *now, NSUInteger limit) {
     if (!limit) return @[];
-    NSMutableArray *upcoming=[NSMutableArray array];
     NSString *today=CSCalendarMemoDateKey(now);
+    NSMutableArray *upcoming=[NSMutableArray array];
     for (NSDictionary *memo in memos) {
-        if (upcoming.count>=limit) break;
-        if ([memo[@"completed"] boolValue] || [memo[@"date"] compare:today]==NSOrderedAscending) continue;
+        NSString *day=memo[@"date"];
+        if (!day || [memo[@"completed"] boolValue] || [day compare:today]==NSOrderedAscending) continue;
         [upcoming addObject:memo];
     }
-    [upcoming addObjectsFromArray:UpcomingFestivals(today)];
-    // Stable sorting keeps user entries before holidays and preserves creation order on the same day.
+    for (NSDictionary *event in CalendarEvents(events,now,nil)) {
+        NSString *day=CSCalendarMemoDateKey(event[@"start"]);
+        BOOL allDay=[event[@"allDay"] boolValue];
+        NSString *time=allDay ? @"" : CSWeatherClock(event[@"start"]);
+        [upcoming addObject:@{@"date":day,@"time":time,@"event":event}];
+    }
+    // Apply one shared limit after merging, including any events from subscribed calendars.
     [upcoming sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
-        return [a[@"date"] compare:b[@"date"]];
+        NSComparisonResult day=[a[@"date"] compare:b[@"date"]];
+        return day ?: [(a[@"time"] ?: @"24:00") compare:(b[@"time"] ?: @"24:00")];
     }];
     NSMutableArray *items=[NSMutableArray array];
-    NSMutableSet *titles=[NSMutableSet set];
-    NSString *lastDate=nil;
     for (NSDictionary *row in upcoming) {
         if (items.count>=limit) break;
-        NSString *day=row[@"date"];
-        if (![day isEqual:lastDate]) { [titles removeAllObjects]; lastDate=day; }
-        NSDate *start=CSCalendarMemoDateFromKey(day);
+        NSDictionary *event=row[@"event"];
+        NSDate *start=event[@"start"] ?: CSCalendarMemoDateFromKey(row[@"date"]);
         if (!start) continue;
-        NSMutableDictionary *item=[AgendaItem(row[@"content"],start,nil,NO,now) mutableCopy];
-        if ([row[@"holiday"] boolValue]) {
-            if ([titles containsObject:item[@"title"]]) continue;
-            item[@"holiday"]=@YES;
+        NSMutableDictionary *item=[AgendaItem(event[@"title"] ?: row[@"content"],start,event[@"end"],
+                                               [event[@"allDay"] boolValue],now) mutableCopy];
+        if (event) item[@"system"]=@YES;
+        else if ([row[@"time"] length]) {
+            NSString *day=[item[@"short"] componentsSeparatedByString:@" · "].firstObject;
+            item[@"time"]=item[@"short"]=[NSString stringWithFormat:@"%@ %@",day,row[@"time"]];
         }
-        [titles addObject:item[@"title"]];
         [items addObject:item];
     }
     return items;
 }
+NSArray<NSDictionary *> *CSWeatherMemoItems(NSArray<NSDictionary *> *memos, NSDate *now, NSUInteger limit) {
+    return Agenda(memos ?: @[],nil,now,limit);
+}
 NSArray<NSDictionary *> *CSWeatherEventItems(NSArray<NSDictionary *> *events, NSDate *now, NSUInteger limit) {
-    NSMutableArray *items=[NSMutableArray array];
-    for (NSDictionary *e in [events sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"start" ascending:YES]]]) {
-        if (items.count>=limit) break;
-        if ([e[@"end"] compare:now]!=NSOrderedDescending || [e[@"canceled"] boolValue]) continue;
-        [items addObject:AgendaItem(e[@"title"],e[@"start"],e[@"end"],[e[@"allDay"] boolValue],now)];
+    return Agenda(nil,events,now,limit);
+}
+NSArray<NSDictionary *> *CSWeatherCombinedItems(NSArray<NSDictionary *> *memos, NSArray<NSDictionary *> *events,
+                                                NSDate *now, NSUInteger limit) {
+    return Agenda(memos ?: @[],events,now,limit);
+}
+
+NSDictionary<NSString *,NSArray<NSDictionary *> *> *CSCalendarDayEntries(NSDate *firstDay, NSUInteger count, NSArray *events) {
+    NSCalendar *calendar=LocalCalendar();
+    NSDate *first=[calendar startOfDayForDate:firstDay];
+    NSDate *until=[calendar dateByAddingUnit:NSCalendarUnitDay value:count toDate:first options:0];
+    NSString *lastKey=CSCalendarMemoDateKey(until);
+    NSMutableDictionary<NSString *,NSMutableArray *> *days=[NSMutableDictionary dictionary];
+    for (NSDictionary *festival in UpcomingFestivals(CSCalendarMemoDateKey(first))) {
+        NSString *day=festival[@"date"];
+        if ([day compare:lastKey]!=NSOrderedAscending) continue;
+        if (!days[day]) days[day]=[NSMutableArray array];
+        [days[day] addObject:@{@"holiday":@YES,@"title":festival[@"content"]}];
     }
-    return items;
+    // The end is exclusive, including at midnight. Advance by local days across DST.
+    for (NSDictionary *event in CalendarEvents(events,first,until)) {
+        NSDate *cursor=[calendar startOfDayForDate:[first laterDate:event[@"start"]]];
+        NSDate *end=[until earlierDate:event[@"end"]];
+        while ([cursor compare:end]==NSOrderedAscending) {
+            NSString *day=CSCalendarMemoDateKey(cursor);
+            if (!days[day]) days[day]=[NSMutableArray array];
+            if ([event[@"allDay"] boolValue]) {
+                for (NSDictionary *holiday in days[day].copy) {
+                    if ([holiday[@"holiday"] boolValue] && [event[@"title"] isEqual:holiday[@"title"]])
+                        [days[day] removeObject:holiday];
+                }
+            }
+            [days[day] addObject:event];
+            cursor=[calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:cursor options:0];
+        }
+    }
+    return days;
 }

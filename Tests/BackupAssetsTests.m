@@ -1,10 +1,12 @@
 #import <Foundation/Foundation.h>
 #import "CSBackupAssets.h"
+#import "CSImageReference.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
 #import "CSQuickPanelBackgroundImageStore.h"
 #import "CSCalendarImageStore.h"
 #import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
 static NSURL *quickPanelResourceRoot;
 @interface CSQuickPanelBackupTestImageStore : CSQuickPanelBackgroundImageStore
 @end
@@ -18,12 +20,92 @@ static NSURL *quickPanelResourceRoot;
 @end
 static NSUInteger checks;
 static void Check(BOOL b,NSString *m){checks++;if(!b){fprintf(stderr,"FAIL: %s\n",m.UTF8String);exit(1);}}
+static void TestCalendarProfiles(NSURL *root, NSURL *target, NSString *image, NSData *bytes) {
+    NSString *owner=@"wxid_cover_fixture", *key=CSCalendarProfileKey(owner), *group=@"work";
+    NSDictionary *entry=[CSBackupRegistry entryForDomain:@"standard" key:key];
+    NSDictionary *config=@{@"account":owner,@"conversation":@"fixture@chatroom",@"caption":@"第一次露营",
+                           @"start":@"2024-02-29",@"days":@YES,@"memory":@YES,@"previewText":@NO};
+    NSDictionary *profiles=@{
+        CSCalendarDefaultTab:@{CSTimeMachineEnabledKey:@YES,CSTimeMachineConfigKey:config,CSCalendarPhotoKey:image},
+        group:@{CSCalendarFollowKey:@NO,CSCalendarImageEnabledKey:@YES,CSCalendarImagePathKey:image,
+                 CSWeatherEnabledKey:@YES,CSWeatherSourceKey:@2,CSWeatherCountKey:@2,CSWeatherDetailCountKey:@30},
+        @"friends":@{CSTimeMachineConfigKey:config,CSCalendarPhotoKey:image,CSTimeMachineEnabledKey:@YES,
+            CSCalendarAlbumKey:@{@"other":@{@"caption":@"海边",CSCalendarPhotoKey:image}}}
+    };
+    Check([entry[@"scope"] isEqual:@"account"] && [entry[@"resource"] isEqual:@"covers"] &&
+          [CSBackupRegistry validateValue:profiles entry:entry error:NULL],@"owner-scoped combined agenda and time machine");
+    for (id source in @[@3,@(-1),@YES,@1.5,@"2"]) {
+        Check(![CSBackupRegistry validateValue:@{group:@{CSWeatherSourceKey:source}} entry:entry error:NULL],
+              @"invalid nested agenda source rejected");
+    }
+    Check(![CSBackupRegistry validateValue:@{group:@{CSWeatherDetailCountKey:@7}} entry:entry error:NULL],
+          @"custom groups reject unsupported agenda detail counts");
+    for (NSDictionary *change in @[@{@"account":@"another_account"},@{@"start":@"2026-02-29"},
+                                    @{@"memory":@1},@{@"messageBody":@"not persisted"}]) {
+        NSMutableDictionary *invalid=config.mutableCopy;
+        [invalid addEntriesFromDictionary:change];
+        Check(![CSBackupRegistry validateValue:@{group:@{CSTimeMachineConfigKey:invalid}} entry:entry error:NULL],
+              @"foreign or malformed time machine configuration rejected");
+    }
+    Check(![CSBackupRegistry validateValue:@{group:@{CSCalendarAlbumKey:@{@"other":@{@"messageBody":@"private"}}}}
+        entry:entry error:NULL],@"unrecognized content cannot enter saved conversation photos");
+    Check(![CSBackupRegistry validateValue:@{group:@{CSWeatherEnabledKey:@YES,CSTimeMachineEnabledKey:@YES}}
+        entry:entry error:NULL],@"reject simultaneous weather and time machine");
+    Check(![CSBackupRegistry validateValue:@{group:@{CSCalendarEnabledKey:@YES,CSWeatherEnabledKey:@YES}}
+        entry:entry error:NULL],@"reject simultaneous calendar and weather");
+    NSDictionary *field=@{@"domain":@"standard",@"key":key,@"present":@YES,@"value":profiles};
+    NSMutableDictionary *assets=[NSMutableDictionary dictionary];
+    NSArray *captured=[CSBackupAssets captureFields:@[field] root:root assets:assets error:NULL];
+    NSDictionary *exported=captured.firstObject[@"value"];
+    Check(assets.count==1 && [exported[group][CSCalendarImagePathKey] hasPrefix:@"csbackup:"] &&
+          [exported[CSCalendarDefaultTab][CSCalendarPhotoKey] hasPrefix:@"csbackup:"] &&
+          [exported[@"friends"][CSCalendarPhotoKey] hasPrefix:@"csbackup:"],@"all profile images captured and deduplicated");
+    Check([profiles[group][CSCalendarImagePathKey] isEqual:image] && [profiles[@"friends"][CSCalendarPhotoKey] isEqual:image],
+          @"capturing nested assets leaves live profile paths untouched");
+    NSDictionary *source=@{@"account":owner,@"installationID":@"unit-test",@"pluginVersion":@"3.1-6-beta01"};
+    NSMutableDictionary *snapshot=[@{@"magic":@"WeChatImproveBackup",@"formatVersion":@2,@"id":NSUUID.UUID.UUIDString,
+        @"name":@"Profile fixture",@"createdAt":NSDate.date,@"kind":@"manual",@"source":source,
+        @"fields":captured,@"warnings":@[],@"assets":assets} mutableCopy];
+    NSData *data=[CSBackupCodec encode:snapshot error:NULL];
+    NSDictionary *decoded=data ? [CSBackupCodec decode:data error:NULL] : nil;
+    Check([decoded[@"fields"] isEqual:captured],@"profile export survives codec round-trip");
+    NSMutableDictionary *other=source.mutableCopy;
+    other[@"account"]=@"wxid_other";
+    snapshot[@"source"]=other;
+    Check(![CSBackupCodec encode:snapshot error:NULL],@"foreign backup owner cannot include another account's photos");
+    snapshot[@"source"]=source;
+    for (NSString *imageKey in @[CSCalendarImagePathKey,CSCalendarPhotoKey]) {
+        NSMutableDictionary *raw=field.mutableCopy;
+        raw[@"value"]=@{group:@{imageKey:image}};
+        snapshot[@"fields"]=@[raw];
+        Check(![CSBackupCodec encode:snapshot error:NULL],@"absolute photo or banner path blocked in sealed backup");
+        Check(![CSBackupAssets materializeFields:@[raw] assets:assets root:target writes:[NSMutableDictionary dictionary] error:NULL],
+              @"absolute path cannot bypass image materialization");
+    }
+    NSMutableDictionary *writes=[NSMutableDictionary dictionary];
+    NSArray *restored=[CSBackupAssets materializeFields:decoded[@"fields"] assets:decoded[@"assets"]
+        root:target writes:writes error:NULL];
+    NSDictionary *result=restored.firstObject[@"value"];
+    Check(writes.count==4 && [result[group][CSWeatherSourceKey] isEqual:@2] &&
+          [result[group][CSWeatherCountKey] isEqual:@2] && [result[group][CSWeatherDetailCountKey] isEqual:@30] &&
+          [result[@"friends"][CSTimeMachineConfigKey] isEqual:config],@"each profile gets an independent restored image and settings");
+    quickPanelResourceRoot=target;
+    for (NSString *name in writes)
+        Check([writes[name][@"data"] writeToURL:[target URLByAppendingPathComponent:name] atomically:YES],@"write profile fixture");
+    for (NSString *path in @[result[group][CSCalendarImagePathKey], result[@"friends"][CSCalendarPhotoKey],
+                              result[CSCalendarDefaultTab][CSCalendarPhotoKey], result[@"friends"][CSCalendarAlbumKey][@"other"][CSCalendarPhotoKey]]) {
+        Check([[CSCalendarBackupTestImageStore imageDataAtPath:path] isEqual:bytes],@"calendar image store reads restored profile photos");
+        Check([CSCalendarBackupTestImageStore removeImageAtPath:path error:NULL],@"one restored photo can be cleared in isolation");
+    }
+    quickPanelResourceRoot=root;
+}
 int main(void){@autoreleasepool{
     NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
     [NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL];
     NSData *png=[[NSData alloc] initWithBase64EncodedString:@"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZcAAAAASUVORK5CYII=" options:0];
     [png writeToURL:[root URLByAppendingPathComponent:@"separator_image.png"] atomically:YES];
-    NSArray *fields=@[@{@"domain":@"standard",@"key":@"com.wechat.tweak.touch.trail.custom.image.path",@"present":@YES,@"value":[root URLByAppendingPathComponent:@"separator_image.png"].path}];
+    [png writeToURL:[root URLByAppendingPathComponent:@"touch_trail.png"] atomically:YES];
+    NSArray *fields=@[@{@"domain":@"standard",@"key":@"com.wechat.tweak.touch.trail.custom.image.path",@"present":@YES,@"value":[root URLByAppendingPathComponent:@"touch_trail.png"].path}];
     NSMutableDictionary *assets=[NSMutableDictionary dictionary];NSError *error=nil;
     NSArray *captured=[CSBackupAssets captureFields:fields root:root assets:assets error:&error];
     Check(captured!=nil&&assets.count==1,@"referenced image bytes captured");
@@ -31,7 +113,7 @@ int main(void){@autoreleasepool{
     NSURL *newRoot=[root URLByAppendingPathComponent:@"new-container"];
     NSMutableDictionary *writes=[NSMutableDictionary dictionary];
     NSArray *ready=[CSBackupAssets materializeFields:captured assets:assets root:newRoot writes:writes error:&error];
-    Check([ready[0][@"value"] hasPrefix:newRoot.path]&&writes.count==1,@"restore generates destination in current container");
+    Check([ready[0][@"value"] isEqual:@"touch_trail.png"] && writes[ready[0][@"value"]] && writes.count==1,@"restore generates destination in current container");
     Check([[writes.allValues.firstObject objectForKey:@"data"] isEqual:png],@"restore retains original image bytes");
     Check(![CSBackupAssets materializeFields:captured assets:@{} root:newRoot writes:writes error:&error],@"missing referenced image blocks restoration");
     NSMutableDictionary *bad=[fields[0] mutableCopy];bad[@"value"]=@"/etc/hosts";
@@ -66,9 +148,16 @@ int main(void){@autoreleasepool{
     staleIcon[@"value"]=[root URLByAppendingPathComponent:@"link.png"].path;
     Check(![CSBackupAssets captureFields:@[staleIcon] root:root assets:iconAssets error:&error],@"tab icon symlink is not treated as unset");
     staleIcon[@"value"]=[root URLByAppendingPathComponent:@"separator_image.png"].path;error=nil;
+    Check(![CSBackupAssets captureFields:@[staleIcon] root:root assets:iconAssets error:NULL],@"tab icons cannot export a separator owned by another module");
+    [png writeToURL:[root URLByAppendingPathComponent:@"tabbar_icon_chat.png"] atomically:YES];
+    staleIcon[@"key"]=@"com.wechat.enhance.tabbar_style.icon.chat";
+    staleIcon[@"value"]=[root URLByAppendingPathComponent:@"tabbar_icon_chat.png"].path;
     NSArray *realIcon=[CSBackupAssets captureFields:@[staleIcon] root:root assets:iconAssets error:&error];
     Check([realIcon[0][@"present"] boolValue]&&[realIcon[0][@"value"] hasPrefix:@"csbackup:"]&&iconAssets.count==1,@"valid configured tab icon remains fully backed up");
     bad[@"value"]=[root URLByAppendingPathComponent:@"missing-non-tabbar.png"].path;
+    Check([CSBackupAssets captureFields:@[bad] root:root assets:assets error:&error]!=nil,@"existing fixed touch fallback is preserved");
+    Check([NSFileManager.defaultManager moveItemAtURL:[root URLByAppendingPathComponent:@"touch_trail.png"]
+        toURL:[root URLByAppendingPathComponent:@"unused.png"] error:&error],@"simulate missing fixed fallback");
     Check(![CSBackupAssets captureFields:@[bad] root:root assets:assets error:&error],@"missing non-tabbar resource retains its existing protection");
     quickPanelResourceRoot=root;error=nil;
     NSString *panelPath=[CSQuickPanelBackupTestImageStore storeImageData:png error:&error];
@@ -101,6 +190,7 @@ int main(void){@autoreleasepool{
     Check([CSCalendarBackupTestImageStore removeImageAtPath:newBanner error:&error] &&
           [CSQuickPanelBackupTestImageStore imageDataAtPath:newPanel].length,@"deleting a restored banner preserves the panel image");
     quickPanelResourceRoot=root;
+    TestCalendarProfiles(root,newRoot,bannerPath,bannerBytes);
     Check([CSCalendarBackupTestImageStore removeImageAtPath:bannerPath error:&error],@"clear original banner");
     NSArray *missingBanner=[CSBackupAssets captureFields:@[bannerField] root:root assets:panelAssets error:&error];
     Check(missingBanner.count==1 && ![missingBanner[0][@"present"] boolValue] && !missingBanner[0][@"value"],@"missing banner is unset in export");
@@ -110,6 +200,46 @@ int main(void){@autoreleasepool{
     Check([panelField[@"present"] boolValue]&&[panelField[@"value"] isEqual:panelPath],@"missing image backup does not rewrite current panel settings");
     NSMutableDictionary *corruptPanel=[panelField mutableCopy];corruptPanel[@"value"]=corruptIcon.path;
     Check(![CSBackupAssets captureFields:@[corruptPanel] root:root assets:panelAssets error:&error],@"corrupt existing panel image still blocks incomplete backup");
+    NSURL *before=[root URLByAppendingPathComponent:@"A/Library/Preferences/WeChatImprove"];
+    NSURL *after=[root URLByAppendingPathComponent:@"B/Library/Preferences/WeChatImprove"];
+    quickPanelResourceRoot=before;
+    NSString *oldBanner=[CSCalendarBackupTestImageStore storeImageData:png error:&error];
+    NSString *oldPanel=[CSQuickPanelBackupTestImageStore storeImageData:png error:&error];
+    NSString *key=CSCalendarProfileKey(@"alice"),*contactKey=@"com.wechat.tweak.navigation.contact.overrides";
+    NSString *iconKey=@"com.wechat.enhance.tabbar_style.icon.selected.chat";
+    NSString *oldIcon=[before URLByAppendingPathComponent:@"tabbar_icon_chat_selected.png"].path;
+    NSString *oldSeparator=[before URLByAppendingPathComponent:@"separator_alice.png"].path;
+    NSString *oldTrail=[before URLByAppendingPathComponent:@"touch_trail.png"].path;
+    Check([png writeToFile:oldIcon atomically:YES] && [png writeToFile:oldSeparator atomically:YES] && [png writeToFile:oldTrail atomically:YES],@"custom images before relocation");
+    Check([NSFileManager.defaultManager moveItemAtURL:[root URLByAppendingPathComponent:@"A"] toURL:[root URLByAppendingPathComponent:@"B"] error:NULL],@"move entire image container");
+    NSDictionary *prefs=@{CSCalendarImagePathKey:oldBanner,panelField[@"key"]:oldPanel,iconKey:oldIcon,
+        fields[0][@"key"]:oldTrail,contactKey:@{@"alice":@{@"enabled":@YES,@"separatorImagePath":oldSeparator}},
+        key:@{@"work":@{CSCalendarImagePathKey:oldBanner,CSCalendarPhotoKey:oldBanner,CSCalendarAlbumKey:@{@"other":@{CSCalendarPhotoKey:oldBanner}}}}};
+    NSDictionary *changes=[CSBackupAssets repairedImagePreferences:prefs root:after];
+    Check(changes.count==prefs.count && [changes[CSCalendarImagePathKey] isEqual:oldBanner.lastPathComponent] &&
+        [changes[panelField[@"key"]] isEqual:oldPanel.lastPathComponent] && [changes[iconKey] isEqual:oldIcon.lastPathComponent] &&
+        [changes[contactKey][@"alice"][@"separatorImagePath"] isEqual:oldSeparator.lastPathComponent] &&
+        [changes[key][@"work"][CSCalendarAlbumKey][@"other"][CSCalendarPhotoKey] isEqual:oldBanner.lastPathComponent] &&
+        [changes[key][@"work"][CSCalendarPhotoKey] isEqual:oldBanner.lastPathComponent] &&
+        [changes[key][@"work"][CSCalendarImagePathKey] isEqual:oldBanner.lastPathComponent],@"only verified current images migrate including nested references");
+    Check(![CSBackupAssets repairedImagePreferences:changes root:after].count,@"migration is idempotent");
+    for(NSDictionary *state in @[prefs,changes]) {
+        NSMutableArray *raw=[NSMutableArray array];
+        for(NSString *k in state) [raw addObject:@{@"domain":@"standard",@"key":k,@"present":@YES,@"value":state[k]}];
+        NSMutableDictionary *bytes=[NSMutableDictionary dictionary];
+        NSArray *saved=[CSBackupAssets captureFields:raw root:after assets:bytes error:&error];
+        NSMutableDictionary *pending=[NSMutableDictionary dictionary];
+        NSArray *rest=[CSBackupAssets materializeFields:saved assets:bytes root:newRoot writes:pending error:&error];
+        Check(rest.count==prefs.count && pending.count==8,@"relocated and migrated preferences produce the same portable images");
+    }
+    quickPanelResourceRoot=after;
+    Check([CSCalendarBackupTestImageStore removeImageAtPath:oldBanner error:&error],@"remove relocated banner");
+    NSDictionary *missingPrefs=@{CSCalendarImagePathKey:oldBanner,key:prefs[key]};
+    Check(![CSBackupAssets repairedImagePreferences:missingPrefs root:after].count,@"missing images retain their original references");
+    NSMutableArray *warnings=[NSMutableArray array];
+    NSArray *lost=[CSBackupAssets captureFields:@[@{@"domain":@"standard",@"key":key,@"present":@YES,@"value":prefs[key]}]
+        root:after assets:[NSMutableDictionary dictionary] missing:nil warnings:warnings error:&error];
+    Check(warnings.count && lost.count && !lost[0][@"value"][@"work"][CSCalendarPhotoKey] && prefs[key][@"work"][CSCalendarPhotoKey],@"missing nested files warn without altering preferences");
     quickPanelResourceRoot=nil;
     NSArray *fallback=@[@{@"domain":@"standard",@"key":@"com.wechat.tweak.navigation.separator.image",@"present":@NO}];
     NSArray *fallbackCaptured=[CSBackupAssets captureFields:fallback root:root assets:assets error:&error];
@@ -121,7 +251,7 @@ int main(void){@autoreleasepool{
     NSMutableDictionary *contactEntry=nil;for(NSDictionary *entry in [CSBackupRegistry entries])if([entry[@"resource"] isEqual:@"contacts"])contactEntry=[entry mutableCopy];
     NSDictionary *contactField=@{@"domain":contactEntry[@"domain"],@"key":contactEntry[@"key"],@"present":@YES,@"value":@{@"alice":@{@"enabled":@YES,@"separatorImagePath":[root URLByAppendingPathComponent:@"separator_image.png"].path}}};
     NSArray *contactCaptured=[CSBackupAssets captureFields:@[contactField] root:root assets:assets error:&error];writes=[NSMutableDictionary dictionary];NSArray *contactReady=[CSBackupAssets materializeFields:contactCaptured assets:assets root:newRoot writes:writes error:&error];
-    Check([contactReady[0][@"value"][@"alice"][@"separatorImagePath"] hasPrefix:newRoot.path],@"nested contact image rebased to current container");
+    Check([contactReady[0][@"value"][@"alice"][@"separatorImagePath"] isEqual:CSImageOwnedName(contactEntry[@"key"],@"alice")] && writes[CSImageOwnedName(contactEntry[@"key"],@"alice")],@"nested contact image rebased to current container");
     Check(![CSBackupAssets validImage:[png subdataWithRange:NSMakeRange(0,40)]],@"truncated image cannot pass on metadata alone");
     NSURL *alias=[NSURL fileURLWithPath:[root.path stringByAppendingString:@"-alias"]];
     [NSFileManager.defaultManager createSymbolicLinkAtURL:alias withDestinationURL:root error:NULL];

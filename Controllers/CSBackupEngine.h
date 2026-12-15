@@ -19,6 +19,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Only an explicit manual action publishes a new local backup.
 - (nullable NSDictionary *)save:(NSString *)name includingMemos:(BOOL)include error:(NSError **)error;
 - (nullable NSDictionary *)save:(NSString *)name includingMemos:(BOOL)include expectedEpoch:(nullable NSNumber *)epoch error:(NSError **)error;
+- (nullable NSDictionary *)save:(NSString *)name includingMemos:(BOOL)memos includingTimeJournal:(BOOL)records
+                  expectedEpoch:(nullable NSNumber *)epoch error:(NSError **)error;
 - (nullable NSDictionary *)save:(NSString *)name error:(NSError **)error;
 - (nullable NSDictionary *)preview:(NSDictionary *)snapshot modules:(NSSet<NSString *> *)modules accounts:(NSSet<NSString *> *)accounts error:(NSError **)error;
 - (BOOL)prepare:(NSDictionary *)preview error:(NSError **)error;

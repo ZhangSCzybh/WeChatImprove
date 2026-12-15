@@ -1,3 +1,4 @@
+#import "CSTimePortal.h"
 #import "CSAIReplySettingsViewController.h"
 #import "CSCustomViewController.h"
 #import "CSCloseFriendBridge.h"
@@ -923,6 +924,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
     CSSettingItem *groupChatToolsItem = [CSSettingItem itemWithTitle:@"群聊功能" iconName:@"person.3.fill" iconColor:UIColor.systemGreenColor detail:nil];
     CSSettingItem *automationItem = [CSSettingItem itemWithTitle:@"自动功能" iconName:@"bolt.circle.fill" iconColor:UIColor.systemOrangeColor detail:nil];
     CSSettingItem *quickPanelItem = [CSSettingItem itemWithTitle:@"快捷面板" iconName:@"square.grid.2x2.fill" iconColor:UIColor.systemGreenColor detail:nil];
+    CSSettingItem *timePortalItem = [CSSettingItem itemWithTitle:@"时光机器" iconName:@"clock.arrow.circlepath" iconColor:UIColor.systemTealColor detail:nil];
     CSSettingItem *messageStatisticsItem = [CSSettingItem itemWithTitle:@"消息统计" iconName:@"chart.bar" iconColor:UIColor.systemBlueColor detail:nil];
     CSSettingItem *friendRelationshipItem = [CSSettingItem itemWithTitle:@"好友检测" iconName:@"person.crop.circle.badge.checkmark" iconColor:UIColor.systemGreenColor detail:nil];
     CSSettingItem *videoParseItem = [CSSettingItem itemWithTitle:@"视频解析" iconName:@"play.rectangle" iconColor:UIColor.systemPurpleColor detail:nil];
@@ -943,6 +945,7 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
                                                                              automationItem,
                                                                              quickPanelItem,
                                                                              messageStatisticsItem,
+                                                                             timePortalItem,
                                                                              friendRelationshipItem,
                                                                              videoParseItem]];
     
@@ -1505,6 +1508,10 @@ static NSString * const kUserAgreementAcceptedKey = @"com.wechat.tweak.user.agre
         }
         else if ([item.title isEqualToString:@"快捷面板"]) {
             [self.navigationController pushViewController:[[CSQuickPanelSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
+        }
+        else if ([item.title isEqualToString:@"时光机器"]) {
+            // The native wrapper owns the navigation stack during authentication and presentation.
+            CSTimeShowSettings(CSNativeSettingsHostForContent(self));
         }
         else if ([item.title isEqualToString:@"消息统计"]) {
             [self.navigationController pushViewController:[CSMessageStatisticsViewController new] animated:YES];

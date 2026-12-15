@@ -1,4 +1,5 @@
 #import "CSManagedImageFile.h"
+#import "CSImageReference.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,26 +11,6 @@
 static BOOL CSImageFailure(NSError **error, int code) {
     if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil];
     return NO;
-}
-
-static NSString *CSImagePath(NSString *path) {
-    if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) return nil;
-    unichar zero = 0;
-    if ([path rangeOfString:[NSString stringWithCharacters:&zero length:1]].location != NSNotFound) return nil;
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
-        if ([part isEqual:@"."] || [part isEqual:@".."]) return nil;
-        if (part.length) [parts addObject:part];
-    }
-    NSString *normalized = [@"/" stringByAppendingString:[parts componentsJoinedByString:@"/"]];
-    // iOS and macOS may persist either spelling of the system /var alias.
-    // Resolve only this known system alias, never a user-controlled directory.
-    char systemVar[PATH_MAX];
-    if (([normalized isEqual:@"/var"] || [normalized hasPrefix:@"/var/"]) &&
-        realpath("/var", systemVar) && strcmp(systemVar, "/private/var") == 0) {
-        normalized = [@"/private" stringByAppendingString:normalized];
-    }
-    return normalized;
 }
 
 static int CSOpenImageDirectory(NSString *path) {
@@ -44,15 +25,15 @@ static int CSOpenImageDirectory(NSString *path) {
         int saved = errno; close(directory); errno = saved; return -1;
     }
     NSString *opened = [NSFileManager.defaultManager stringWithFileSystemRepresentation:actual length:strlen(actual)];
-    if (![CSImagePath(opened) isEqual:path]) {
+    if (![CSImageNormalizedPath(opened) isEqual:path]) {
         close(directory); errno = EPERM; return -1;
     }
     return directory;
 }
 
 BOOL CSManagedImageRemoveInDirectory(NSString *path, NSURL *resourceDirectory, NSError **error) {
-    NSString *root = resourceDirectory.isFileURL ? CSImagePath(resourceDirectory.path) : nil;
-    NSString *candidate = CSImagePath(path);
+    NSString *root = resourceDirectory.isFileURL ? CSImageNormalizedPath(resourceDirectory.path) : nil;
+    NSString *candidate = CSImageNormalizedPath(path);
     // Every current image writer and backup restore publishes PNG files directly
     // in this directory. Persistent BackupV2/CloseFriends subtrees share the root
     // and must never be treated as image resources by a stale preference.
@@ -84,7 +65,5 @@ BOOL CSManagedImageRemoveInDirectory(NSString *path, NSURL *resourceDirectory, N
 }
 
 BOOL CSManagedImageRemove(NSString *path, NSError **error) {
-    NSURL *library = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL *root = [library URLByAppendingPathComponent:@"Preferences/WeChatImprove" isDirectory:YES];
-    return CSManagedImageRemoveInDirectory(path, root, error);
+    return CSManagedImageRemoveInDirectory(path, CSImageResourceRoot(), error);
 }

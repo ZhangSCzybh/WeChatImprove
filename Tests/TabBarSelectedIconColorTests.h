@@ -37,8 +37,11 @@ static void TestSelectedIconColor(MMTabBar *bar,NSArray<MMTabBarItemView *> *ite
     [isolated setObject:[imagePath stringByAppendingString:@".missing"] forKey:kTabBarIconSelectedChatKey];
     [CSTabBarPreferences reload];CSTabBarUpdate(bar);
     assert(item.imageView.image==uploaded && uploaded.appliedTint==nil);
-    [isolated setObject:imagePath forKey:kTabBarIconSelectedChatKey];
+    NSString *selectedPath = [imagePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"tabbar_icon_chat_selected.png"];
+    assert([@"selected" writeToFile:selectedPath atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    [isolated setObject:selectedPath.lastPathComponent forKey:kTabBarIconSelectedChatKey];
     [CSTabBarPreferences reload];CSTabBarUpdate(bar);
+    assert([item.imageView.image.path.stringByStandardizingPath isEqual:selectedPath.stringByStandardizingPath]);
     assert(item.imageView.image==[CSTabBarPreferences.current iconAtIndex:0 selected:YES] && item.imageView.image.appliedTint==nil);
     [isolated removeObjectForKey:kTabBarIconChatKey];[isolated removeObjectForKey:kTabBarIconSelectedChatKey];
     [CSTabBarPreferences reload];CSTabBarUpdate(bar);

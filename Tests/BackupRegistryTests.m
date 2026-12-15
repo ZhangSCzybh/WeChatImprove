@@ -183,9 +183,13 @@ int main(void) { @autoreleasepool {
         }
     }
     CHECK(Valid(@0,Entry(CSWeatherStyleKey)) && Valid(@2,Entry(CSWeatherStyleKey)) && !Valid(@3,Entry(CSWeatherStyleKey)));
-    CHECK(Valid(@0,Entry(CSWeatherSourceKey)) && Valid(@1,Entry(CSWeatherSourceKey)) && !Valid(@2,Entry(CSWeatherSourceKey)));
+    CHECK(Valid(@0,Entry(CSWeatherSourceKey)) && Valid(@1,Entry(CSWeatherSourceKey)) && Valid(@2,Entry(CSWeatherSourceKey)) && !Valid(@3,Entry(CSWeatherSourceKey)));
     CHECK(Valid(@1,Entry(CSWeatherCountKey)) && Valid(@3,Entry(CSWeatherCountKey)) && !Valid(@0,Entry(CSWeatherCountKey)));
     CHECK(!Valid(@YES,Entry(CSWeatherCountKey)) && !Valid(@1.5,Entry(CSWeatherCountKey)) && !Valid(@4,Entry(CSWeatherCountKey)));
+    NSDictionary *detailCount=Entry(CSWeatherDetailCountKey);
+    CHECK([detailCount[@"module"] isEqual:@"calendar_image"] && [detailCount[@"scope"] isEqual:@"global"]);
+    for (id value in @[@3,@5,@10,@15,@20,@30]) CHECK(Valid(value,detailCount));
+    for (id value in @[@YES,@NO,@0,@1,@2,@4,@8,@9,@11,@25,@31,@(-5),@10.5,@"10"]) CHECK(!Valid(value,detailCount));
     CHECK(Valid(@"杭州市临平区",Entry(CSWeatherCityKey)) && !Valid(@"北京\n",Entry(CSWeatherCityKey)));
     CHECK(!Valid([@"杭" stringByPaddingToLength:65 withString:@"州" startingAtIndex:0],Entry(CSWeatherCityKey)));
     CHECK(!Entry(@"com.wechat.enhance.calendar_image.weather_token"));

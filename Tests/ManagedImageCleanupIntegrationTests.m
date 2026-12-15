@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "CSManagedImageFile.h"
+#import "CSImageReference.h"
 #import "CSBackupStore.h"
 
 static NSUserDefaults *fixtureDefaults;
@@ -8,10 +9,6 @@ static NSUInteger checks;
 static void Check(BOOL ok, NSString *message) {
     checks++;
     if (!ok) { fprintf(stderr, "FAIL: %s\n", message.UTF8String); exit(1); }
-}
-static NSArray<NSString *> *CSImageSearchPaths(NSSearchPathDirectory directory, NSSearchPathDomainMask domain, BOOL expand) {
-    (void)directory; (void)domain; (void)expand;
-    return @[resourceRoot.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.path];
 }
 static NSData *CSImagePNGRepresentation(NSData *image) { return image; }
 static NSString *const kNavigationSeparatorImageKey = @"com.wechat.tweak.navigation.separator.image";
@@ -44,6 +41,12 @@ static NSString *const kNavigationSeparatorImageKey = @"com.wechat.tweak.navigat
 @end
 #define UIAlertControllerStyleAlert 0
 #define UIAlertActionStyleDefault 0
+@interface CSTabBarPreferences : NSObject
++ (void)invalidateIconAtPath:(NSString *)path resourceIdentifier:(NSString *)identifier;
+@end
+@implementation CSTabBarPreferences
++ (void)invalidateIconAtPath:(NSString *)path resourceIdentifier:(NSString *)identifier {}
+@end
 @interface CSImageControllerProbe : NSObject
 @property(nonatomic) NSInteger currentIconType;
 @property(nonatomic,strong) CSImageTableStub *tableView;
@@ -59,6 +62,7 @@ static NSString *const kNavigationSeparatorImageKey = @"com.wechat.tweak.navigat
     return selected ? @"com.wechat.enhance.tabbar_style.icon.selected.chat" : @"com.wechat.enhance.tabbar_style.icon.chat";
 }
 - (void)setupData {}
+- (void)synchronizeSettings { [fixtureDefaults synchronize]; }
 - (void)presentViewController:(id)controller animated:(BOOL)animated completion:(id)completion {}
 // The script extracts the complete current production method without rewriting
 // its cleanup logic. Only its defaults and resource directory are isolated here.
@@ -66,11 +70,11 @@ static NSString *const kNavigationSeparatorImageKey = @"com.wechat.tweak.navigat
 #define CSManagedImageRemove(path,error) CSManagedImageRemoveInDirectory(path,resourceRoot,error)
 #define UIImage NSData
 #define UIImagePNGRepresentation CSImagePNGRepresentation
-#define NSSearchPathForDirectoriesInDomains CSImageSearchPaths
+#define CSImageResourceRoot() resourceRoot
 #define CSBackupResourceMutationScope() do {} while (0)
 #include "ManagedImageCleanupMethods.inc"
 #undef CSBackupResourceMutationScope
-#undef NSSearchPathForDirectoriesInDomains
+#undef CSImageResourceRoot
 #undef UIImagePNGRepresentation
 #undef UIImage
 #undef CSManagedImageRemove
@@ -117,9 +121,24 @@ int main(int argc, const char **argv) { @autoreleasepool {
     Check(![NSFileManager.defaultManager fileExistsAtPath:image.path] && ![fixtureDefaults objectForKey:normal], @"production clear icon still removes ordinary image and preference");
     Check([store records:NULL].count == 1, @"ordinary cleanup leaves manual backup listed");
     Check([[NSData dataWithContentsOfURL:relationURL] isEqual:relationship] && [[NSData dataWithContentsOfURL:backupImage] isEqual:png] && [[NSData dataWithContentsOfURL:relationImage] isEqual:png], @"ordinary cleanup preserves colocated persistent subtree sentinels");
+    Check([png writeToURL:image atomically:YES], @"write relative icon fixture");
+    [fixtureDefaults setObject:image.lastPathComponent forKey:selected];
+    [controller clearCustomIcon];
+    Check([NSFileManager.defaultManager fileExistsAtPath:image.path], @"clearing a selected icon cannot delete the normal icon");
+    [fixtureDefaults setObject:image.lastPathComponent forKey:normal];
+    [controller clearCustomIcon];
+    Check(![NSFileManager.defaultManager fileExistsAtPath:image.path], @"relative icon is cleared");
     [controller saveSeparatorImage:png];
+    Check([[fixtureDefaults stringForKey:kNavigationSeparatorImageKey] isEqual:@"separator_image.png"], @"separator saves a portable reference");
     Check([[NSData dataWithContentsOfURL:[resourceRoot URLByAppendingPathComponent:@"separator_image.png"]] isEqual:png], @"production separator save still writes ordinary image");
     Check([store snapshot:snapshot[@"id"] error:NULL] != nil && [[NSData dataWithContentsOfURL:relationURL] isEqual:relationship] && [[NSData dataWithContentsOfURL:backupImage] isEqual:png] && [[NSData dataWithContentsOfURL:relationImage] isEqual:png], @"separator save preserves both persistent subtrees");
+    NSString *contacts = @"com.wechat.tweak.navigation.contact.overrides";
+    NSString *alice = CSImageOwnedName(contacts, @"alice");
+    Check(CSImageResolvedPath(@"separator_alice.png", contacts, @"alice", resourceRoot) != nil, @"legacy contact-owned separator resolves");
+    Check(CSImageResolvedPath(@"separator_alice.png", contacts, @"bob", resourceRoot) == nil, @"legacy separator cannot be reused across contacts");
+    Check(CSImageResolvedPath(alice, contacts, @"alice", resourceRoot) != nil, @"backup-owned contact separator resolves");
+    Check(CSImageResolvedPath(alice, contacts, @"bob", resourceRoot) == nil, @"backup-owned separator cannot be reused across contacts");
+    Check(CSImageResolvedPath(@"separator_image.png", contacts, @"alice", resourceRoot) != nil, @"legacy global contact fallback resolves");
     NSString *savedPreference = [fixtureDefaults stringForKey:kNavigationSeparatorImageKey];
     NSURL *savedRoot = resourceRoot;
     resourceRoot = [root URLByAppendingPathComponent:@"blocked/Library/Preferences/WeChatImprove"];

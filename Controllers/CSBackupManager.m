@@ -3,6 +3,7 @@
 #import "CSBackupCodec.h"
 #import "CSBackupAssets.h"
 #import "CSBackupRegistry.h"
+#import "CSTimeJournalSchema.h"
 #import "CSBackupBootstrap.h"
 #import "CSBackupAudit.h"
 #import "CSBackupRestoreDiagnostics.h"
@@ -111,15 +112,18 @@ static NSString *const RestoreErrorKey=@"com.wechat.enhance.backup.last_restore_
         [self.engine.store recordRestoreStage:@"selected" status:@"read" error:nil details:@{@"snapshotID":record[@"id"]?:@"",@"filename":record[@"filename"]?:@""}];
         return [self.engine.store snapshotForRestore:record[@"id"] error:error];} completion:completion];
 }
-- (void)create:(NSString *)name completion:(CSBackupCompletion)completion {[self perform:^id(NSError **error){NSDictionary *s=[self.engine save:name error:error];if(s)self.status=@"备份已完整保存在本机";return s;} completion:completion];}
+- (void)create:(NSString *)name completion:(CSBackupCompletion)completion {[self perform:^id(NSError **error){NSDictionary *s=[self.engine save:name error:error];if(s)self.status=[s[@"warnings"] count] ? @"备份已保存，请查看备份提示" : @"备份已完整保存在本机";return s;} completion:completion];}
 - (void)create:(NSString *)name includingMemosForEpoch:(NSUInteger)epoch completion:(CSBackupCompletion)completion {
+    [self create:name includingMemos:YES includingTimeJournal:NO expectedEpoch:epoch completion:completion];
+}
+- (void)create:(NSString *)name includingMemos:(BOOL)memos includingTimeJournal:(BOOL)records expectedEpoch:(NSUInteger)epoch completion:(CSBackupCompletion)completion {
     [self perform:^id(NSError **error) {
-        if (CSBackupAccountIsSuspended() || epoch!=CSBackupAccountEpoch()) {
+        if (((memos || records) && CSBackupAccountIsSuspended()) || epoch!=CSBackupAccountEpoch()) {
             if (error) *error=CSBackupFailure(@"微信账号已变化，请重新确认备份范围。");
             return nil;
         }
-        NSDictionary *snapshot=[self.engine save:name includingMemos:YES expectedEpoch:@(epoch) error:error];
-        if (snapshot) self.status=@"备份已保存在本机";
+        NSDictionary *snapshot=[self.engine save:name includingMemos:memos includingTimeJournal:records expectedEpoch:@(epoch) error:error];
+        if (snapshot) self.status=[snapshot[@"warnings"] count] ? @"备份已保存，请查看备份提示" : @"备份已保存在本机";
         return snapshot;
     } completion:completion];
 }
@@ -147,22 +151,53 @@ static NSString *const RestoreErrorKey=@"com.wechat.enhance.backup.last_restore_
         self.status=@"导入完成，当前配置未改变";return snapshot;
     } completion:completion];
 }
-- (void)encodeSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
-    [self perform:^id(NSError **error){return [CSBackupCodec encode:snapshot error:error];} completion:completion];
-}
-- (void)exportSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
-    [self perform:^id(NSError **error){NSData *data=[CSBackupCodec encode:snapshot error:error];if(!data)return nil;
-        NSURL *folder=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"WeChatImproveBackupExports"] isDirectory:YES];
-        NSURL *url=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"wcbak"]];return CSBackupAtomicWrite(data,url,error)?url:nil;
-    } completion:completion];
-}
-- (void)exportOriginal:(NSDictionary *)record completion:(CSBackupCompletion)completion {
+// Verify both the recorded owner and the live account, including the handoff
+// after encoding or writing. A cancelled handoff must not leave a shared file.
+- (void)performExport:(NSDictionary *)snapshot original:(NSDictionary *)record
+               asFile:(BOOL)file completion:(CSBackupCompletion)completion {
+    NSUInteger epoch=CSBackupAccountEpoch();
+    __block NSString *owner=nil;
+    BOOL (^authorized)(void)=^BOOL{
+        return !owner || (owner.length && epoch==CSBackupAccountEpoch() && !CSBackupAccountIsSuspended() &&
+            [owner isEqual:[self currentContext][@"account"]]);
+    };
+    NSString *message=@"包含时光机私人记录的备份仅限原账号发送或导出。请登录原账号后重试。";
     [self perform:^id(NSError **error){
-        NSData *data=[self.engine.store originalData:record[@"filename"] error:error];if(!data)return nil;
+        NSData *data=nil;
+        if (record) {
+            data=[self.engine.store originalData:record[@"filename"] error:error];
+            if (!data) return nil;
+            // A damaged checksum must not bypass ownership through “导出原件”.
+            id raw=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+            owner=[CSBackupRegistry privateJournalOwner:raw];
+            if (!owner) {
+                NSData *prefix=[CSTimeJournalPrefix dataUsingEncoding:NSUTF8StringEncoding];
+                if ([data rangeOfData:prefix options:0 range:NSMakeRange(0,data.length)].location!=NSNotFound) owner=@"";
+            }
+        } else owner=[CSBackupRegistry privateJournalOwner:snapshot];
+        if (!authorized()) {if(error)*error=CSBackupFailure(message);return nil;}
+        if (!data) data=[CSBackupCodec encode:snapshot error:error];
+        if (!data || !file) return data;
         NSURL *folder=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"WeChatImproveBackupExports"] isDirectory:YES];
         NSURL *url=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"wcbak"]];
         return CSBackupAtomicWrite(data,url,error)?url:nil;
-    } completion:completion];
+    } completion:^(id result,NSError *error){
+        if (result && !authorized()) {
+            if (file) [NSFileManager.defaultManager removeItemAtURL:result error:NULL];
+            result=nil;
+            error=CSBackupFailure(message);
+        }
+        if (completion) completion(result,error);
+    }];
+}
+- (void)encodeSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
+    [self performExport:snapshot original:nil asFile:NO completion:completion];
+}
+- (void)exportSnapshot:(NSDictionary *)snapshot completion:(CSBackupCompletion)completion {
+    [self performExport:snapshot original:nil asFile:YES completion:completion];
+}
+- (void)exportOriginal:(NSDictionary *)record completion:(CSBackupCompletion)completion {
+    [self performExport:nil original:record asFile:YES completion:completion];
 }
 - (void)remove:(NSDictionary *)record completion:(CSBackupCompletion)completion {[self perform:^id(NSError **error){return [self.engine.store removeFile:record[@"filename"] error:error]?@YES:nil;} completion:completion];}
 - (void)updateMetadata:(NSDictionary *)metadata record:(NSDictionary *)record completion:(CSBackupCompletion)completion {

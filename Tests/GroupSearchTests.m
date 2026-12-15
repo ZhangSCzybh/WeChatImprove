@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import "CSGroupAppearance.h"
-#import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
 #import "CSGroupRefreshState.h"
 #import "CSGroupProjection.h"
 #import "WESessionTabItem.h"
@@ -98,6 +98,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 }
 @end
 @interface CSCalendarImageView : UIView
+@property(nonatomic,strong) NSUserDefaults *preferences;
 @property(nonatomic,copy) void (^onSelectDate)(NSString *);
 @property(nonatomic,copy) void (^onHeightChanged)(void);
 @property(nonatomic) BOOL loaded;
@@ -105,8 +106,8 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @implementation CSCalendarImageView
 - (void)reloadPreferences {}
 - (CGFloat)heightForWidth:(CGFloat)width {
-    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-    CGFloat extra=CSCalendarIsVisible(prefs) ? 123 : [prefs boolForKey:CSWeatherEnabledKey] ? 235 : 0;
+    NSUserDefaults *prefs=self.preferences;
+    CGFloat extra=[prefs boolForKey:CSTimeMachineEnabledKey] ? 195 : CSCalendarIsVisible(prefs) ? 123 : [prefs boolForKey:CSWeatherEnabledKey] ? 235 : 0;
     return (self.loaded && [prefs boolForKey:CSCalendarImageEnabledKey] ? width/4 : 0)+extra;
 }
 @end
@@ -187,6 +188,7 @@ static SearchPolicy *CSCloseFriendCurrentSnapshot(void) { return nil; }
 @property(nonatomic,strong) UITableView *table;
 @property(nonatomic,strong) Chrome *chrome;
 @property(nonatomic,strong) CSCalendarImageView *calendarCard;
+@property(nonatomic,strong) CSCalendarProfile *calendarProfile;
 @property(nonatomic,strong) UIView *nativeHeader,*headerContainer;
 @property(nonatomic,strong) Pan *pan,*listPan;
 @property(nonatomic,strong) CSGroupPreferences *preferences;
@@ -489,6 +491,25 @@ int main(void) { @autoreleasepool {
     [defaults setVolatileDomain:@{} forName:NSArgumentDomain];
     [cardList layout];
     Check(!cardList.calendarCard && NSHeight(cardList.headerContainer.frame)==52,@"weather removal restores groups");
+    [defaults setVolatileDomain:@{CSCalendarEnabledKey:@YES, CSCalendarProfileKey(account):@{
+        @"preset_1":@{CSWeatherEnabledKey:@YES}, @"preset_2":@{CSTimeMachineEnabledKey:@YES},
+        @"preset_3":@{CSCalendarFollowKey:@YES,CSWeatherEnabledKey:@YES}}} forName:NSArgumentDomain];
+    cardList.publishedTabID=@"preset_2";
+    [cardList layout];
+    Check(NSHeight(cardList.calendarCard.frame)==195,@"time machine mounted for selected tab");
+    cardList.publishedTabID=@"preset_1";
+    [cardList layout];
+    Check(NSHeight(cardList.calendarCard.frame)==235,@"published neighboring tab changes the card");
+    cardList.publishedTabID=@"preset_2";
+    [cardList layout];
+    Check(NSHeight(cardList.calendarCard.frame)==195,@"cancelled preview restores previous card");
+    cardList.publishedTabID=@"preset_3";
+    [cardList layout];
+    Check(NSHeight(cardList.calendarCard.frame)==123,@"following tab ignores retained overrides");
+    cardList.publishedTabID=@"preset_1";
+    cardList.chromeVisible=NO;
+    [cardList layout];
+    Check(NSHeight(cardList.calendarCard.frame)==123,@"disabled groups always use default cover");
     [defaults setVolatileDomain:@{CSGroupSearchButtonVisibleKey:@YES} forName:NSArgumentDomain];
     CSGroupListAdapter *a=List(); UIView *wrapper=a.table.tableHeaderView;
     Check(wrapper==a.headerContainer && !a.nativeHeader.superview,@"shortcut hides the original search header");

@@ -49,7 +49,9 @@ typedef NS_ENUM(NSUInteger, CSSettingItemType) { CSSettingItemTypeNormal, CSSett
 - (instancetype)initWithStyle:(NSUInteger)style { if ((self=[super init])) _style=style; return self; }
 @end
 #include "SettingsHomeRouteControllers.h"
+@class UIViewController;
 @interface HomeFixtureNavigationController : NSObject
+@property(nonatomic,weak) UIViewController *topViewController;
 @property(nonatomic, strong) HomeFixtureRouteController *lastPushed;
 @property(nonatomic) NSUInteger pushes;
 @property(nonatomic) BOOL animated;
@@ -240,6 +242,8 @@ static NSUInteger CSBackupAccountEpoch(void) { return accountEpoch; }
 
 @interface UIViewController : NSObject
 @property(nonatomic,strong) UIView *view;
+@property(nonatomic,strong) HomeFixtureNavigationController *navigationController;
+@property(nonatomic,weak) UIViewController *nativeHost;
 @property(nonatomic,strong) UIViewController *presentedViewController;
 - (void)viewWillAppear:(BOOL)animated;
 - (void)viewDidAppear:(BOOL)animated;
@@ -271,10 +275,19 @@ static BOOL pluginEntryHidden;
 static void (^privacyCompletion)(BOOL);
 static BOOL CSCloseFriendPluginEntryHidden(void) { return pluginEntryHidden; }
 static void CSCloseFriendAuthenticate(UIViewController *controller,void (^completion)(BOOL)) { privacyCompletion=[completion copy]; }
-static UIViewController *CSNativeSettingsHostForContent(UIViewController *controller) { return controller; }
+static UIViewController *CSNativeSettingsHostForContent(UIViewController *controller) {
+    return controller.nativeHost ?: controller;
+}
+@interface CSTimePanel : HomeFixtureRouteController @end
+@implementation CSTimePanel @end
+// The portal can only present from the visible navigation owner. In WeChat
+// the content controller shares its parent's navigation stack.
+static void CSTimeShowSettings(UIViewController *host) {
+    if (host.navigationController.topViewController!=host || host.presentedViewController) return;
+    [host.navigationController pushViewController:[CSTimePanel new] animated:YES];
+}
 
 @interface CSCustomViewController : UIViewController
-@property(nonatomic,strong) HomeFixtureNavigationController *navigationController;
 @property(nonatomic,copy) NSArray *otherSettingsReturnScope,*homePreparedScope;
 @property(nonatomic) NSUInteger authorPresentations;
 @property(nonatomic,strong) UITableView *tableView;
@@ -335,6 +348,7 @@ static UIViewController *CSNativeSettingsHostForContent(UIViewController *contro
 static CSCustomViewController *Controller(void) {
     CSCustomViewController *controller=[CSCustomViewController new];
     controller.navigationController=[HomeFixtureNavigationController new];
+    controller.navigationController.topViewController=controller;
     controller.view=[UIView new]; controller.view.frame=CGRectMake(0,0,390,844);
     controller.tableView=[UITableView new];
     controller.tableView.frame=CGRectMake(0,0,390,844);
@@ -577,7 +591,7 @@ static void TestQuickPanelIntegration(void) {
         @[@"顶栏信息",@"头像设置",@"触摸轨迹",@"界面简化",@"界面净化",@"气泡样式",@"列表圆角",@"底栏样式",
           @"布局设置",@"附件布局",@"文本占位",@"聊天分组",@"信息时间",@"后台模糊",@"广告净化",@"友圈布局",@"日历图片"],
         @[@"后台运行",@"游戏辅助",@"防止撤回",@"红包功能",@"自动收款",@"消息手势",@"语音转发",@"复读功能",
-          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板",@"消息统计",@"好友检测",@"视频解析"],
+          @"人工智能",@"定时任务",@"表情功能",@"小丑功能",@"群聊功能",@"自动功能",@"快捷面板",@"消息统计",@"时光机器",@"好友检测",@"视频解析"],
         @[@"界面调色",@"入口设置",@"版本控制",@"更新控制",@"备份配置",@"其他设置"]
     ];
     NSDictionary<NSString *,NSString *> *routes=@{
@@ -599,7 +613,7 @@ static void TestQuickPanelIntegration(void) {
         @"定时任务":@"CSScheduledTaskSettingsViewController", @"表情功能":@"CSImageStickerSettingsViewController",
         @"小丑功能":@"CSClownSettingsViewController", @"群聊功能":@"CSGroupChatSettingsViewController",
         @"自动功能":@"CSAutomationSettingsViewController", @"快捷面板":@"CSQuickPanelSettingsViewController",
-        @"消息统计":@"CSMessageStatisticsViewController", @"好友检测":@"CSFriendRelationshipViewController",
+        @"消息统计":@"CSMessageStatisticsViewController", @"时光机器":@"CSTimePanel", @"好友检测":@"CSFriendRelationshipViewController",
         @"视频解析":@"CSVideoParseSettingsViewController",
         @"入口设置":@"CSEntrySettingsViewController", @"版本控制":@"CSVersionSettingsViewController",
         @"更新控制":@"CSUpdateControlViewController", @"备份配置":@"CSBackupSettingsViewController",
@@ -672,6 +686,45 @@ static void TestQuickPanelIntegration(void) {
           @"the conditional account entry retains its existing presentation handler");
     CSCloseFriendManager.sharedManager.visible=NO;
 }
+static void TestTimeMachineNavigation(void) {
+    for (NSNumber *embedded in @[@NO,@YES]) {
+        CSCustomViewController *controller=Controller();
+        HomeFixtureNavigationController *navigation=controller.navigationController;
+        UIViewController *host=embedded.boolValue ? [UIViewController new] : controller;
+        if (embedded.boolValue) {
+            controller.nativeHost=host;
+            host.navigationController=navigation;
+            navigation.topViewController=host;
+        }
+        [controller selectHomeTab:2];
+        for (NSNumber *search in @[@NO,@YES]) {
+            if (search.boolValue) {
+                [controller selectHomeTab:0];
+                [controller openHomeSearch];
+                [controller updateHomeSearch:@"时光机"];
+                Check(controller.sections.count==1 && controller.sections.firstObject.items.count==1,
+                      @"time machine appears exactly once when searching from another tab");
+            }
+            CSSettingSection *section=controller.sections.firstObject;
+            NSUInteger row=[[section.items valueForKey:@"title"] indexOfObject:@"时光机器"];
+            Check([section.header isEqual:@"功能增强"] && row!=NSNotFound,@"time machine belongs to the enhancement tab");
+            if (row==NSNotFound) continue;
+            NSIndexPath *index=[NSIndexPath indexPathForRow:row inSection:0];
+            NSUInteger before=navigation.pushes;
+            [controller tableView:controller.tableView didSelectRowAtIndexPath:index];
+            Check(navigation.pushes==before+1 && [navigation.lastPushed isKindOfClass:CSTimePanel.class],
+                  [NSString stringWithFormat:@"%@ time machine route pushes once from the %@ owner",
+                   search.boolValue ? @"search" : @"tab", embedded.boolValue ? @"native host" : @"standalone"]);
+            UIViewController *other=[UIViewController new];
+            navigation.topViewController=other;
+            before=navigation.pushes;
+            [controller tableView:controller.tableView didSelectRowAtIndexPath:index];
+            Check(navigation.pushes==before,@"an obscured home cannot open another time machine");
+            navigation.topViewController=host;
+        }
+    }
+}
+
 static void TestCopyrightFooter(void) {
     NSDate *newYearUTC=[NSDate dateWithTimeIntervalSince1970:1798761600];
     Check([CSPluginCopyrightText(newYearUTC,[NSTimeZone timeZoneForSecondsFromGMT:-8*3600])
@@ -692,6 +745,6 @@ static void TestCopyrightFooter(void) {
 
 int main(void) { @autoreleasepool {
     TestController(); TestSearchInPlace(); TestSectionHeaderReflow(); TestHomeAppearancePreparation(); TestEntryVerseAndSafeAreaReflow(); TestQuickPanelIntegration();
-    TestCopyrightFooter();
+    TestTimeMachineNavigation(); TestCopyrightFooter();
     printf("SettingsHomeControllerTests: %lu checks, %lu failures (real setupData, selection and lifecycle methods; quick-panel routes, no duplicate completion reload, preserved user scroll, privacy/account/authorization boundaries, width-dependent verse reflow, existing search/Tab restoration and rail geometry; UIKit/navigation/layout/animation are fixtures)\n",(unsigned long)checks,(unsigned long)failures);
 } return failures ? 1 : 0; }

@@ -1,5 +1,6 @@
 #import "CSBackupMutation.h"
 #import "CSManagedImageFile.h"
+#import "CSImageReference.h"
 #import "CSTabBarStyleSettingsViewController.h"
 #import "CSSettingTableViewCell.h"
 #import <Photos/Photos.h>
@@ -1113,14 +1114,16 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
 }
 
 - (void)clearCustomIcon {
+    CSBackupResourceMutationScope();
     NSString *normalKey = [self iconKeyForType:self.currentIconType isSelected:NO];
     NSString *selectedKey = [self iconKeyForType:self.currentIconType isSelected:YES];
     
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     
     // 获取文件路径并删除文件
-    NSString *normalPath = [defaults stringForKey:normalKey];
-    NSString *selectedPath = [defaults stringForKey:selectedKey];
+    NSURL *root = CSImageResourceRoot();
+    NSString *normalPath = CSImageResolvedPath([defaults stringForKey:normalKey], normalKey, nil, root);
+    NSString *selectedPath = CSImageResolvedPath([defaults stringForKey:selectedKey], selectedKey, nil, root);
     
     CSManagedImageRemove(normalPath, NULL);
     CSManagedImageRemove(selectedPath, NULL);
@@ -1169,22 +1172,6 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
                 return kTabBarIconMeKey;
         }
     }
-}
-
-- (NSString *)getWeChatImproveFolderPath {
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-    
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    if (![fileManager fileExistsAtPath:enhanceFolderPath]) {
-        if (![fileManager createDirectoryAtPath:enhanceFolderPath
-                    withIntermediateDirectories:YES attributes:nil error:nil]) {
-            return nil;
-        }
-    }
-    
-    return enhanceFolderPath;
 }
 
 - (NSString *)getIconFileNameForType:(TabBarIconType)type isSelected:(BOOL)isSelected {
@@ -1336,7 +1323,7 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         
         CSBackupResourceMutationScope();
         for (NSString *key in iconKeys) {
-            NSString *filePath = [defaults stringForKey:key];
+            NSString *filePath = CSImageResolvedPath([defaults stringForKey:key], key, nil, CSImageResourceRoot());
             CSManagedImageRemove(filePath, NULL);
             [CSTabBarPreferences invalidateIconAtPath:filePath resourceIdentifier:key];
         }
@@ -1416,8 +1403,11 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
         NSData *imageData = UIImagePNGRepresentation(image);
         if (imageData) {
             // 获取保存路径
-            NSString *folderPath = [self getWeChatImproveFolderPath];
-            if (!folderPath) {
+            NSURL *root = CSImageResourceRoot();
+            NSString *key = [self iconKeyForType:self.currentIconType isSelected:self.isSelectingIcon];
+            NSString *fileName = [self getIconFileNameForType:self.currentIconType isSelected:self.isSelectingIcon];
+            NSString *filePath = CSImageResolvedPath(fileName, key, nil, root);
+            if (!filePath || ![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]) {
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"错误"
                                                                                message:@"无法创建存储目录"
                                                                         preferredStyle:UIAlertControllerStyleAlert];
@@ -1426,20 +1416,18 @@ typedef NS_ENUM(NSInteger, TabBarIconType) {
                 return;
             }
             
-            NSString *fileName = [self getIconFileNameForType:self.currentIconType isSelected:self.isSelectingIcon];
-            NSString *filePath = [folderPath stringByAppendingPathComponent:fileName];
-            
             // 保存图片到文件
             NSError *error = nil;
             BOOL success = [imageData writeToFile:filePath options:NSDataWritingAtomic error:&error];
             
             if (success) {
                 // 在NSUserDefaults中保存文件路径
-                NSString *key = [self iconKeyForType:self.currentIconType isSelected:self.isSelectingIcon];
                 NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+                NSString *previous = CSImageResolvedPath([defaults stringForKey:key], key, nil, root);
                 [CSTabBarPreferences invalidateIconAtPath:filePath resourceIdentifier:key];
-                [defaults setObject:filePath forKey:key];
+                [defaults setObject:fileName forKey:key];
                 [self synchronizeSettings];
+                if (previous && ![previous isEqual:filePath]) CSManagedImageRemove(previous, NULL);
                 
                 // 刷新界面显示新图标
                 [self setupData];

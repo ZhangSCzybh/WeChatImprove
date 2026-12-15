@@ -145,10 +145,17 @@ static void CheckSettingsModules(void) {
 
 int main(void) { @autoreleasepool {
     NSDictionary *empty=States(@{}, @{}, 11, YES);
-    Check(empty.count==41 && Count(empty)==0, @"explicit homepage module list starts disabled");
+    Check(empty.count==42 && Count(empty)==0, @"explicit homepage module list starts disabled");
+    NSString *timeKey=@"com.wechat.enhance.time_machine.options";
+    Check(Count(States(@{@"standard":@{timeKey:@{@"enabled":@YES,@"group":@YES,@"message":@YES}}}, @{}, 11, YES))==1,
+          @"independent time machine counts once across detail and message menus");
+    Check(Count(States(@{@"standard":@{timeKey:@{@"single":@YES,@"lock":@YES}}}, @{}, 11, YES))==0,
+          @"retained time machine options do not activate the module");
+    Check(Count(States(@{@"standard":@{timeKey:@{@"enabled":@YES},@"com.wechat.enhance.calendar_image.calendar_enabled":@YES}}, @{}, 11, YES))==2,
+          @"the independent time machine and calendar have separate switches");
     NSString *bannerKey=@"com.wechat.enhance.calendar_image.image_enabled", *calendarKey=@"com.wechat.enhance.calendar_image.calendar_enabled";
     NSString *weatherKey=@"com.wechat.enhance.calendar_image.weather_enabled";
-    for (NSDictionary *prefs in @[@{bannerKey:@YES},@{calendarKey:@YES},@{bannerKey:@YES,calendarKey:@YES},
+    for (NSDictionary *prefs in @[@{@"com.wechat.enhance.calendar_image.message_memo":@YES},@{bannerKey:@YES},@{calendarKey:@YES},@{bannerKey:@YES,calendarKey:@YES},
                                   @{weatherKey:@YES},@{weatherKey:@YES,bannerKey:@YES},@{weatherKey:@YES,calendarKey:@YES}]) {
         NSDictionary *states=States(@{@"standard":prefs}, @{}, 11, NO);
         Check(Count(states)==1 && [states[@"calendar_image"] boolValue], @"image, weather and calendar share one global module");

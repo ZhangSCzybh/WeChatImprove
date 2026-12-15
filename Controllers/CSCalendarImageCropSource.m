@@ -1,5 +1,6 @@
 #import "CSCalendarImageCropSource.h"
 #import "CSCalendarImageStore.h"
+#import "CSImageReference.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 
@@ -31,7 +32,12 @@ static NSData *CSCalendarOwner(NSString *account) {
     // older source on the device, even if their exported bytes are identical.
     if (![CSCalendarImageStore isManagedImagePath:path] ||
         ![path.lastPathComponent hasPrefix:[@"backup_" stringByAppendingString:CSCalendarImageStore.imageNamePrefix]]) return nil;
-    return [self.sourceDirectory URLByAppendingPathComponent:[path.lastPathComponent stringByAppendingString:@".crop"]];
+    NSURL *directory = self.sourceDirectory;
+    if (!CSImageDirectoryIsSafe(directory)) return nil;
+    NSURL *file = [directory URLByAppendingPathComponent:[path.lastPathComponent stringByAppendingString:@".crop"]];
+    struct stat st;
+    if (lstat(file.path.fileSystemRepresentation,&st) != 0) return errno == ENOENT ? file : nil;
+    return S_ISREG(st.st_mode) ? file : nil;
 }
 
 + (instancetype)readImage:(CGImageSourceRef)source {

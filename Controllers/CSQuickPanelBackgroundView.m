@@ -1,6 +1,7 @@
 #import "CSQuickPanelBackgroundView.h"
 #import "CSQuickPanelPreferences.h"
 #import "CSQuickPanelBackgroundImageStore.h"
+#import "CSManagedImageLoad.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
 
@@ -43,6 +44,7 @@ static UIColor *CSQuickPanelImageAverageColor(CGImageRef image) {
 @property(nonatomic, strong) UIImageView *imageView;
 @property(nonatomic, copy) NSString *requestedImagePath;
 @property(nonatomic) NSUInteger imageGeneration;
+@property(nonatomic) BOOL imageLoadFailed;
 @property(nonatomic, strong) UIColor *imageAverageColor;
 @property(nonatomic) BOOL usesLightContent;
 @end
@@ -60,7 +62,7 @@ static UIColor *CSQuickPanelImageAverageColor(CGImageRef image) {
         _imageView.contentMode=UIViewContentModeScaleAspectFill;
         _imageView.clipsToBounds=YES;
         [self addSubview:_imageView];
-        for (NSNotificationName name in @[CSQuickPanelPreferencesDidChangeNotification,@"CSPreferencesDidRestoreNotification"])
+        for (NSNotificationName name in @[CSQuickPanelPreferencesDidChangeNotification,@"CSPreferencesDidRestoreNotification",UIApplicationDidBecomeActiveNotification])
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(preferencesChanged:) name:name object:nil];
         [self reloadAppearance];
     }
@@ -78,8 +80,11 @@ static UIColor *CSQuickPanelImageAverageColor(CGImageRef image) {
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf preferencesChanged:note]; });
         return;
     }
-    if ([note.name isEqual:@"CSPreferencesDidRestoreNotification"]) {
+    BOOL active=[note.name isEqual:UIApplicationDidBecomeActiveNotification];
+    if (active && !self.imageLoadFailed) return;
+    if (active || [note.name isEqual:@"CSPreferencesDidRestoreNotification"]) {
         self.imageGeneration++;
+        self.imageLoadFailed=NO;
         self.requestedImagePath=nil;
         self.imageView.image=nil;
     }
@@ -95,6 +100,7 @@ static UIColor *CSQuickPanelImageAverageColor(CGImageRef image) {
     if (![(self.requestedImagePath ?: @"") isEqual:(path ?: @"")]) {
         self.imageGeneration++;
         self.requestedImagePath=path;
+        self.imageLoadFailed=NO;
         self.imageView.image=nil;
         if (path.length) [self loadImageAtPath:path generation:self.imageGeneration];
     }
@@ -102,29 +108,31 @@ static UIColor *CSQuickPanelImageAverageColor(CGImageRef image) {
 }
 - (void)loadImageAtPath:(NSString *)path generation:(NSUInteger)generation {
     __weak typeof(self) weakSelf=self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        @autoreleasepool {
-            NSData *data=[CSQuickPanelBackgroundImageStore imageDataAtPath:path];
-            CGImageSourceRef source=data.length ? CGImageSourceCreateWithData((__bridge CFDataRef)data,(__bridge CFDictionaryRef)@{(__bridge id)kCGImageSourceShouldCache:@NO}) : NULL;
-            CGImageRef pixels=source ? CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)@{
-                (__bridge id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-                (__bridge id)kCGImageSourceCreateThumbnailWithTransform:@YES,
-                (__bridge id)kCGImageSourceThumbnailMaxPixelSize:@1536,
-                (__bridge id)kCGImageSourceShouldCacheImmediately:@YES}) : NULL;
-            UIImage *image=pixels ? [UIImage imageWithCGImage:pixels] : nil;
-            UIColor *averageColor=pixels ? CSQuickPanelImageAverageColor(pixels) : nil;
-            if (pixels) CGImageRelease(pixels);
-            if (source) CFRelease(source);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                CSQuickPanelBackgroundView *live=weakSelf;
-                if (!live || generation!=live.imageGeneration || ![live.requestedImagePath isEqual:path] ||
-                    ![CSQuickPanelPreferences.backgroundStyle isEqual:CSQuickPanelBackgroundStyleImage] ||
-                    ![CSQuickPanelPreferences.backgroundImagePath isEqual:path]) return;
-                live.imageView.image=image;
-                live.imageAverageColor=averageColor;
-                [live applyAppearance];
-            });
-        }
+    __block UIColor *averageColor=nil;
+    CSManagedImageLoad(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^BOOL{
+        CSQuickPanelBackgroundView *live=weakSelf;
+        return live && generation==live.imageGeneration && [live.requestedImagePath isEqual:path] &&
+            [CSQuickPanelPreferences.backgroundStyle isEqual:CSQuickPanelBackgroundStyleImage] &&
+            [CSQuickPanelPreferences.backgroundImagePath isEqual:path];
+    }, ^UIImage *{
+        NSData *data=[CSQuickPanelBackgroundImageStore imageDataAtPath:path];
+        CGImageSourceRef source=data.length ? CGImageSourceCreateWithData((__bridge CFDataRef)data,(__bridge CFDictionaryRef)@{(__bridge id)kCGImageSourceShouldCache:@NO}) : NULL;
+        CGImageRef pixels=source ? CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)@{
+            (__bridge id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+            (__bridge id)kCGImageSourceCreateThumbnailWithTransform:@YES,
+            (__bridge id)kCGImageSourceThumbnailMaxPixelSize:@1536,
+            (__bridge id)kCGImageSourceShouldCacheImmediately:@YES}) : NULL;
+        UIImage *image=pixels ? [UIImage imageWithCGImage:pixels] : nil;
+        averageColor=pixels ? CSQuickPanelImageAverageColor(pixels) : nil;
+        if (pixels) CGImageRelease(pixels);
+        if (source) CFRelease(source);
+        return image;
+    }, ^(UIImage *image){
+        CSQuickPanelBackgroundView *live=weakSelf;
+        live.imageLoadFailed=!image;
+        live.imageView.image=image;
+        live.imageAverageColor=averageColor;
+        [live applyAppearance];
     });
 }
 - (void)applyAppearance {

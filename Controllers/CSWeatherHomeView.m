@@ -1,21 +1,25 @@
 #import "CSWeatherHomeView.h"
 #import "CSWeatherAccess.h"
 #import "CSWeatherAgenda.h"
-#import "CSWeatherForecast.h"
+#import "CSWeatherConditions.h"
+#import "CSCalendarProfile.h"
 #import "CSCalendarImagePreferences.h"
-#import "CSCalendarMemoStore.h"
+#import "CSWeatherAgendaCache.h"
 #import "CSBackupBootstrap.h"
-#import <CoreLocation/CoreLocation.h>
-#import <EventKit/EventKit.h>
 
 /// Only used in the non-interactive settings preview. No real data or permissions here.
-static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
+static NSDictionary *WeatherExample(NSInteger source, NSUInteger count) {
     NSDate *now=NSDate.date;
-    NSArray *items=events ?
+    NSArray *items=source ?
         @[@{@"title":@"项目周会",@"time":@"明天 10:00 – 11:00",@"short":@"明天 10:00"},
           @{@"title":@"团队午餐",@"time":@"后天 12:00 – 13:00",@"short":@"后天 12:00"},
           @{@"title":@"周末出游",@"time":@"还有 5 天",@"short":@"5 天后"}] :
-        CSWeatherMemoItems(@[@{@"date":CSCalendarMemoDateKey(now),@"content":@"整理会议纪要"}],now,count);
+        @[@{@"title":@"整理会议纪要",@"time":@"今天 16:00",@"short":@"今天 16:00"},
+          @{@"title":@"取快递",@"time":@"明天 12:00",@"short":@"明天 12:00"},
+          @{@"title":@"预订车票",@"time":@"后天 10:00",@"short":@"后天 10:00"}];
+    if (source==2) items=@[@{@"title":@"整理会议纪要",@"time":@"今天 16:00",@"short":@"今天 16:00"},
+                           @{@"title":@"项目周会",@"time":@"明天 10:00 – 11:00",@"short":@"明天 10:00",@"system":@YES},
+                           @{@"title":@"周末出游",@"time":@"还有 5 天",@"short":@"5 天后"}];
     NSMutableArray *hours=[NSMutableArray array], *days=[NSMutableArray array];
     NSCalendar *calendar=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     NSInteger hour=[calendar component:NSCalendarUnitHour fromDate:now];
@@ -33,18 +37,14 @@ static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
              @"items":[items subarrayWithRange:NSMakeRange(0,MIN(count,items.count))],@"hours":hours,@"days":days};
 }
 
-@interface CSWeatherHomeView () <CLLocationManagerDelegate>
-@property(nonatomic) BOOL preview,events,air,remind;
-@property(nonatomic) NSInteger style;
-@property(nonatomic) NSUInteger count,weatherID,agendaID;
-@property(nonatomic,copy) NSString *city,*place,*status,*empty;
-@property(nonatomic,copy) NSDictionary *forecast;
-@property(nonatomic,copy) NSArray *items;
-@property(nonatomic,strong) NSDate *updated,*nextWeather,*nextAgenda;
-@property(nonatomic,strong) CLLocationManager *locator;
-@property(nonatomic) CLAuthorizationStatus locationAuthorization;
-@property(nonatomic,strong) CLGeocoder *geocoder;
-@property(nonatomic,strong) CLLocation *cityLocation;
+@interface CSWeatherHomeView ()
+@property(nonatomic) BOOL preview,air,remind,needsSnapshot;
+@property(nonatomic) NSUInteger boundEpoch;
+@property(nonatomic) NSInteger style,agendaSource;
+@property(nonatomic) NSUInteger count,detailCount;
+@property(nonatomic,copy) NSString *city;
+@property(nonatomic,strong) CSWeatherConditions *conditions;
+@property(nonatomic,strong) CSWeatherAgendaCache *agenda;
 @property(nonatomic,strong) NSTimer *timer;
 @end
 
@@ -55,10 +55,11 @@ static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showWeather)];
         [self addGestureRecognizer:tap];
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(conditionsChanged:) name:CSWeatherConditionsChanged object:nil];
         for (NSString *name in @[UIApplicationDidBecomeActiveNotification,UIApplicationDidEnterBackgroundNotification,
                                  NSCalendarDayChangedNotification,UIApplicationSignificantTimeChangeNotification,
-                                 NSSystemTimeZoneDidChangeNotification,CSWeatherAccessChanged,CSCalendarMemosDidChangeNotification,
-                                 EKEventStoreChangedNotification,@"CSBackupAccountChanged"]) {
+                                 NSSystemTimeZoneDidChangeNotification,CSWeatherAccessChanged,
+                                 CSWeatherAgendaCacheChanged,@"CSBackupAccountChanged"]) {
             [center addObserver:self selector:@selector(changed:) name:name object:nil];
         }
     }
@@ -66,14 +67,12 @@ static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
 }
 - (void)dealloc {
     [_timer invalidate];
-    [_geocoder cancelGeocode];
-    _locator.delegate=nil;
 }
 - (CGFloat)cardHeight { return [CSWeatherCardView heightForStyle:self.style]; }
 - (void)detailsVisibilityChanged { [self updateActivity]; }
 - (BOOL)live {
     return !self.preview && (self.window || self.showingDetails) && UIApplication.sharedApplication.applicationState==UIApplicationStateActive &&
-        CSBackupIsReady() && !CSBackupAccountIsSuspended() && [NSUserDefaults.standardUserDefaults boolForKey:CSWeatherEnabledKey];
+        CSBackupIsReady() && !CSBackupAccountIsSuspended() && [(self.preferences ?: NSUserDefaults.standardUserDefaults) boolForKey:CSWeatherEnabledKey];
 }
 - (void)showWeather {
     if (!self.live) return;
@@ -85,60 +84,53 @@ static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
 - (void)publish {
     NSMutableDictionary *s=[NSMutableDictionary dictionary];
     if (self.preview) {
-        [s addEntriesFromDictionary:WeatherExample(self.events,self.count)];
+        [s addEntriesFromDictionary:WeatherExample(self.agendaSource,self.count)];
     } else {
-        if (self.forecast) [s addEntriesFromDictionary:self.forecast];
-        s[@"place"]=self.place ?: (self.city.length ? self.city : @"当前位置");
-        s[@"status"]=self.status;
-        s[@"items"]=self.items ?: @[];
-        s[@"empty"]=self.empty;
-        if (self.updated) s[@"updated"]=CSWeatherClock(self.updated);
+        if (self.conditions.forecast) [s addEntriesFromDictionary:self.conditions.forecast];
+        s[@"place"]=self.conditions.place ?: (self.city.length ? self.city : @"当前位置");
+        s[@"status"]=self.conditions.status;
+        NSArray *items=[self.agenda itemsWithLimit:self.detailCount];
+        [s addEntriesFromDictionary:CSWeatherAgendaSnapshot(items,self.count)];
+        s[@"empty"]=self.agenda.empty ?: (items ? nil : @"正在读取事项…");
+        if (self.conditions.updated) s[@"updated"]=CSWeatherClock(self.conditions.updated);
     }
     s[@"style"]=@(self.style);
-    s[@"source"]=self.events ? @"系统日历" : @"备忘录与节假日";
+    s[@"source"]=CSWeatherSourceNames()[self.agendaSource];
+    if (self.agendaSource==2 && !self.preview && !CSWeatherAccess.canReadEvents) s[@"source"]=@"备忘录 · 日历未授权";
     s[@"showAir"]=@(self.air);
     s[@"remind"]=@(self.remind);
     [self applySnapshot:s];
 }
-- (void)resetWeather {
-    self.weatherID++;
-    self.locator.delegate=nil;
-    self.locator=nil;
-    [self.geocoder cancelGeocode];
-    self.geocoder=nil;
-    self.nextWeather=nil;
-    self.forecast=nil;
-    self.place=nil;
-    self.updated=nil;
-    self.status=nil;
+- (void)conditionsChanged:(NSNotification *)note {
+    if (note.object!=self.conditions) return;
+    self.needsSnapshot=YES;
+    if (self.live) [self refreshIfNeeded];
 }
 - (void)reloadForPreview:(BOOL)preview {
-    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    NSUserDefaults *d=self.preferences ?: NSUserDefaults.standardUserDefaults;
     NSInteger style=CSWeatherStyle(d);
-    NSUInteger count=CSWeatherCount(d);
-    BOOL events=CSWeatherUsesEvents(d),air=CSWeatherShowAir(d),remind=CSWeatherRemind(d);
+    NSUInteger count=CSWeatherCount(d),detailCount=CSWeatherDetailCount(d);
+    NSInteger source=CSWeatherSource(d);
+    BOOL air=CSWeatherShowAir(d),remind=CSWeatherRemind(d);
     NSString *city=CSWeatherCity(d);
     BOOL locationChanged=![city isEqual:self.city];
     BOOL weatherChanged=locationChanged || preview!=self.preview || air!=self.air;
-    BOOL agendaChanged=count!=self.count || events!=self.events || preview!=self.preview;
-    if (!weatherChanged && !agendaChanged && style==self.style && remind==self.remind) return;
+    BOOL agendaChanged=source!=self.agendaSource || detailCount!=self.detailCount || preview!=self.preview;
+    if (!weatherChanged && !agendaChanged && count==self.count && style==self.style && remind==self.remind) return;
     self.style=style;
     self.preview=preview;
     self.userInteractionEnabled=!preview;
     self.count=count;
+    self.detailCount=detailCount;
     self.air=air;
     self.remind=remind;
-    self.events=events;
+    self.agendaSource=source;
     self.city=city;
-    if (locationChanged) self.cityLocation=nil;
-    if (weatherChanged) [self resetWeather];
-    if (agendaChanged) {
-        self.agendaID++;
-        self.items=nil;
-        self.empty=nil;
-        self.nextAgenda=nil;
-    }
-    [self publish];
+    self.needsSnapshot=YES;
+    if (weatherChanged) self.conditions=nil;
+    if (agendaChanged) self.agenda=nil;
+    // Bind shared data before publishing the first live snapshot on a group switch.
+    if (preview) [self publish];
     [self updateActivity];
 }
 - (void)didMoveToWindow {
@@ -168,187 +160,30 @@ static NSDictionary *WeatherExample(BOOL events, NSUInteger count) {
     }
     if (self.preview) return;
     NSString *name=note.name;
-    if ([name isEqual:UIApplicationDidBecomeActiveNotification] && !self.city.length &&
-        self.locationAuthorization!=[CLLocationManager new].authorizationStatus) [self resetWeather];
-    if ([name isEqual:@"CSBackupAccountChanged"]) {
-        self.items=nil;
-        self.empty=nil;
-        self.agendaID++;
+    if ([name isEqual:CSWeatherAgendaCacheChanged] && note.object!=self.agenda) return;
+    if ([name isEqual:@"CSBackupAccountChanged"] && self.boundEpoch!=CSBackupAccountEpoch()) {
+        self.conditions=nil;
+        self.agenda=nil;
+        self.needsSnapshot=YES;
         [self publish];
-    } else if ([name isEqual:CSWeatherAccessChanged] || [name isEqual:NSCalendarDayChangedNotification] ||
-               [name isEqual:NSSystemTimeZoneDidChangeNotification] || [name isEqual:UIApplicationSignificantTimeChangeNotification]) {
-        [self resetWeather];
-        [self setNeedsDisplay];
-    } else if ([name isEqual:EKEventStoreChangedNotification] && !self.events) return;
-    else if ([name isEqual:CSCalendarMemosDidChangeNotification] && self.events) return;
-    self.nextAgenda=nil;
+    } else if ([name isEqual:CSWeatherAgendaCacheChanged]) self.needsSnapshot=YES;
     [self updateActivity];
 }
 - (void)refreshIfNeeded {
     if (!self.live) return;
-    if (self.nextAgenda.timeIntervalSinceNow<=0) [self refreshAgenda];
-    if (self.nextWeather.timeIntervalSinceNow<=0) [self refreshWeather];
-}
-- (void)refreshAgenda {
-    NSUInteger request=++self.agendaID, epoch=CSBackupAccountEpoch(), limit=self.count;
-    NSDate *now=NSDate.date;
-    self.empty=nil;
-    if (!self.events) {
-        // Memo edits and midnight each invalidate this list independently of the weather.
-        self.nextAgenda=NSDate.distantFuture;
-        CSCalendarMemoStore *store=[CSCalendarMemoStore currentStore];
-        self.items=CSWeatherMemoItems([store memosForDate:nil],now,limit);
-        if (!store) { self.empty=@"备忘录暂不可用"; self.nextAgenda=[NSDate dateWithTimeIntervalSinceNow:60]; }
-        [self publish];
-        return;
-    }
-    self.nextAgenda=[NSDate dateWithTimeIntervalSinceNow:900];
-    if (!CSWeatherAccess.canReadEvents) {
-        self.items=nil;
-        self.empty=@"未获得日历读取权限";
-        [self publish];
-        return;
-    }
-    __weak typeof(self) weakSelf=self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
-        @autoreleasepool {
-            EKEventStore *store=[EKEventStore new];
-            NSCalendar *cal=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-            NSDate *end=[cal dateByAddingUnit:NSCalendarUnitDay value:360 toDate:now options:0];
-            NSPredicate *predicate=[store predicateForEventsWithStartDate:now endDate:end calendars:nil];
-            NSMutableArray *entries=[NSMutableArray array];
-            NSDate *nextCheck=[now dateByAddingTimeInterval:900];
-            for (EKEvent *event in [store eventsMatchingPredicate:predicate]) {
-                if (event.status==EKEventStatusCanceled || !event.startDate || !event.endDate ||
-                    [event.endDate compare:now]!=NSOrderedDescending || [event.title hasPrefix:@"Canceled:"]) continue;
-                nextCheck=[nextCheck earlierDate:event.endDate];
-                [entries addObject:@{@"start":event.startDate,@"end":event.endDate,@"allDay":@(event.allDay),
-                                     @"title":event.title ?: @""}];
-            }
-            NSArray *items=CSWeatherEventItems(entries,now,limit);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                CSWeatherHomeView *view=weakSelf;
-                if (!view || view.agendaID!=request || epoch!=CSBackupAccountEpoch() || !CSWeatherAccess.canReadEvents) return;
-                view.nextAgenda=nextCheck;
-                view.items=items;
-                [view publish];
-            });
-        }
-    });
-}
-
-- (void)failed:(NSString *)message {
-    // Never attach yesterday's forecast to the new day or leave a stale warning active.
-    if (self.updated && (self.updated.timeIntervalSinceNow < -3600 ||
-        ![NSCalendar.currentCalendar isDateInToday:self.updated])) {
-        self.forecast=nil;
-        self.updated=nil;
-    }
-    self.status=self.forecast ? @"更新失败，显示上次天气" : message;
-    self.nextWeather=[NSDate dateWithTimeIntervalSinceNow:120];
-    [self publish];
-}
-- (void)fetchForLocation:(CLLocation *)location {
-    CLLocationCoordinate2D coord=location.coordinate;
-    NSUInteger request=self.weatherID;
-    if (!self.live || !location || !CLLocationCoordinate2DIsValid(coord)) {
-        self.nextWeather=nil;
-        return;
-    }
-    // Do not access the keychain or perform network work from table layout.
-    __weak typeof(self) weakSelf=self;
-    BOOL air=self.air;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
-        NSString *token=CSWeatherAccess.token;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (weakSelf.weatherID!=request) return;
-            if (!weakSelf.live) { weakSelf.nextWeather=nil; return; }
-            [CSWeatherForecast fetchLatitude:coord.latitude longitude:coord.longitude token:token includeAir:air
-                                  completion:^(NSDictionary *data) {
-                CSWeatherHomeView *view=weakSelf;
-                if (!view || view.weatherID!=request) return;
-                if (!data) {
-                    [view failed:token.length ? @"天气获取失败，请检查网络或彩云密钥" : @"天气获取失败，稍后自动重试"];
-                    return;
-                }
-                view.forecast=data;
-                view.updated=NSDate.date;
-                view.nextWeather=[NSDate dateWithTimeIntervalSinceNow:900];
-                view.status=nil;
-                [view publish];
-            }];
-        });
-    });
-}
-- (void)refreshWeather {
-    NSUInteger request=++self.weatherID;
-    // Bounded retry even if a platform service never delivers its callback.
-    self.nextWeather=[NSDate dateWithTimeIntervalSinceNow:90];
-    if (!self.forecast) {
-        self.status=@"正在更新天气…";
+    NSString *account=[self.preferences isKindOfClass:CSCalendarProfile.class] ? ((CSCalendarProfile *)self.preferences).account : nil;
+    CSWeatherAgendaCache *agenda=[CSWeatherAgendaCache agendaForAccount:account source:self.agendaSource];
+    CSWeatherConditions *conditions=agenda ? [CSWeatherConditions conditionsForAccount:account city:self.city
+                                                                                   air:self.air reusing:self.conditions] : nil;
+    // Foregrounding must recheck identity, permissions and expiry, but doesn't
+    // itself change what an already populated card or its detail page displays.
+    if (self.needsSnapshot || agenda!=self.agenda || conditions!=self.conditions) {
+        self.needsSnapshot=NO;
+        self.boundEpoch=CSBackupAccountEpoch();
+        self.agenda=agenda;
+        self.conditions=conditions;
         [self publish];
     }
-    [self.geocoder cancelGeocode];
-    self.geocoder=[CLGeocoder new];
-    if (self.city.length) {
-        if (self.cityLocation) { [self fetchForLocation:self.cityLocation]; return; }
-        __weak typeof(self) weakSelf=self;
-        [self.geocoder geocodeAddressString:self.city completionHandler:^(NSArray<CLPlacemark *> *results, NSError *error) {
-            CSWeatherHomeView *view=weakSelf;
-            if (!view || view.weatherID!=request) return;
-            CLLocation *location=results.firstObject.location;
-            if (!location) { [view failed:@"无法查询城市，请检查城市名和网络"]; return; }
-            view.cityLocation=location;
-            [view fetchForLocation:location];
-        }];
-        return;
-    }
-    self.locator.delegate=nil;
-    self.locator=[CLLocationManager new];
-    CLAuthorizationStatus auth=self.locator.authorizationStatus;
-    self.locationAuthorization=auth;
-    self.locator.delegate=self;
-    if (auth!=kCLAuthorizationStatusAuthorizedWhenInUse && auth!=kCLAuthorizationStatusAuthorizedAlways) {
-        self.updated=nil;
-        self.forecast=nil;
-        self.place=nil;
-        [self failed:@"请手动填写城市或允许微信定位"];
-        self.nextWeather=NSDate.distantFuture;
-        return;
-    }
-    self.locator.desiredAccuracy=kCLLocationAccuracyKilometer;
-    [self.locator requestLocation];
-}
-- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
-    if (manager!=self.locator || manager.authorizationStatus==self.locationAuthorization) return;
-    [self resetWeather];
-    [self updateActivity];
-}
-- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
-    if (manager!=self.locator) return;
-    manager.delegate=nil;
-    self.locator=nil;
-    CLLocation *location=locations.lastObject;
-    if (!location || location.horizontalAccuracy<0 || location.timestamp.timeIntervalSinceNow < -900) {
-        [self failed:@"无法定位，请手动填写城市"];
-        return;
-    }
-    if (!self.live) { self.nextWeather=nil; return; }
-    NSUInteger request=self.weatherID;
-    __weak typeof(self) weakSelf=self;
-    [self.geocoder reverseGeocodeLocation:location preferredLocale:[NSLocale localeWithLocaleIdentifier:@"zh_CN"]
-        completionHandler:^(NSArray<CLPlacemark *> *results, NSError *error) {
-            if (weakSelf.weatherID!=request) return;
-            CLPlacemark *place=results.firstObject;
-            weakSelf.place=place.subLocality ?: place.locality ?: place.administrativeArea;
-            [weakSelf publish];
-        }];
-    [self fetchForLocation:location];
-}
-- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
-    if (manager!=self.locator) return;
-    manager.delegate=nil;
-    self.locator=nil;
-    [self failed:@"无法定位，请手动填写城市"];
+    [conditions refreshIfNeeded];
 }
 @end

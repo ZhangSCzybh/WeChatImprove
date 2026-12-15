@@ -16,6 +16,9 @@ FOUNDATION_EXPORT NSDate * _Nullable CSCalendarMemoDateFromKey(NSString *key);
 - (NSInteger)markerForDate:(NSString *)dateKey;
 - (NSArray<NSDictionary *> *)memosForDate:(nullable NSString *)dateKey;
 - (BOOL)saveMemoID:(nullable NSString *)identifier date:(NSString *)dateKey content:(NSString *)content error:(NSError **)error;
+- (BOOL)saveMemoID:(nullable NSString *)identifier date:(NSString *)dateKey content:(NSString *)content
+              time:(nullable NSString *)time source:(nullable NSDictionary *)source error:(NSError **)error;
+- (nullable NSDictionary *)memoForSource:(NSDictionary *)source;
 - (BOOL)setCompleted:(BOOL)completed memoID:(NSString *)identifier error:(NSError **)error;
 - (BOOL)deleteMemoID:(NSString *)identifier error:(NSError **)error;
 @end

@@ -25,6 +25,7 @@ body=download[download.index('{'):download.rindex('}')+1].replace('%orig;', 'voi
 menu=(root/'Hooks/RepeatHooks.xm').read_text()
 classes=('CommonMessageCellView','TextMessageCellView','ImageMessageCellView','EmoticonMessageCellView','VideoMessageCellView','VoiceMessageCellView','AppEmoticonMessageCellView','AppFileMessageCellView','ShareCardMessageCellView','GameMessageCellView')
 extracted=['static CSMessageActionMenuAdapter *menuHookAdapter;', 'static id CSVideoParseMenuItems(__unused id cell, id items) { return items; }',
+           'static id CSCalendarMemoMenuItems(__unused id cell, id items) { return items; }',
            'static id CSBackupRestoreMenuItems(__unused id cell, id items) { return items; }']
 for cls in classes:
     match=re.search(r'%hook '+cls+r'\n(.*?)%end',menu,re.S)

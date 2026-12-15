@@ -1,5 +1,6 @@
 #import "CSBackupPreviewViewController.h"
 #import "CSBackupManager.h"
+#import "CSTimePortal.h"
 #import "CSBackupRegistry.h"
 #import "CSBackupSettingsCell.h"
 @interface CSBackupPreviewViewController ()
@@ -54,11 +55,21 @@
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
     if(section==0)return self.message.length?self.message:@"未选中的模块和账号保持当前配置。";
+    if(section==1 && [self.modules containsObject:@"time_journal"])return @"时光机私人记录仅限原账号恢复，选中后将替换该账号现有的私人记录。身份验证设置保留本机状态。";
+    if(section==1 && [self.modules containsObject:@"time_machine"])return @"时光机按原账号处理会话配置和合照。私人记录与本机身份验证设置保持不变。";
     if(section==2)return @"默认选择当前账号。其他账号的分组始终归属原账号；定时任务仅恢复到原所属的当前账号，恢复后总开关关闭。群聊功能仅恢复原账号配置，重新建立成员基线，不补发历史事件。自动功能仅恢复原所属当前账号的规则，恢复后四个模块均关闭，不补发历史事件。联系人和群关系仅支持同一本机、同一当前账号操作。";
     if(section==3)return self.resetting?@"如需保留当前完整配置，请先手动创建备份。已丢失图片无法找回；重启前配置变化会使计划失效。":@"如需保留当前完整配置，请先手动创建备份。重新打开微信时应用；期间配置变化会使计划失效。";
     return nil;
 }
 - (NSString *)changeDescription:(NSDictionary *)change {
+    if([change[@"module"] isEqual:@"time_journal"])
+        return @"用备份中的私人记录替换当前账号的记录，包含手写内容、照片、消息定位信息和时间胶囊。不会导入聊天消息。";
+    if([change[@"module"] isEqual:@"time_machine"]) {
+        BOOL reset=self.resetting || [change[@"reset"] boolValue];
+        if ([change[@"key"] isEqual:CSTimeOptionsKey])
+            return reset ? @"重置时光机入口及展示偏好，保留本机身份验证设置。" : @"恢复时光机入口及展示偏好，保留本机身份验证设置。";
+        return reset ? @"清除选中账号的会话配置和合照设置，保留私人记录。" : @"恢复选中账号的纪念日期、文案及合照。";
+    }
     if([change[@"module"] isEqual:@"automation"])return [change[@"reset"] boolValue]?@"清除当前账号的自动功能规则；运行去重记录、其他账号配置和聊天记录保持不变。":@"恢复当前账号的生效会话、延迟、回复内容和关键词规则；四个模块开关均关闭，不导入待执行动作或运行记录，请检查后手动开启。";
     if([change[@"module"] isEqual:@"group_chat_tools"])return [change[@"reset"] boolValue]?@"清除当前账号的群聊功能配置；其他账号配置、群资料和聊天记录保持不变。":@"恢复当前账号的群聊选择、欢迎与退群文案、发送延迟及群聊功能开关；重新建立成员基线，不恢复待发送欢迎或批量退群任务。";
     if([change[@"module"] isEqual:@"ai_reply"])return [change[@"reset"] boolValue]?@"清除当前账号的 AI 回复配置与运行记录；其他账号保持不变。":@"恢复当前账号的模型地址、预设和会话规则；总开关关闭，需重新输入 API Key 并测试连接。";
@@ -144,12 +155,19 @@
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"准备%@所选配置",verb] message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:[@"准备" stringByAppendingString:verb] style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
-        self.busy=YES;self.tableView.userInteractionEnabled=NO;self.navigationItem.rightBarButtonItem.enabled=NO;
-        [CSBackupManager.sharedManager prepare:self.preview completion:^(__unused id result,NSError *error){
-            self.busy=NO;self.tableView.userInteractionEnabled=YES;
-            UIAlertController *resultAlert=[UIAlertController alertControllerWithTitle:error?[@"未能准备" stringByAppendingString:verb]:[verb stringByAppendingString:@"已准备"] message:error.localizedDescription?:@"计划已保存，尚未应用。请完全退出微信进程后重新打开；切换前后台不会执行。执行前可在备份页取消计划。" preferredStyle:UIAlertControllerStyleAlert];
-            [resultAlert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){if(!error)[self.navigationController popViewControllerAnimated:YES];else [self refreshPreview];}]];[self presentViewController:resultAlert animated:YES completion:nil];
-        }];
+        NSDictionary *preview=self.preview;
+        void (^prepare)(void)=^{
+            if(self.busy || self.preview!=preview)return;
+            self.busy=YES;self.tableView.userInteractionEnabled=NO;self.navigationItem.rightBarButtonItem.enabled=NO;
+            [CSBackupManager.sharedManager prepare:preview completion:^(__unused id result,NSError *error){
+                self.busy=NO;self.tableView.userInteractionEnabled=YES;
+                UIAlertController *resultAlert=[UIAlertController alertControllerWithTitle:error?[@"未能准备" stringByAppendingString:verb]:[verb stringByAppendingString:@"已准备"] message:error.localizedDescription?:@"计划已保存，尚未应用。请完全退出微信进程后重新打开；切换前后台不会执行。执行前可在备份页取消计划。" preferredStyle:UIAlertControllerStyleAlert];
+                [resultAlert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){if(!error)[self.navigationController popViewControllerAnimated:YES];else [self refreshPreview];}]];[self presentViewController:resultAlert animated:YES completion:nil];
+            }];
+        };
+        if ([self.selectedModules containsObject:@"time_machine"] || [self.selectedModules containsObject:@"time_journal"])
+            CSTimeAuthenticate(self,prepare);
+        else prepare();
     }]];[self presentViewController:alert animated:YES completion:nil];
 }
 @end

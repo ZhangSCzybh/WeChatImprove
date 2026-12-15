@@ -6,6 +6,7 @@
 #import "CSQuickPanelPreferences.h"
 #import "CSQuickPanelBackgroundImageStore.h"
 #include <math.h>
+#include <stdatomic.h>
 
 // Compile the unchanged production renderer, preferences and image store. Only
 // process-local storage lookup and an image read gate are substituted by tests.
@@ -20,6 +21,7 @@ static NSLock *readLock;
 static NSString *heldPath;
 static dispatch_semaphore_t readStarted, readResume;
 static BOOL holdNextRead;
+static atomic_uint imageReads;
 
 static void Check(BOOL condition, NSString *message) {
     checks++;
@@ -96,6 +98,7 @@ int main(void) { @autoreleasepool {
     IMP oldRead=method_getImplementation(readMethod);
     IMP gatedRead=imp_implementationWithBlock(^NSData *(id owner,NSString *path){
         NSData *data=((NSData *(*)(id,SEL,NSString *))oldRead)(owner,@selector(imageDataAtPath:),path);
+        atomic_fetch_add(&imageReads,1);
         [readLock lock]; BOOL shouldHold=holdNextRead && [heldPath isEqual:path];
         if (shouldHold) holdNextRead=NO;
         dispatch_semaphore_t started=readStarted,resume=readResume; [readLock unlock];
@@ -171,14 +174,33 @@ int main(void) { @autoreleasepool {
 
         NSString *missing=ImportImage(0);
         [CSQuickPanelBackgroundImageStore removeImageAtPath:missing error:NULL];
+        unsigned reads=atomic_load(&imageReads);
         [CSQuickPanelPreferences setBackgroundImagePath:missing]; [surface reloadAppearance];
-        DrainFor(.05);
+        Check(WaitUntil(^BOOL{ return atomic_load(&imageReads)==reads+1; }),@"first read attempted before file becomes available");
         Check(!surface.imageView.image && surface.imageView.hidden && !surface.fillView.hidden && !surface.usesLightContent,@"missing image falls back to the system background");
+        Check([ImageBytes(0) writeToFile:missing atomically:YES],@"restore missing file while retry is pending");
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        Check(WaitUntil(^BOOL{ return surface.imageView.image && surface.usesLightContent; }) &&
+              atomic_load(&imageReads)==reads+2 && !surface.imageLoadFailed,@"temporary read failure recovers without duplicate foreground requests");
         NSString *corrupt=ImportImage(0);
         [[@"invalid" dataUsingEncoding:NSUTF8StringEncoding]writeToFile:corrupt atomically:YES];
+        reads=atomic_load(&imageReads);
         [CSQuickPanelPreferences setBackgroundImagePath:corrupt]; [surface reloadAppearance];
-        DrainFor(.05);
+        Check(WaitUntil(^BOOL{ return surface.imageLoadFailed; }) && atomic_load(&imageReads)==reads+3,
+              @"corrupt image retries twice and records failure");
         Check(!surface.imageView.image && surface.imageView.hidden && !surface.fillView.hidden,@"corrupt image falls back without presenting stale pixels");
+        for (int i=0;i<10;++i) [surface reloadAppearance];
+        DrainFor(.03);
+        Check(atomic_load(&imageReads)==reads+3 && [CSQuickPanelPreferences.backgroundImagePath isEqual:corrupt],
+              @"ordinary layout preserves failed preference without repeated I/O");
+        Check([ImageBytes(1) writeToFile:corrupt atomically:YES],@"replace corrupt image before reactivation");
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        Check(WaitUntil(^BOOL{ return surface.imageView.image && !surface.usesLightContent; }) &&
+              !surface.imageLoadFailed && atomic_load(&imageReads)==reads+4,@"foreground recovers failed image");
+        UIImage *cached=surface.imageView.image;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        DrainFor(.03);
+        Check(surface.imageView.image==cached && atomic_load(&imageReads)==reads+4,@"foreground keeps successfully loaded image");
 
         [CSQuickPanelPreferences setBackgroundStyle:CSQuickPanelBackgroundStyleDefault]; [surface reloadAppearance];
         NSString *lateStyle=ImportImage(0);

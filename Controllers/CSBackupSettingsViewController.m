@@ -1,5 +1,8 @@
 #import "CSBackupSettingsViewController.h"
 #import "CSBackupManager.h"
+#import "CSBackupRegistry.h"
+#import "CSTimePortal.h"
+#import "CSTimeJournalSchema.h"
 #import "CSBackupBootstrap.h"
 #import "CSMessageSendAdapter.h"
 #import "CSCloseFriendBridge.h"
@@ -119,7 +122,7 @@
     CSSettingItem *repair=[self action:@"修复当前的配置" icon:@"wrench.and.screwdriver" color:UIColor.systemOrangeColor block:^{[weakSelf repair];}];
     CSSettingItem *cancel=[self action:@"取消待执行计划" icon:@"xmark.circle" color:UIColor.systemRedColor block:^{[weakSelf confirmCancel];}];
     CSSettingItem *reset=[self action:@"重置设置" icon:@"arrow.counterclockwise.circle" color:UIColor.systemRedColor block:^{[weakSelf.navigationController pushViewController:[[CSResetSettingsViewController alloc]initWithStyle:UITableViewStyleInsetGrouped] animated:YES];}];
-    CSSettingItem *info=[self action:@"功能说明" icon:@"questionmark.circle" color:UIColor.systemGrayColor block:^{[weakSelf message:@"备份配置说明" detail:@"点击“创建备份”保存插件配置、自定义图片、已存档账号分组和当前账号的定时任务。日历图片仅保存裁剪结果，备忘录需主动选择包含且仅限原账号恢复。定时任务恢复后总开关关闭，不导入执行记录或待发送状态。仅支持当前 .wcbak 格式。点击备份可预览恢复、导出、重命名、收藏或删除。\n\n备份由你手动创建或从文件导入。修改配置、更新插件、恢复及重置均不额外创建备份，也不按数量清理历史文件。已有历史备份继续保留和管理。恢复或重置前如需保留当前完整配置，请先手动创建备份。\n\n所有备份都提供手动删除入口，包括收藏、信息待确认和无法读取的备份；无法读取的文件可先导出原件或重新检查。恢复事务正在使用的备份需先取消待执行计划或完成恢复、回滚，再删除。“重试恢复”仅处理未完成的恢复事务。\n\n导出文件未加密，可能包含成员、联系人标识和自定义文字；不包含微信消息、登录凭据或支付账本。"]; }];
+    CSSettingItem *info=[self action:@"功能说明" icon:@"questionmark.circle" color:UIColor.systemGrayColor block:^{[weakSelf message:@"备份配置说明" detail:@"点击“创建备份”保存插件配置、自定义图片、已存档账号分组和当前账号的定时任务。日历图片仅保存裁剪结果。时光机默认备份配置、纪念文案与合照。备忘录和时光机私人记录需分别选择包含，仅限原账号恢复。私人记录包含手写内容、照片、消息定位信息和未到期胶囊明文。身份验证设置仅保留在本机。定时任务恢复后总开关关闭，不导入执行记录或待发送状态。仅支持当前 .wcbak 格式。点击备份可预览恢复、导出、重命名、收藏或删除。\n\n备份由你手动创建或从文件导入。修改配置、更新插件、恢复及重置均不额外创建备份，也不按数量清理历史文件。已有历史备份继续保留和管理。恢复或重置前如需保留当前完整配置，请先手动创建备份。\n\n所有备份都提供手动删除入口，包括收藏、信息待确认和无法读取的备份；无法读取的文件可先导出原件或重新检查。恢复事务正在使用的备份需先取消待执行计划或完成恢复、回滚，再删除。“重试恢复”仅处理未完成的恢复事务。\n\n导出文件未加密，可能包含成员、联系人标识和自定义文字；不包含微信消息、登录凭据或支付账本。"]; }];
     self.sections=[@[[CSSettingSection sectionWithHeader:@"备份设置" items:@[create,import]],
                      [CSSettingSection sectionWithHeader:[NSString stringWithFormat:@"本机备份 · %lu 份",(unsigned long)self.records.count] items:backups],
                      [CSSettingSection sectionWithHeader:@"恢复管理" items:@[status,retry,repair,cancel,reset]],
@@ -167,7 +170,12 @@
 - (void)showUnavailableRecord:(NSDictionary *)record {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:record[@"metadata"][@"name"]?:record[@"name"] message:[NSString stringWithFormat:@"%@\n\n原件已保留，可先导出或手动删除；校验通过前不能恢复。",record[@"issue"]] preferredStyle:UIAlertControllerStyleActionSheet];
     [alert addAction:[UIAlertAction actionWithTitle:@"导出原件 / 分享" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
-        [self setWorking:YES];[CSBackupManager.sharedManager exportOriginal:record completion:^(NSURL *url,NSError *error){[self setWorking:NO];if(error)[self message:@"导出失败" detail:error.localizedDescription];else [self shareURL:url];}];
+        CSTimeAuthenticate(self,^{
+            [self setWorking:YES];
+            [CSBackupManager.sharedManager exportOriginal:record completion:^(NSURL *url,NSError *error){
+                [self setWorking:NO];if(error)[self message:@"导出失败" detail:error.localizedDescription];else [self shareURL:url];
+            }];
+        });
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重新检查" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self reload];}]];
     [alert addAction:[UIAlertAction actionWithTitle:@"删除备份" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a){[self deleteRecord:record];}]];
@@ -198,32 +206,41 @@
 - (void)create {
     NSUInteger epoch=CSBackupAccountEpoch();
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"创建备份"
-        message:@"保存插件配置和自定义图片。默认不包含备忘录。选择包含时会写入当前账号的备忘录正文，备份文件未加密。"
+        message:@"默认保存配置、纪念文案和图片。可另选当前账号的备忘录、时光机私人记录，仅限原账号恢复。文件未加密，私人记录包含手写内容、照片和未到期胶囊明文。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=@"名称（可留空）";}];
     __weak UIAlertController *weakAlert=alert;
-    void (^save)(BOOL)=^(BOOL include) {
+    void (^save)(BOOL,BOOL)=^(BOOL memos, BOOL records) {
         NSString *name=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!name.length) {
             NSDateFormatter *date=[NSDateFormatter new];
             date.dateFormat=@"yyyy-MM-dd HH:mm";
             name=[@"手动备份 " stringByAppendingString:[date stringFromDate:NSDate.date]];
         }
-        [self setWorking:YES];
-        CSBackupCompletion done=^(__unused id value, NSError *error) {
+        CSBackupCompletion done=^(id value, NSError *error) {
             [self setWorking:NO];
             if (error) [self message:@"保存失败" detail:error.localizedDescription];
-            else [self reload];
+            else {
+                [self reload];
+                if ([value[@"warnings"] count]) [self message:@"备份已保存，请留意" detail:[value[@"warnings"] componentsJoinedByString:@"\n"]];
+            }
         };
-        if (include) [CSBackupManager.sharedManager create:name includingMemosForEpoch:epoch completion:done];
-        else [CSBackupManager.sharedManager create:name completion:done];
+        CSTimeAuthenticate(self,^{
+            if (self.busy) return;
+            [self setWorking:YES];
+            [CSBackupManager.sharedManager create:name includingMemos:memos includingTimeJournal:records expectedEpoch:epoch completion:done];
+        });
     };
-    UIAlertAction *standard=[UIAlertAction actionWithTitle:@"保存（不含备忘录）" style:UIAlertActionStyleDefault
-        handler:^(__unused UIAlertAction *action){save(NO);}];
+    UIAlertAction *standard=[UIAlertAction actionWithTitle:@"仅保存配置和图片" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(NO,NO);}];
     [alert addAction:standard];
     alert.preferredAction=standard;
-    [alert addAction:[UIAlertAction actionWithTitle:@"包含当前账号备忘录并保存" style:UIAlertActionStyleDefault
-        handler:^(__unused UIAlertAction *action){save(YES);}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"另含备忘录" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(YES,NO);}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"另含时光机私人记录" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(NO,YES);}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"另含备忘录和时光机私人记录" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){save(YES,YES);}]];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -248,8 +265,12 @@
     if(!account.length || CSBackupAccountIsSuspended()){
         [self message:@"暂时无法发送" detail:@"请在微信账号登录完成后重试。"];return;
     }
+    NSString *owner=[CSBackupRegistry privateJournalOwner:snapshot];
+    if (owner && ![owner isEqual:account]) {
+        [self message:@"暂时无法发送" detail:@"包含时光机私人记录的备份仅限原账号发送。"];return;
+    }
     NSString *filename=[self fileHelperFilename:name];
-    NSString *message=[NSString stringWithFormat:@"%@\n\n备份未加密，可能包含联系人标识、自定义文字和图片。请在自己的设备上妥善保管。",filename];
+    NSString *message=[NSString stringWithFormat:@"%@\n\n备份未加密，可能包含联系人标识、自定义文字、图片和所选的备忘录或时光机私人记录。请在自己的设备上妥善保管。",filename];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"发送到文件传输助手？" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"发送" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
@@ -280,11 +301,26 @@
     NSDateFormatter *date=[NSDateFormatter new];date.dateStyle=NSDateFormatterMediumStyle;date.timeStyle=NSDateFormatterShortStyle;
     NSString *kind=@{@"manual":@"手动备份",@"automatic":@"历史配置备份",@"protection":@"历史操作保护备份",@"upgrade":@"历史版本备份",@"imported":@"导入备份"}[snapshot[@"kind"]]?:@"备份";
     NSString *message=[NSString stringWithFormat:@"%@ · %@\n来源版本 %@ · %lu 项配置 · %lu 张图片%@",kind,[date stringFromDate:snapshot[@"createdAt"]],snapshot[@"source"][@"pluginVersion"],(unsigned long)[snapshot[@"fields"] count],(unsigned long)[snapshot[@"assets"] count],[snapshot[@"warnings"] count]?[@"\n" stringByAppendingString:[snapshot[@"warnings"] componentsJoinedByString:@"\n"]]:@""];
+    for (NSDictionary *field in snapshot[@"fields"]) {
+        if ([field[@"key"] hasPrefix:CSTimeJournalPrefix]) {
+            message=[message stringByAppendingString:@"\n\n包含未加密的时光机私人记录，仅限原账号发送或导出，请妥善保管。"];
+            break;
+        }
+    }
     if(record[@"metadataWarning"])message=[message stringByAppendingFormat:@"\n\n%@",record[@"metadataWarning"]];
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:record[@"metadata"][@"name"]?:snapshot[@"name"] message:message preferredStyle:UIAlertControllerStyleActionSheet];
     [alert addAction:[UIAlertAction actionWithTitle:@"预览恢复" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self.navigationController pushViewController:[[CSBackupPreviewViewController alloc]initWithSnapshot:snapshot] animated:YES];}]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"发送到文件传输助手" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self confirmSendSnapshot:snapshot name:record[@"metadata"][@"name"]?:snapshot[@"name"]];}]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"导出到文件 / 分享" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self setWorking:YES];[CSBackupManager.sharedManager exportSnapshot:snapshot completion:^(NSURL *url,NSError *error){[self setWorking:NO];if(error)[self message:@"导出失败" detail:error.localizedDescription];else [self shareURL:url];}];}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"发送到文件传输助手" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+        CSTimeAuthenticate(self,^{[self confirmSendSnapshot:snapshot name:record[@"metadata"][@"name"]?:snapshot[@"name"]];});
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"导出到文件 / 分享" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){
+        CSTimeAuthenticate(self,^{
+            [self setWorking:YES];
+            [CSBackupManager.sharedManager exportSnapshot:snapshot completion:^(NSURL *url,NSError *error){
+                [self setWorking:NO];if(error)[self message:@"导出失败" detail:error.localizedDescription];else [self shareURL:url];
+            }];
+        });
+    }]];
     if(record[@"metadataWarning"]){
         [alert addAction:[UIAlertAction actionWithTitle:@"确认名称与收藏信息" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){[self confirmMetadata:record];}]];
     }else {

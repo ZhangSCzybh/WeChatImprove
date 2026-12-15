@@ -1,3 +1,6 @@
+#import "CSImageReference.h"
+#import "CSManagedImageFile.h"
+#import "CSBackupMutation.h"
 #import "CSContactSeparatorManager.h"
 #import "CSNavigationTitleSettingsViewController.h"
 
@@ -10,7 +13,7 @@ NSString * const kContactSeparatorOverridesKey = @"com.wechat.tweak.navigation.c
 + (instancetype)configWithDictionary:(NSDictionary *)dict {
     CSContactSeparatorConfig *config = [[CSContactSeparatorConfig alloc] init];
     config.separatorText = dict[@"separatorText"];
-    config.separatorImagePath = dict[@"separatorImagePath"];
+    if ([dict[@"separatorImagePath"] isKindOfClass:NSString.class]) config.separatorImagePath = dict[@"separatorImagePath"];
     config.separatorSize = [dict[@"separatorSize"] floatValue];
     config.avatarSpacing = [dict[@"avatarSpacing"] floatValue];
     config.verticalOffset = [dict[@"verticalOffset"] floatValue];
@@ -96,8 +99,14 @@ NSString * const kContactSeparatorOverridesKey = @"com.wechat.tweak.navigation.c
 - (void)saveConfigs {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSMutableDictionary *overrides = [NSMutableDictionary dictionary];
-    
+    NSDictionary *saved = [defaults dictionaryForKey:kContactSeparatorOverridesKey];
     [self.configCache enumerateKeysAndObjectsUsingBlock:^(NSString *contactId, CSContactSeparatorConfig *config, BOOL *stop) {
+        // A background migration can finish after this cache was loaded.
+        NSString *old = config.separatorImagePath;
+        if (old.isAbsolutePath) {
+            NSString *name = CSImageReferenceName(old,kContactSeparatorOverridesKey,contactId,CSImageResourceRoot());
+            if (name && [name isEqual:saved[contactId][@"separatorImagePath"]]) config.separatorImagePath = name;
+        }
         overrides[contactId] = [config toDictionary];
     }];
     
@@ -110,21 +119,29 @@ NSString * const kContactSeparatorOverridesKey = @"com.wechat.tweak.navigation.c
 }
 
 - (void)setConfig:(CSContactSeparatorConfig *)config forContactId:(NSString *)contactId {
+    if (!contactId.length) return;
+    CSBackupResourceMutationScope();
+    NSString *previous = self.configCache[contactId].separatorImagePath;
     if (config) {
         self.configCache[contactId] = config;
     } else {
         [self.configCache removeObjectForKey:contactId];
     }
     [self saveConfigs];
-    
+    // Historical contacts may share the global separator. Only remove a file
+    // owned by this contact after the replacement has been saved.
+    if (previous.length && ![previous isEqual:config.separatorImagePath]) {
+        NSURL *root = CSImageResourceRoot();
+        NSString *old = CSImageResolvedPath(previous, kContactSeparatorOverridesKey, contactId, root);
+        NSString *next = CSImageResolvedPath(config.separatorImagePath, kContactSeparatorOverridesKey, contactId, root);
+        if (old && [old.lastPathComponent caseInsensitiveCompare:@"separator_image.png"] != NSOrderedSame &&
+            (!config.separatorImagePath.length || (next && ![next isEqual:old]))) CSManagedImageRemove(old, NULL);
+    }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"CSNavigationTitleSettingsChanged" object:nil];
 }
 
 - (void)removeConfigForContactId:(NSString *)contactId {
-    [self.configCache removeObjectForKey:contactId];
-    [self saveConfigs];
-    
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"CSNavigationTitleSettingsChanged" object:nil];
+    [self setConfig:nil forContactId:contactId];
 }
 
 - (void)resetAllToDefault {
@@ -149,16 +166,11 @@ NSString * const kContactSeparatorOverridesKey = @"com.wechat.tweak.navigation.c
 
 - (NSString *)separatorImagePathForContactId:(NSString *)contactId {
     CSContactSeparatorConfig *config = [self configForContactId:contactId];
-    NSString *imagePath = nil;
-    
-    if (config && config.enabled && config.separatorImagePath.length > 0) {
-        imagePath = config.separatorImagePath;
-    } else {
-        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        imagePath = [defaults objectForKey:kNavigationSeparatorImageKey];
+    if (config.enabled && config.separatorImagePath.length) {
+        return CSImageResolvedPath(config.separatorImagePath, kContactSeparatorOverridesKey, contactId, CSImageResourceRoot());
     }
-    
-    return [imagePath isKindOfClass:NSString.class] ? imagePath : nil;
+    NSString *ref = [NSUserDefaults.standardUserDefaults stringForKey:kNavigationSeparatorImageKey];
+    return CSImageResolvedPath(ref.length ? ref : @"separator_image.png", kNavigationSeparatorImageKey, nil, CSImageResourceRoot());
 }
 
 - (UIImage *)separatorImageForContactId:(NSString *)contactId {

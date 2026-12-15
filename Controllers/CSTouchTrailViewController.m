@@ -1,3 +1,4 @@
+#import "CSImageReference.h"
 #import "CSBackupMutation.h"
 #import "CSTouchTrailViewController.h"
 #import "CSSettingTableViewCell.h"
@@ -403,7 +404,8 @@ static NSString * const kTouchTrailCustomImageCornerRadiusKey = @"com.wechat.twe
     
     // 读取自定义图片设置
     BOOL isCustomImageEnabled = [defaults boolForKey:kTouchTrailCustomImageEnabledKey];
-    NSString *imagePath = [defaults objectForKey:kTouchTrailCustomImagePathKey];
+    NSString *imagePath = CSImageResolvedPath([defaults stringForKey:kTouchTrailCustomImagePathKey],
+                                               kTouchTrailCustomImagePathKey, nil, CSImageResourceRoot());
     
     // 读取自定义圆角程度设置
     CGFloat cornerRadius = [defaults floatForKey:kTouchTrailCustomImageCornerRadiusKey];
@@ -938,16 +940,15 @@ static NSString * const kTouchTrailCustomImageCornerRadiusKey = @"com.wechat.twe
     CSBackupResourceMutationScope();
     if (!image) return;
     
-    // 更新图片预览
-    self.customImagePreviewView.image = image;
-    
     // 保存图片到应用沙盒
     NSString *imagePath = [self saveImageToDocuments:image];
     if (imagePath) {
         // 保存图片路径到 UserDefaults
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        [defaults setObject:imagePath forKey:kTouchTrailCustomImagePathKey];
+        [defaults setObject:imagePath.lastPathComponent forKey:kTouchTrailCustomImagePathKey];
         [defaults synchronize];
+        self.customImagePreviewView.image = image;
+        [NSNotificationCenter.defaultCenter postNotificationName:@"CSTouchTrailImageDidChange" object:nil];
         
         // 更新UI
         self.customImageSelectItem.inputValue = @"已选择";
@@ -963,29 +964,10 @@ static NSString * const kTouchTrailCustomImageCornerRadiusKey = @"com.wechat.twe
 // 保存图片到应用沙盒
 - (NSString *)saveImageToDocuments:(UIImage *)image {
     CSBackupResourceMutationScope();
-    // 获取Preferences目录下的WeChatImprove文件夹路径（原WechatEnhance已更名为WeChatImprove）
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-    
-    // 检查目录是否存在，如果不存在则创建
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    if (![fileManager fileExistsAtPath:enhanceFolderPath]) {
-        NSError *error = nil;
-        [fileManager createDirectoryAtPath:enhanceFolderPath 
-               withIntermediateDirectories:YES 
-                                attributes:nil 
-                                     error:&error];
-        if (error) {
-            NSLog(@"创建WeChatImprove目录失败: %@", error.localizedDescription);
-            return nil;
-        }
-    }
-    
-    // 使用固定的文件名
-    NSString *fileName = @"touch_trail.png";
-    NSString *filePath = [enhanceFolderPath stringByAppendingPathComponent:fileName];
-    
+    NSURL *root = CSImageResourceRoot();
+    NSString *filePath = CSImageResolvedPath(@"touch_trail.png", kTouchTrailCustomImagePathKey, nil, root);
+    if (!filePath || ![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
+
     // 将图片转换为PNG数据并保存
     NSData *imageData = UIImagePNGRepresentation(image);
     BOOL success = [imageData writeToFile:filePath atomically:YES];
@@ -1000,7 +982,6 @@ static NSString * const kTouchTrailCustomImageCornerRadiusKey = @"com.wechat.twe
         }
     }
     
-    if (success) [NSNotificationCenter.defaultCenter postNotificationName:@"CSTouchTrailImageDidChange" object:nil];
     return success ? filePath : nil;
 }
 
@@ -1132,26 +1113,13 @@ static NSString * const kTouchTrailCustomImageCornerRadiusKey = @"com.wechat.twe
     [self presentViewController:alertController animated:YES completion:nil];
 }
 
-// 新增方法：检查并尝试恢复自定义图片路径
+// 仅兼容旧版保存了固定文件、没有写入偏好项的情况。
 - (void)checkAndRestoreCustomImagePath {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *savedPath = [defaults objectForKey:kTouchTrailCustomImagePathKey];
-    BOOL isCustomImageEnabled = [defaults boolForKey:kTouchTrailCustomImageEnabledKey];
-    
-    // 如果启用了自定义图片但路径无效或文件不存在
-    if (isCustomImageEnabled && (!savedPath || ![[NSFileManager defaultManager] fileExistsAtPath:savedPath])) {
-        // 尝试查找固定位置的图片
-        // 资源存储路径：Preferences/WeChatImprove/touch_trail.png（原WechatEnhance已更名为WeChatImprove）
-        NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-        prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-        NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-        NSString *fixedImagePath = [enhanceFolderPath stringByAppendingPathComponent:@"touch_trail.png"];
-        
-        // 如果固定位置的图片存在，更新路径
-        if ([[NSFileManager defaultManager] fileExistsAtPath:fixedImagePath]) {
-            [defaults setObject:fixedImagePath forKey:kTouchTrailCustomImagePathKey];
-            [defaults synchronize];
-        }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults boolForKey:kTouchTrailCustomImageEnabledKey] || [defaults stringForKey:kTouchTrailCustomImagePathKey].length) return;
+    NSString *path = CSImageResolvedPath(@"touch_trail.png", kTouchTrailCustomImagePathKey, nil, CSImageResourceRoot());
+    if (path && [UIImage imageWithContentsOfFile:path]) {
+        [defaults setObject:path.lastPathComponent forKey:kTouchTrailCustomImagePathKey];
     }
 }
 

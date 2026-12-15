@@ -1,3 +1,4 @@
+#import "CSImageReference.h"
 #import "CSBackupMutation.h"
 #import "CSManagedImageFile.h"
 #import "CSNavigationTitleSettingsViewController.h"
@@ -164,13 +165,9 @@ CGFloat const kMaxNicknameSize = 24.0f;        // 最大网名字体大小
                          [defaults floatForKey:kNavigationVerticalOffsetKey] : kDefaultVerticalOffset;
     
     // 加载分隔符图片
-    NSString *imagePath = [defaults objectForKey:kNavigationSeparatorImageKey];
-    if (imagePath) {
-        NSData *imageData = [NSData dataWithContentsOfFile:imagePath];
-        if (imageData) {
-            self.separatorImage = [UIImage imageWithData:imageData];
-        }
-    }
+    NSString *ref = [defaults stringForKey:kNavigationSeparatorImageKey];
+    NSString *imagePath = CSImageResolvedPath(ref.length ? ref : @"separator_image.png", kNavigationSeparatorImageKey, nil, CSImageResourceRoot());
+    self.separatorImage = imagePath ? [UIImage imageWithContentsOfFile:imagePath] : nil;
     
     // 向后兼容：如果有旧的显示模式设置，则转换为新的开关设置
     if ([defaults objectForKey:kNavigationAvatarModeKey]) {
@@ -1106,11 +1103,9 @@ CGFloat const kMaxNicknameSize = 24.0f;        // 最大网名字体大小
             // 清除图片分隔符
             if (self.separatorImage || [defaults stringForKey:kNavigationSeparatorImageKey].length) {
                 self.separatorImage = nil;
-                NSString *imagePath = [defaults objectForKey:kNavigationSeparatorImageKey];
-                if (imagePath) {
-                    CSManagedImageRemove(imagePath, NULL);
-                    [defaults removeObjectForKey:kNavigationSeparatorImageKey];
-                }
+                NSString *imagePath = CSImageResolvedPath(@"separator_image.png", kNavigationSeparatorImageKey, nil, CSImageResourceRoot());
+                if (imagePath) CSManagedImageRemove(imagePath, NULL);
+                [defaults removeObjectForKey:kNavigationSeparatorImageKey];
             }
             
             // 保存文本分隔符
@@ -1247,14 +1242,8 @@ CGFloat const kMaxNicknameSize = 24.0f;        // 最大网名字体大小
     // 清除图片数据
     self.separatorImage = nil;
     
-    // 清空分隔符图片
-    // 资源存储路径：Preferences/WeChatImprove/separator_image.png（原WechatEnhance已更名为WeChatImprove）
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-    NSString *filePath = [enhanceFolderPath stringByAppendingPathComponent:@"separator_image.png"];
-    
-    CSManagedImageRemove(filePath, NULL);
+    NSString *filePath = CSImageResolvedPath(@"separator_image.png", kNavigationSeparatorImageKey, nil, CSImageResourceRoot());
+    if (filePath) CSManagedImageRemove(filePath, NULL);
     
     // 从UserDefaults中删除图片路径
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -1415,31 +1404,16 @@ CGFloat const kMaxNicknameSize = 24.0f;        // 最大网名字体大小
     NSData *pngData = UIImagePNGRepresentation(image);
     if (!pngData) return;
     
-    // 创建Preferences目录下专用于WeChatImprove的固定文件夹（原WechatEnhance已更名为WeChatImprove）
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    
-    NSString *enhanceFolderName = @"WeChatImprove";
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:enhanceFolderName];
-    
-    // 确保文件夹存在
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    // 该目录也保存备份和关系数据，图片保存失败时不能删除或重建已有目录。
-    NSError *directoryError = nil;
-    if (![fileManager createDirectoryAtPath:enhanceFolderPath withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
-        NSLog(@"创建图片资源目录失败: %@", directoryError.localizedDescription);
-        return;
-    }
-    
-    // 使用固定文件名
-    NSString *fileName = @"separator_image.png";
-    NSString *filePath = [enhanceFolderPath stringByAppendingPathComponent:fileName];
-    
+    NSURL *root = CSImageResourceRoot();
+    NSString *filePath = CSImageResolvedPath(@"separator_image.png", kNavigationSeparatorImageKey, nil, root);
+    // The shared resource directory also contains backups and relationship data.
+    if (!filePath || ![NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL]) return;
+
     // 写入文件
     if ([pngData writeToFile:filePath atomically:YES]) {
         // 保存新路径到用户设置
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        [defaults setObject:filePath forKey:kNavigationSeparatorImageKey];
+        [defaults setObject:filePath.lastPathComponent forKey:kNavigationSeparatorImageKey];
         [defaults synchronize];
         
         // 更新内存中的图片

@@ -1,5 +1,6 @@
 #import "CSTabBarPreferences.h"
 #import "CSTabBarGeometry.h"
+#import "CSImageReference.h"
 #import "CSQuickPanelPreferences.h"
 #import <CoreFoundation/CoreFoundation.h>
 #include <sys/stat.h>
@@ -8,7 +9,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *CSIconCache;
 static NSMutableDictionary<NSString *, NSNumber *> *CSIconResourceGenerations;
 static NSArray *CSIconSignature(NSString *path, NSString *identifier, NSNumber *generation) {
     struct stat info;
-    if (!path.length || stat(path.fileSystemRepresentation,&info)!=0 || !S_ISREG(info.st_mode)) return nil;
+    if (!path.length || lstat(path.fileSystemRepresentation,&info)!=0 || !S_ISREG(info.st_mode)) return nil;
     return @[path,identifier,generation ?: @0,@(info.st_dev),@(info.st_ino),@(info.st_size),
         @(info.st_mtimespec.tv_sec),@(info.st_mtimespec.tv_nsec),@(info.st_ctimespec.tv_sec),@(info.st_ctimespec.tv_nsec)];
 }
@@ -20,6 +21,9 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
     id value=[d objectForKey:key];
     return [value isKindOfClass:NSNumber.class] ? CSTabBarClamp([value doubleValue],min,max,fallback) : fallback;
 }
+@interface CSTabBarPreferences ()
+@property(nonatomic, copy) NSDictionary<NSString *, NSString *> *missingIcons;
+@end
 @implementation CSTabBarPreferences
 + (instancetype)current {
     if (!CSCurrentTabBarPreferences) [self reload];
@@ -83,6 +87,7 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
     p.indicatorColor=[self colorInDefaults:d prefix:kTabBarIndicatorColorKey];
     p.selectedIconColor=[self colorInDefaults:d prefix:kTabBarSelectedIconColorKey];
     NSMutableArray *titles=[NSMutableArray array], *icons=[NSMutableArray array], *selected=[NSMutableArray array];
+    NSMutableDictionary *missingIcons = [NSMutableDictionary dictionary];
     for (NSString *name in @[@"chat",@"contacts",@"discover",@"me"]) {
         NSString *title=[d stringForKey:[@"com.wechat.enhance.tabbar_style.text." stringByAppendingString:name]];
         [titles addObject:title.length ? title : (id)NSNull.null];
@@ -90,15 +95,29 @@ static CGFloat CSLayoutNumber(NSUserDefaults *d, NSString *key, CGFloat fallback
             NSString *key=[(state.boolValue ? @"com.wechat.enhance.tabbar_style.icon.selected." : @"com.wechat.enhance.tabbar_style.icon.") stringByAppendingString:name];
             NSString *path=[d stringForKey:key];
             UIImage *image=[self cachedIconAtPath:path resourceIdentifier:key];
+            if (path.length && !image) missingIcons[key] = path;
             // Reuse the loaded image until this resource or its file identity changes.
             [(state.boolValue ? selected : icons) addObject:image ?: (id)NSNull.null];
         }
     }
     p.titles=titles; p.icons=icons; p.selectedIcons=selected;
+    p.missingIcons = missingIcons;
     CSCurrentTabBarPreferences=p;
+}
++ (BOOL)hasRecoveredIcon {
+    CSTabBarPreferences *current = CSCurrentTabBarPreferences;
+    if (!current.enabled) return NO;
+    for (NSString *key in current.missingIcons) {
+        NSString *ref = current.missingIcons[key];
+        NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:key];
+        if (([saved isEqual:ref] || [saved isEqual:CSImageReferenceName(ref,key,nil,CSImageResourceRoot())]) &&
+            [self cachedIconAtPath:saved resourceIdentifier:key]) return YES;
+    }
+    return NO;
 }
 + (UIImage *)cachedIconAtPath:(NSString *)path resourceIdentifier:(NSString *)identifier {
     if (!identifier.length) return nil;
+    path = path.length ? CSImageResolvedPath(path, identifier, nil, CSImageResourceRoot()) : nil;
     @synchronized (self) {
         if (!CSIconCache) CSIconCache=[NSMutableDictionary dictionary];
         if (!CSIconResourceGenerations) CSIconResourceGenerations=[NSMutableDictionary dictionary];

@@ -70,9 +70,9 @@ int main(int argc,const char **argv){@autoreleasepool{
         NSDictionary *loaded=[target.store snapshotForRestore:snapshot[@"id"] error:&error];Check(loaded!=nil,@"read chosen comparison snapshot despite optional metadata damage");
         NSDictionary *preview=[target preview:loaded modules:modules accounts:accounts error:&error];Check(preview!=nil,error.description?:@"preview portable snapshot");
         if(imported.boolValue)Check([[preview[@"warnings"] componentsJoinedByString:@" "] containsString:@"1.8-37"],@"cross-version preview explains portable path reconstruction");
-        for(NSDictionary *f in preview[@"fields"])if([f[@"key"] isEqual:ImageKey])Check([f[@"value"] isEqual:[target.resourceRoot URLByAppendingPathComponent:@"separator_image.png"].path],@"resource reference remapped into current root");
+        for(NSDictionary *f in preview[@"fields"])if([f[@"key"] isEqual:ImageKey])Check([f[@"value"] isEqual:@"separator_image.png"],@"resource reference remapped into current root");
         Check([target prepare:preview error:&error]&&[target applyPending:&error]&&[target finishStartup:&error]&&[target confirmStartup:&error],error.description?:@"complete native/imported restore");
-        Check([[defaults stringForKey:TextKey] isEqual:@"wanted"]&&[[NSData dataWithContentsOfFile:[defaults stringForKey:ImageKey]] isEqual:png],@"preferences and PNG restored");
+        Check([[defaults stringForKey:TextKey] isEqual:@"wanted"]&&[[NSData dataWithContentsOfURL:[target.resourceRoot URLByAppendingPathComponent:[defaults stringForKey:ImageKey]]] isEqual:png],@"preferences and PNG restored");
         Check([target applyPending:&error]&&[target.store journal:NULL]==nil,@"successful restore archives");
         // A purported old absolute-path payload is rejected before any prepared journal exists.
         NSMutableDictionary *bad=[snapshot mutableCopy];NSMutableArray *fields=[NSMutableArray array];

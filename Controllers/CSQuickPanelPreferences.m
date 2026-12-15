@@ -158,13 +158,15 @@ static NSString *CSQuickPanelNormalizedColorHex(id value) {
 }
 
 + (NSString *)backgroundImagePath {
-    id path = [[self cs_defaults] objectForKey:CSQuickPanelBackgroundImagePathKey];
-    return [[self cs_backgroundImageStoreClass] isManagedImagePath:path] ? path : nil;
+    NSString *reference = [[self cs_defaults] objectForKey:CSQuickPanelBackgroundImagePathKey];
+    Class store = [self cs_backgroundImageStoreClass];
+    if (![store isManagedImagePath:reference]) return nil;
+    return [[store resourceDirectoryURL] URLByAppendingPathComponent:reference.lastPathComponent].path;
 }
 
 + (void)setBackgroundImagePath:(NSString *)path {
     if (path && ![[self cs_backgroundImageStoreClass] isManagedImagePath:path]) return;
-    [self cs_storeValue:path forKey:CSQuickPanelBackgroundImagePathKey];
+    [self cs_storeValue:path.lastPathComponent forKey:CSQuickPanelBackgroundImagePathKey];
 }
 
 + (BOOL)resetBackgroundWithError:(NSError **)error {

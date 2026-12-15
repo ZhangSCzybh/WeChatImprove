@@ -2,6 +2,8 @@
 #import <UIKit/UIKit.h>
 #import "CSMessageActionMenuAdapter.h"
 #import "CSBackupFileHelperMenu.h"
+#import "CSCalendarMemoMenu.h"
+#import "CSTimeJournal.h"
 #import "CSClownMenuAdapter.h"
 #import "CSMessageNativeActionAdapter.h"
 #import "CSVideoParseCoordinator.h"
@@ -78,6 +80,16 @@ static NSArray *CSVideoParseMenuItems(id cell, NSArray *items) {
     return CSAppendMessageMenuItem(items,@"解析链接",@"arrow.down.to.line",target,@selector(cs_parseSharedVideo:),0x43535010ULL);
 }
 
+static NSArray *CSCalendarMemoMenuItems(id cell, NSArray *items) {
+    if (![items isKindOfClass:NSArray.class] || !items.count) return items;
+    if ([cell isKindOfClass:NSClassFromString(@"TextMessageCellView")]) {
+        CSCalendarMemoMenu *memo=[CSCalendarMemoMenu targetForCell:cell];
+        if (memo) items=CSAppendMessageMenuItem(items,@"添加到备忘录",@"calendar.badge.plus",memo,@selector(cs_addToMemo:),0x43535012ULL);
+    }
+    CSTimeJournalMenu *target=[CSTimeJournalMenu targetForCell:cell];
+    return target ? CSAppendMessageMenuItem(items,@"加入时光机",@"clock.arrow.circlepath",target,@selector(cs_addToTimeJournal:),0x43535013ULL) : items;
+}
+
 static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
     if (![items isKindOfClass:NSArray.class] || !items.count || ![cell isKindOfClass:NSClassFromString(@"AppFileMessageCellView")]) return items;
     CSBackupFileHelperMenu *target=[CSBackupFileHelperMenu targetForCell:cell];
@@ -100,7 +112,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %hook TextMessageCellView
 - (id)operationMenuItems {
     id items=[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig];
-    return CSVideoParseMenuItems(self,[CSClownMenuAdapter itemsByAddingActionsForCell:self items:items]);
+    return CSCalendarMemoMenuItems(self,CSVideoParseMenuItems(self,[CSClownMenuAdapter itemsByAddingActionsForCell:self items:items]));
 }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSClownMenuAdapter isPluginSelector:action]) return [CSClownMenuAdapter canPerformSelector:action cell:self];
@@ -116,7 +128,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %end
 
 %hook ImageMessageCellView
-- (id)operationMenuItems { return [CSClownMenuAdapter itemsByAddingActionsForCell:self items:[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]]; }
+- (id)operationMenuItems { return CSCalendarMemoMenuItems(self,[CSClownMenuAdapter itemsByAddingActionsForCell:self items:[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]]); }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSClownMenuAdapter isPluginSelector:action]) return [CSClownMenuAdapter canPerformSelector:action cell:self];
     if ([CSMessageActionMenuAdapter isPluginSelector:action]) return [CSMessageActionMenuAdapter canPerformSelector:action cell:self];
@@ -133,7 +145,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %end
 
 %hook EmoticonMessageCellView
-- (id)operationMenuItems { return [CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]; }
+- (id)operationMenuItems { return CSCalendarMemoMenuItems(self,[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]); }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSMessageActionMenuAdapter isPluginSelector:action]) return [CSMessageActionMenuAdapter canPerformSelector:action cell:self];
     return %orig;
@@ -158,7 +170,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %end
 
 %hook VideoMessageCellView
-- (id)operationMenuItems { return [CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]; }
+- (id)operationMenuItems { return CSCalendarMemoMenuItems(self,[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]); }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSMessageActionMenuAdapter isPluginSelector:action]) return [CSMessageActionMenuAdapter canPerformSelector:action cell:self];
     return %orig;
@@ -170,7 +182,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %end
 
 %hook VoiceMessageCellView
-- (id)operationMenuItems { return [CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]; }
+- (id)operationMenuItems { return CSCalendarMemoMenuItems(self,[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]); }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSMessageActionMenuAdapter isPluginSelector:action]) return [CSMessageActionMenuAdapter canPerformSelector:action cell:self];
     return %orig;
@@ -182,7 +194,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %end
 
 %hook AppEmoticonMessageCellView
-- (id)operationMenuItems { return [CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]; }
+- (id)operationMenuItems { return CSCalendarMemoMenuItems(self,[CSMessageActionMenuAdapter itemsByAddingActionsForCell:self items:%orig]); }
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
     if ([CSMessageActionMenuAdapter isPluginSelector:action]) return [CSMessageActionMenuAdapter canPerformSelector:action cell:self];
     return %orig;
@@ -221,7 +233,7 @@ static NSArray *CSBackupRestoreMenuItems(id cell, NSArray *items) {
 %hook BaseMessageCellView
 - (id)uniqMenuItems:(id)items {
     id prepared=[CSMessageActionMenuAdapter itemsBeforeNativeDedupForCell:self items:items];
-    return %orig(CSBackupRestoreMenuItems(self,CSVideoParseMenuItems(self,prepared)));
+    return %orig(CSBackupRestoreMenuItems(self,CSCalendarMemoMenuItems(self,CSVideoParseMenuItems(self,prepared))));
 }
 %end
 

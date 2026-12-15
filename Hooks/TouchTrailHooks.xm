@@ -1,3 +1,4 @@
+#import "../Controllers/CSImageReference.h"
 #import "../Controllers/CSBackupBootstrap.h"
 #import <UIKit/UIKit.h>
 #import "../Controllers/CSPreferenceRefresh.h"
@@ -411,38 +412,12 @@ static BOOL isUsingCustomImage() {
     return [defaults boolForKey:kTouchTrailCustomImageEnabledKey];
 }
 
-// 新增方法：获取自定义图片路径
-static NSString* getCustomImagePath() {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *savedPath = [defaults objectForKey:kTouchTrailCustomImagePathKey];
-    
-    // 如果存在保存的路径，先检查文件是否还存在
-    if (savedPath && [[NSFileManager defaultManager] fileExistsAtPath:savedPath]) {
-        return savedPath;
-    }
-    
-    // 尝试获取固定位置的图片
-    NSString *prefsPath = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES)[0];
-    prefsPath = [prefsPath stringByAppendingPathComponent:@"Preferences"];
-    // 资源存储路径：Preferences/WeChatImprove/touch_trail.png（原WechatEnhance已更名为WeChatImprove）
-    NSString *enhanceFolderPath = [prefsPath stringByAppendingPathComponent:@"WeChatImprove"];
-    NSString *fixedImagePath = [enhanceFolderPath stringByAppendingPathComponent:@"touch_trail.png"];
-    
-    // 检查固定位置的图片是否存在
-    if ([[NSFileManager defaultManager] fileExistsAtPath:fixedImagePath]) {
-        return fixedImagePath;
-    }
-    
-    return nil;
-}
-
-// 获取自定义图片
-static UIImage* getCustomImage() {
-    NSString *imagePath = getCustomImagePath();
-    if (imagePath) {
-        return [UIImage imageWithContentsOfFile:imagePath];
-    }
-    return nil;
+// 旧版本可仅保存固定文件。图片读取仍在设置刷新阶段，触摸事件不访问磁盘。
+static UIImage *getCustomImage(void) {
+    NSString *ref = [NSUserDefaults.standardUserDefaults stringForKey:kTouchTrailCustomImagePathKey];
+    NSString *path = CSImageResolvedPath(ref.length ? ref : @"touch_trail.png",
+                                        kTouchTrailCustomImagePathKey, nil, CSImageResourceRoot());
+    return path ? [UIImage imageWithContentsOfFile:path] : nil;
 }
 
 // 获取自定义圆角比例
@@ -684,7 +659,11 @@ static void CSRequestTouchTrailRefresh(void) {
             dispatch_async(dispatch_get_main_queue(), ^{ trailInactive=YES; isTrailEnabled=NO; CSClearTouchTrails(); });
         }];
         [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ trailInactive=NO; CSReloadTouchTrails(); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                trailInactive=NO;
+                if (cachedUseImage && !cachedTrailImage) atomic_store(&trailImageInvalidated,true);
+                CSReloadTouchTrails();
+            });
         }];
         %init;
     });

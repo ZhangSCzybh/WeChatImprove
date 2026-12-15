@@ -1,4 +1,5 @@
 #import "CSAIChatDetailAdapter.h"
+#import "CSTimePortal.h"
 #import "CSAIReplyManager.h"
 #import "CSAIReplySettingsViewController.h"
 #import "CSMessageNativeActionAdapter.h"
@@ -6,6 +7,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+static const void *TimeKey=&TimeKey;
 static const void *DetailKey=&DetailKey;
 static const void *SectionKey=&SectionKey;
 static const void *CellKey=&CellKey;
@@ -30,7 +32,8 @@ static BOOL IsChatSearchCell(id cell){
     // The action is language-independent; the visible title also supports host
     // versions that route this native row through a different action handler.
     id left=CSMessageActionNativeObject(config,@"leftConfig");
-    return [CSMessageActionNativeObject(left,@"title") isEqual:@"查找聊天内容"];
+    id title=CSMessageActionNativeObject(left,@"title");
+    return [title isEqual:@"查找聊天内容"] || [title isEqual:@"查找聊天记录"];
 }
 static id ChatSearchSection(NSArray *sections){
     id match=nil;
@@ -39,11 +42,66 @@ static id ChatSearchSection(NSArray *sections){
         for(NSUInteger row=0;row<cells.count;row++)if(IsChatSearchCell(cells[row])){
             // Append inside the search section: every existing native index path
             // stays intact, including the chatroom controller's cached paths.
-            if(match || row+1!=cells.count)return nil;
+            if(match)return nil;
+            for (NSUInteger i=row+1;i<cells.count;i++)
+                if (!objc_getAssociatedObject(cells[i],TimeKey) && !objc_getAssociatedObject(cells[i],CellKey)) return nil;
             match=section;
         }
     }
     return match;
+}
+// Independent of the AI store and its activation state. Share only the
+// native table adapter; no conversation history is queried on this page.
+static NSString *TimeChat(id page) {
+    id contact=CSMessageActionNativeObject(page,@"getChatContact") ?: CSMessageActionNativeObject(page,@"m_chatRoomContact") ?: CSMessageActionNativeObject(page,@"m_contact");
+    id chat=CSMessageActionNativeObject(contact,@"m_nsUsrName");
+    return [chat isKindOfClass:NSString.class] ? chat : nil;
+}
+@interface CSTimeDetailTarget : NSObject
+@property(nonatomic,weak) id page;
+@property(nonatomic,copy) NSArray *token;
+@end
+@implementation CSTimeDetailTarget
+- (void)showTimeMachine {
+    NSString *chat=TimeChat(self.page);
+    if (![self.token isEqual:CSTimeDetailToken(chat)]) return;
+    id host=[self.page isKindOfClass:UIViewController.class]?self.page:CSMessageActionNativeObject(self.page,@"getViewController");
+    if ([host isKindOfClass:UIViewController.class] && [host view].window) CSTimeShowPortal(host,chat);
+}
+@end
+static void RefreshTimeMenu(id page) {
+    @try {
+        id info=ReadIvar(page,"m_tableViewInfo") ?: CSMessageActionNativeObject(page,@"m_tableViewInfo");
+        id sections=CSMessageActionNativeObject(info,@"getAllSections") ?: CSMessageActionNativeObject(info,@"sections");
+        if (![sections isKindOfClass:NSArray.class]) return;
+        NSArray *token=CSTimeDetailToken(TimeChat(page));
+        id anchor=token ? ChatSearchSection(sections) : nil;
+        BOOL changed=NO;
+        for (id section in sections) {
+            NSArray *rows=Cells(section);
+            for (NSInteger i=(NSInteger)rows.count-1;i>=0;i--) {
+                CSTimeDetailTarget *old=objc_getAssociatedObject(rows[i],TimeKey);
+                if (!old) continue;
+                if (old.page==page && [token isEqual:old.token] && section==anchor) return;
+                if (!CSMessageNativeSupports(section,@"removeCellAt:",@"v",@[@"Q"])) return;
+                CSMessageNativeInvoke(section,@"removeCellAt:",@[@(i)]);changed=YES;
+            }
+        }
+        if (anchor && CSMessageNativeSupports(anchor,@"addCell:",@"v",@[@"@"]) &&
+            CSMessageNativeSupports(anchor,@"removeCellAt:",@"v",@[@"Q"])) {
+            CSTimeDetailTarget *target=[CSTimeDetailTarget new];target.page=page;target.token=token;
+            id cell=Call(NSClassFromString(@"WCTableViewCellManager"),@"normalCellForSel:target:title:rightValue:",
+                @[@":",@"@",@"@",@"@"],@[@"showTimeMachine",target,@"时光机器",@""]);
+            if (cell) {
+                objc_setAssociatedObject(cell,TimeKey,target,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CSMessageNativeInvoke(anchor,@"addCell:",@[cell]);changed=YES;
+            }
+        }
+        if (changed) {
+            id table=CSMessageActionNativeObject(info,@"getTableView") ?: CSMessageActionNativeObject(info,@"tableView");
+            if ([table isKindOfClass:UITableView.class]) [table reloadData];
+        }
+    } @catch (__unused NSException *error) {}
 }
 @interface CSAIChatDetailState : NSObject
 @property(nonatomic,weak) id page;
@@ -147,6 +205,7 @@ static id ChatSearchSection(NSArray *sections){
 @end
 void CSAIRefreshChatDetail(id page){
     if(!NSThread.isMainThread || !page)return;
+    RefreshTimeMenu(page);
     CSAIChatDetailState *state=objc_getAssociatedObject(page,DetailKey);
     if(!state){
         CSAIReplyManager *manager=CSAIReplyManager.sharedManager;if(!manager.store.ready)return;

@@ -87,7 +87,7 @@ int main(int argc,const char **argv){@autoreleasepool{
             Check(applied,error.description?:@"apply restore despite inaccessible external ancestors");
             Check([engine finishStartup:&error]&&[engine confirmStartup:&error],error.description?:@"verify and confirm activation");
             Check([[defaults stringForKey:text] isEqual:@"wanted"],@"desired preferences applied");
-            Check([[NSData dataWithContentsOfURL:[NSURL fileURLWithPath:[defaults stringForKey:iconKey]]] isEqual:png],@"materialized icon bytes retained");
+            Check(![[defaults stringForKey:iconKey] isAbsolutePath] && [[NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:[defaults stringForKey:iconKey]]] isEqual:png],@"materialized icon bytes retained");
             Check(![fm fileExistsAtPath:trail.path],@"unwanted fallback image removed");
             Check([[store journal:NULL][@"state"] isEqual:@"committed"]&&[store activationConfirmed:[store journal:NULL]],@"committed transaction activation confirmed");
             Check([engine applyPending:&error]&&[store journal:NULL]==nil,@"confirmed transaction archives on following startup");

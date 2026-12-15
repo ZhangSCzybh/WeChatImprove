@@ -208,6 +208,8 @@
                                                  selector:@selector(settingsChanged:) 
                                                      name:@"CSNavigationTitleSettingsChanged" 
                                                    object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(retrySeparatorIfNeeded:)
+                                                  name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -242,21 +244,26 @@
     if (other) self.otherAvatarRequest=request; else self.selfAvatarRequest=request;
 }
 
+- (void)retrySeparatorIfNeeded:(NSNotification *)notification {
+    if (!self.window || self.separatorImage || self.separatorRequest ||
+        ![self.separatorRequestKey.firstObject isEqual:CSMessageCurrentAccount()]) return;
+    CSContactSeparatorConfig *config = self.contactId.length ?
+        [CSContactSeparatorManager.sharedManager configForContactId:self.contactId] : nil;
+    if ((config.enabled && config.separatorImagePath.length) ||
+        [NSUserDefaults.standardUserDefaults stringForKey:kNavigationSeparatorImageKey].length) [self reloadSeparatorImage];
+}
+
 - (void)reloadSeparatorImage {
     [self.separatorRequest cancel];self.separatorRequest=nil;
     NSUInteger generation=++self.separatorGeneration;
     NSString *account=CSMessageCurrentAccount();
     CSContactSeparatorManager *manager=CSContactSeparatorManager.sharedManager;
-    CSContactSeparatorConfig *config=self.contactId.length ? [manager configForContactId:self.contactId] : nil;
-    BOOL custom=config.enabled && config.separatorImagePath.length>0;
-    NSString *path=self.contactId.length ? [manager separatorImagePathForContactId:self.contactId] : [NSUserDefaults.standardUserDefaults stringForKey:kNavigationSeparatorImageKey];
-    NSString *library=NSSearchPathForDirectoriesInDomains(NSLibraryDirectory,NSUserDomainMask,YES).firstObject;
-    NSURL *fallback=custom ? nil : [NSURL fileURLWithPath:[library stringByAppendingPathComponent:@"Preferences/WeChatImprove/separator_image.png"]];
-    NSArray *key=@[account,self.contactId ?: @"",path ?: @"",fallback.absoluteString ?: @""];
+    NSString *path=[manager separatorImagePathForContactId:self.contactId ?: @""];
+    NSArray *key=@[account,self.contactId ?: @"",path ?: @""];
     if (![key isEqual:self.separatorRequestKey]) [self updateSeparatorImage:nil];
     self.separatorRequestKey=key;
     __weak typeof(self) weakSelf=self;
-    self.separatorRequest=[CSNavigationImageLoader.sharedLoader loadURL:path.length ? [NSURL fileURLWithPath:path] : nil fallbackFileURL:fallback scope:account maxPixelSize:512 completion:^(UIImage *image,__unused NSURL *resolved) {
+    self.separatorRequest=[CSNavigationImageLoader.sharedLoader loadURL:path.length ? [NSURL fileURLWithPath:path] : nil fallbackFileURL:nil scope:account maxPixelSize:512 completion:^(UIImage *image,__unused NSURL *resolved) {
         CSAvatarTitleView *live=weakSelf;
         if (!live || live.separatorGeneration!=generation) return;
         live.separatorRequest=nil;

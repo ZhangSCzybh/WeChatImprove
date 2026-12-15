@@ -97,6 +97,26 @@ static void CSVerifyBackgroundPreferences(NSString *suite) {
     [CSQuickPanelTestPreferences setBackgroundImagePath:first];
     [CSQuickPanelTestPreferences setBackgroundStyle:CSQuickPanelBackgroundStyleImage];
     CSRequire([CSQuickPanelTestPreferences.backgroundImagePath isEqual:first], @"owned image path can be published");
+    CSRequire([[CSQuickPanelTestDefaults stringForKey:CSQuickPanelBackgroundImagePathKey] isEqual:first.lastPathComponent],
+              @"new preferences only store the managed filename");
+    NSURL *current = CSQuickPanelTestResourceDirectory;
+    CSQuickPanelTestResourceDirectory = [current URLByAppendingPathComponent:@"B/Library/Preferences/WeChatImprove"];
+    NSString *moved = [CSQuickPanelTestResourceDirectory URLByAppendingPathComponent:first.lastPathComponent].path;
+    NSString *previous = [[current URLByAppendingPathComponent:@"A/Library/Preferences/WeChatImprove"] URLByAppendingPathComponent:first.lastPathComponent].path;
+    CSRequire([NSFileManager.defaultManager createDirectoryAtURL:CSQuickPanelTestResourceDirectory withIntermediateDirectories:YES attributes:nil error:NULL] &&
+              [normalized writeToFile:moved atomically:YES], @"isolated relocated background");
+    CSRequire([CSQuickPanelTestPreferences.backgroundImagePath isEqual:moved], @"managed filename follows current container");
+    [CSQuickPanelTestDefaults setObject:previous forKey:CSQuickPanelBackgroundImagePathKey];
+    CSRequire([CSQuickPanelTestPreferences.backgroundImagePath isEqual:moved] &&
+              [[CSQuickPanelTestImageStore imageDataAtPath:CSQuickPanelTestPreferences.backgroundImagePath] isEqual:normalized],
+              @"old absolute preference reads current local file after relocation");
+    CSRequire([[CSQuickPanelTestDefaults stringForKey:CSQuickPanelBackgroundImagePathKey] isEqual:previous],
+              @"reading the legacy reference does not rewrite defaults");
+    CSRequire([CSQuickPanelTestPreferences resetBackgroundWithError:NULL] && ![NSFileManager.defaultManager fileExistsAtPath:moved],
+              @"reset can remove a relocated file through a legacy reference");
+    CSQuickPanelTestResourceDirectory = current;
+    [CSQuickPanelTestPreferences setBackgroundImagePath:first];
+    [CSQuickPanelTestPreferences setBackgroundStyle:CSQuickPanelBackgroundStyleImage];
     [CSQuickPanelTestPreferences setBackgroundImagePath:@"/tmp/foreign.png"];
     CSRequire([CSQuickPanelTestPreferences.backgroundImagePath isEqual:first], @"foreign path setter preserves current background");
     [CSQuickPanelTestImageStore removeImageAtPath:second error:&error];

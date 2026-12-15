@@ -1,5 +1,10 @@
 #import "CSCalendarMemoListViewController.h"
+#import "CSCalendarImageDates.h"
+#import "CSWeatherAccess.h"
+#import "CSWeatherAgenda.h"
+#import <EventKit/EventKit.h>
 #import "CSCalendarMemoStore.h"
+#import "CSSettingsPresentation.h"
 #import "CSCloseFriendBridge.h"
 #import "CSSettingsTableViewController.h"
 #import "CSSettingTableViewCell.h"
@@ -96,6 +101,11 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 @property(nonatomic, copy) NSDictionary *memo;
 @property(nonatomic, copy) NSString *day;
 @property(nonatomic, strong) UIDatePicker *datePicker;
+@property(nonatomic, strong) UIDatePicker *timePicker;
+@property(nonatomic, strong) UISwitch *timeSwitch;
+@property(nonatomic, strong) UILabel *hint;
+@property(nonatomic, strong) UIScrollView *scroll;
+@property(nonatomic, copy) NSArray<NSDictionary *> *suggestions;
 @property(nonatomic, strong) UITextView *textView;
 @property(nonatomic, strong) UILabel *placeholder;
 @property(nonatomic) BOOL focused;
@@ -104,7 +114,7 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 @implementation CSCalendarMemoEditor
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = self.memo ? @"编辑备忘录" : @"新增备忘录";
+    self.title = self.memo[@"id"] ? @"编辑备忘录" : @"新增备忘录";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
@@ -128,6 +138,28 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
     dateRow.layer.cornerRadius = 14;
     [dateLabel setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
 
+    UILabel *timeLabel = [UILabel new];
+    timeLabel.font = dateLabel.font;
+    timeLabel.text = @"时间";
+    self.timePicker = [UIDatePicker new];
+    self.timePicker.datePickerMode = UIDatePickerModeTime;
+    self.timePicker.preferredDatePickerStyle = UIDatePickerStyleCompact;
+    self.timePicker.locale = self.datePicker.locale;
+    self.timePicker.calendar = self.datePicker.calendar;
+    [self.timePicker addTarget:self action:@selector(updateEditor) forControlEvents:UIControlEventValueChanged];
+    self.timeSwitch = [UISwitch new];
+    self.timeSwitch.accessibilityLabel = @"指定备忘录时间";
+    [self.timeSwitch addTarget:self action:@selector(updateEditor) forControlEvents:UIControlEventValueChanged];
+    [self applyTime:self.memo[@"time"]];
+    UIStackView *timeRow = [[UIStackView alloc] initWithArrangedSubviews:@[timeLabel, self.timePicker, self.timeSwitch]];
+    timeRow.alignment = UIStackViewAlignmentCenter;
+    timeRow.spacing = 10;
+    timeRow.layoutMargins = dateRow.layoutMargins;
+    timeRow.layoutMarginsRelativeArrangement = YES;
+    timeRow.backgroundColor = dateRow.backgroundColor;
+    timeRow.layer.cornerRadius = 14;
+    [timeLabel setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+
     self.textView = [UITextView new];
     self.textView.textContainerInset = UIEdgeInsetsMake(14, 10, 14, 10);
     self.textView.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -143,24 +175,94 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
     self.placeholder.textColor = UIColor.placeholderTextColor;
     self.placeholder.isAccessibilityElement = NO;
     [self.textView addSubview:self.placeholder];
-    [self.view addSubview:dateRow];
-    [self.view addSubview:self.textView];
-    dateRow.translatesAutoresizingMaskIntoConstraints = NO;
-    self.textView.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *form = [[UIStackView alloc] initWithArrangedSubviews:@[dateRow, timeRow]];
+    form.axis = UILayoutConstraintAxisVertical;
+    form.spacing = 10;
+    if (self.memo[@"sourceName"]) {
+        UILabel *source = [UILabel new];
+        source.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        source.textColor = UIColor.secondaryLabelColor;
+        NSString *stamp = @"";
+        if ([self.memo[@"sourceTimestamp"] doubleValue] > 0) {
+            NSDate *sent = [NSDate dateWithTimeIntervalSince1970:[self.memo[@"sourceTimestamp"] doubleValue]];
+            stamp = [@" · " stringByAppendingString:[NSDateFormatter localizedStringFromDate:sent
+                dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]];
+        }
+        source.text = [NSString stringWithFormat:@"来自 %@%@", self.memo[@"sourceName"], stamp];
+        source.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [form insertArrangedSubview:source atIndex:0];
+    }
+    if (self.suggestions.count > 1) {
+        UIButton *choices = [UIButton buttonWithType:UIButtonTypeSystem];
+        [choices setTitle:@"识别到多个时间，点此选择 ▾" forState:UIControlStateNormal];
+        choices.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        choices.showsMenuAsPrimaryAction = YES;
+        NSMutableArray *actions = [NSMutableArray array];
+        __weak typeof(self) weakSelf = self;
+        for (NSDictionary *option in self.suggestions) {
+            NSString *title = [NSString stringWithFormat:@"%@  %@", option[@"date"], option[@"time"] ?: @"全天"];
+            [actions addObject:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *action) {
+                weakSelf.datePicker.date = CSCalendarMemoDateFromKey(option[@"date"]);
+                [weakSelf applyTime:option[@"time"]];
+                [weakSelf updateEditor];
+            }]];
+        }
+        choices.menu = [UIMenu menuWithChildren:actions];
+        [form addArrangedSubview:choices];
+    }
+    self.hint = [UILabel new];
+    self.hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    self.hint.numberOfLines = 0;
+    [form addArrangedSubview:self.hint];
+    [form addArrangedSubview:self.textView];
+    self.scroll = [UIScrollView new];
+    self.scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    [self.view addSubview:self.scroll];
+    [self.scroll addSubview:form];
+    self.scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    form.translatesAutoresizingMaskIntoConstraints = NO;
     self.placeholder.translatesAutoresizingMaskIntoConstraints = NO;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    UILayoutGuide *content = self.scroll.contentLayoutGuide, *frame = self.scroll.frameLayoutGuide;
+    NSLayoutConstraint *fill = [form.heightAnchor constraintEqualToAnchor:frame.heightAnchor constant:-28];
+    fill.priority = UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
-        [dateRow.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
-        [dateRow.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
-        [dateRow.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
-        [self.textView.topAnchor constraintEqualToAnchor:dateRow.bottomAnchor constant:16],
-        [self.textView.leadingAnchor constraintEqualToAnchor:dateRow.leadingAnchor],
-        [self.textView.trailingAnchor constraintEqualToAnchor:dateRow.trailingAnchor],
-        [self.textView.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12],
+        [self.scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [self.scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [self.scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [self.scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [form.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
+        [form.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
+        [form.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
+        [form.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-12],
+        [form.widthAnchor constraintEqualToAnchor:frame.widthAnchor constant:-36], fill,
+        [self.textView.heightAnchor constraintGreaterThanOrEqualToConstant:112],
         [self.placeholder.topAnchor constraintEqualToAnchor:self.textView.topAnchor constant:14],
         [self.placeholder.leadingAnchor constraintEqualToAnchor:self.textView.leadingAnchor constant:15],
     ]];
     [self updateEditor];
+}
+
+- (void)applyTime:(NSString *)time {
+    self.timeSwitch.on = time.length != 0;
+    if (time.length) {
+        NSInteger hour = [time substringToIndex:2].integerValue, minute = [time substringFromIndex:3].integerValue;
+        self.timePicker.date = [self.timePicker.calendar dateBySettingHour:hour minute:minute second:0
+            ofDate:self.datePicker.date options:0] ?: NSDate.date;
+    }
+}
+
+- (NSString *)clockValue {
+    if (!self.timeSwitch.on) return nil;
+    NSDateComponents *parts = [self.timePicker.calendar components:NSCalendarUnitHour|NSCalendarUnitMinute
+        fromDate:self.timePicker.date];
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)parts.hour, (long)parts.minute];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.textView.isFirstResponder && self.scroll.contentSize.height > self.scroll.bounds.size.height)
+        [self.scroll scrollRectToVisible:[self.textView convertRect:self.textView.bounds toView:self.scroll] animated:NO];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -173,10 +275,21 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 
 - (BOOL)hasChanges {
     return ![self.textView.text isEqual:(self.memo[@"content"] ?: @"")] ||
+        ![(self.clockValue ?: @"") isEqual:(self.memo[@"time"] ?: @"")] ||
         ![CSCalendarMemoDateKey(self.datePicker.date) isEqual:self.day];
 }
 
 - (void)updateEditor {
+    self.timePicker.hidden = !self.timeSwitch.on;
+    NSDate *now = NSDate.date;
+    NSString *day = CSCalendarMemoDateKey(self.datePicker.date), *today = CSCalendarMemoDateKey(now);
+    NSDateComponents *parts = [self.datePicker.calendar components:NSCalendarUnitHour|NSCalendarUnitMinute fromDate:now];
+    NSString *clock = [NSString stringWithFormat:@"%02ld:%02ld", (long)parts.hour, (long)parts.minute];
+    BOOL past = [day compare:today] == NSOrderedAscending ||
+        ([day isEqual:today] && self.timeSwitch.on && [self.clockValue compare:clock] == NSOrderedAscending);
+    self.hint.text = past ? @"所选时间已过，请确认日期和时间。" : @"按原消息发送时间识别，可手动调整。";
+    self.hint.hidden = !self.suggestions.count && !(self.memo[@"sourceName"] && past);
+    self.hint.textColor = past ? UIColor.systemOrangeColor : UIColor.secondaryLabelColor;
     self.placeholder.hidden = self.textView.text.length > 0;
     self.navigationItem.rightBarButtonItem.enabled =
         [self.textView.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
@@ -215,7 +328,7 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
     self.navigationItem.rightBarButtonItem.enabled = NO;
     NSError *error = nil;
     if (![self.store saveMemoID:self.memo[@"id"] date:CSCalendarMemoDateKey(self.datePicker.date)
-                          content:self.textView.text error:&error]) {
+                          content:self.textView.text time:self.clockValue source:self.memo error:&error]) {
         [self updateEditor];
         CSMemoShowError(self, error);
         return;
@@ -224,9 +337,38 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 }
 @end
 
+void CSCalendarPresentMessageMemo(UIViewController *presenter, NSDictionary *draft, NSArray<NSDictionary *> *suggestions) {
+    CSCalendarMemoStore *store = [CSCalendarMemoStore currentStore];
+    if (!store.isCurrent || !CSSettingsCanPresentFrom(presenter)) return;
+    __weak UIViewController *weakPresenter = presenter;
+    void (^open)(NSDictionary *) = ^(NSDictionary *memo) {
+        UIViewController *host = weakPresenter;
+        if (!store.isCurrent || !CSSettingsCanPresentFrom(host)) return;
+        CSCalendarMemoEditor *editor = [CSCalendarMemoEditor new];
+        editor.store = store;
+        editor.memo = memo;
+        editor.day = memo[@"date"];
+        if (!memo[@"id"]) editor.suggestions = suggestions;
+        CSMemoPresentSheet(host, editor, store, NO);
+    };
+    NSDictionary *existing = [store memoForSource:draft];
+    if (!existing) { open(draft); return; }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"这条消息已添加到备忘录"
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"查看已有" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        CSSettingsAfterDismissingSheet(weakAlert, ^{ open(existing); });
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"另存一条" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        CSSettingsAfterDismissingSheet(weakAlert, ^{ open(draft); });
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
 @interface CSCalendarMemoCell : UITableViewCell
 @property(nonatomic, strong) UIButton *check;
-@property(nonatomic, strong) UILabel *body;
+@property(nonatomic, strong) UILabel *body, *detail;
 @property(nonatomic, copy) void (^toggle)(void);
 @end
 
@@ -243,7 +385,14 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
         _body.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
         _body.adjustsFontForContentSizeCategory = YES;
         _body.numberOfLines = 3;
-        for (UIView *view in @[_body, _check]) {
+        _detail = [UILabel new];
+        _detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        _detail.adjustsFontForContentSizeCategory = YES;
+        _detail.textColor = UIColor.secondaryLabelColor;
+        UIStackView *lines = [[UIStackView alloc] initWithArrangedSubviews:@[_body, _detail]];
+        lines.axis = UILayoutConstraintAxisVertical;
+        lines.spacing = 3;
+        for (UIView *view in @[lines, _check]) {
             view.translatesAutoresizingMaskIntoConstraints = NO;
             [self.contentView addSubview:view];
         }
@@ -252,10 +401,10 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
             [_check.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
             [_check.widthAnchor constraintEqualToConstant:44],
             [_check.heightAnchor constraintEqualToConstant:44],
-            [_body.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:54],
-            [_body.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
-            [_body.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_body.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:12],
+            [lines.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:54],
+            [lines.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
+            [lines.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [lines.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:12],
             [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:44],
         ]];
         self.separatorInset = UIEdgeInsetsMake(0, 54, 0, 0);
@@ -273,6 +422,9 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 @property(nonatomic, strong) UISegmentedControl *filter;
 @property(nonatomic, copy) NSArray<NSDictionary *> *records;
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *sections;
+@property(nonatomic, copy) NSArray<NSDictionary *> *dayEntries;
+@property(nonatomic) NSUInteger calendarRequest;
+@property(nonatomic) BOOL offerAccess;
 @property(nonatomic) BOOL settingsPage;
 @end
 
@@ -288,6 +440,11 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
             target:self action:@selector(close)];
     [self.tableView registerClass:CSCalendarMemoCell.class forCellReuseIdentifier:@"memo"];
+    if (self.day) {
+        [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"calendar"];
+        for (NSString *name in @[EKEventStoreChangedNotification, CSWeatherAccessChanged, @"com.wechat.tweak.settings_changed"])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed:) name:name object:nil];
+    }
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 46;
@@ -347,7 +504,11 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 
 - (void)changed:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.navigationController.topViewController == self) [self reload];
+        if (self.navigationController.topViewController != self || !self.store.isCurrent) return;
+        if ([notification.name isEqual:CSCalendarMemosDidChangeNotification]) {
+            self.records = [self.store memosForDate:self.day];
+            [self applyFilter];
+        } else [self reload];
     });
 }
 
@@ -363,6 +524,19 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
     if (!self.store.isCurrent) return;
     self.title = self.day ? CSMemoDayTitle(self.day) : @"全部备忘录";
     self.records = [self.store memosForDate:self.day];
+    if (self.day) {
+        NSUInteger request = ++self.calendarRequest;
+        self.offerAccess = CSWeatherAccess.showCalendarEvents && !CSWeatherAccess.canReadEvents;
+        if (self.offerAccess || !CSWeatherAccess.showCalendarEvents) self.dayEntries = nil;
+        __weak typeof(self) weakSelf = self;
+        [CSWeatherAccess loadCalendarFrom:CSCalendarMemoDateFromKey(self.day) days:1 completion:^(NSDictionary *entries) {
+            CSCalendarMemoListViewController *page = weakSelf;
+            if (request != page.calendarRequest || !page.store.isCurrent) return;
+            page.dayEntries = entries[page.day] ?: @[];
+            page.offerAccess = CSWeatherAccess.showCalendarEvents && !CSWeatherAccess.canReadEvents;
+            [page.tableView reloadData];
+        }];
+    }
     [self applyFilter];
 }
 
@@ -392,26 +566,87 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
     [self.navigationController pushViewController:editor animated:YES];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return MAX(1, self.sections.count + (self.day ? 1 : 0)); }
+// Date sheets have a read-only first section and actions at the end. Only rows
+// returned by this helper participate in edit, swipe or context-menu actions.
+- (NSArray<NSDictionary *> *)memosInSection:(NSInteger)section {
+    NSInteger index = section - (self.day ? 1 : 0);
+    return index >= 0 && index < (NSInteger)self.sections.count ? self.sections[index] : nil;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return self.day ? self.sections.count + 2 : MAX(1, self.sections.count);
+}
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == (NSInteger)self.sections.count ? (self.day ? 2 : 1) : self.sections[section].count;
+    if (self.day && section == 0) return MAX(1, self.dayEntries.count + self.offerAccess);
+    NSArray *memos = [self memosInSection:section];
+    return memos ? memos.count : (self.day ? 2 : 1);
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == (NSInteger)self.sections.count) {
+    if (self.day && section == 0) {
+        NSString *lunar = CSCalendarImageLunarTitle(CSCalendarMemoDateFromKey(self.day), NSTimeZone.localTimeZone);
+        return [NSString stringWithFormat:@"节日与日程 · %@", lunar];
+    }
+    NSArray *memos = [self memosInSection:section];
+    if (!memos) {
         if (self.day) return self.sections.count ? nil : @"当天暂无备忘录";
         return self.store.count ? @"没有符合条件的备忘录" : @"暂无备忘录";
     }
-    NSArray *memos = self.sections[section];
     if (!self.day) return CSMemoDayTitle(memos.firstObject[@"date"]);
     NSUInteger pending = 0;
     for (NSDictionary *memo in memos) if (![memo[@"completed"] boolValue]) pending++;
     return [NSString stringWithFormat:@"%lu 条备忘录 · %lu 条待完成", (unsigned long)memos.count, (unsigned long)pending];
 }
 
+- (UITableViewCell *)calendarCell:(UITableView *)tableView path:(NSIndexPath *)path {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"calendar" forIndexPath:path];
+    UIListContentConfiguration *config = UIListContentConfiguration.subtitleCellConfiguration;
+    config.textProperties.numberOfLines = config.secondaryTextProperties.numberOfLines = 0;
+    config.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    config.imageProperties.reservedLayoutSize = CGSizeMake(24, 0);
+    config.imageToTextPadding = 14;
+    NSDictionary *entry = path.row < (NSInteger)self.dayEntries.count ? self.dayEntries[path.row] : nil;
+    BOOL permission = !entry && self.offerAccess;
+    if (!entry) {
+        config.text = permission ? @"允许读取系统日历" : self.dayEntries ? @"当天暂无节日或日程" : @"正在读取日程…";
+        config.textProperties.color = permission ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
+        config.image = [UIImage systemImageNamed:@"calendar"];
+        config.imageProperties.tintColor = config.textProperties.color;
+    } else if ([entry[@"holiday"] boolValue]) {
+        config.text = entry[@"title"];
+        config.secondaryText = @"本地节日 · 全天";
+        config.image = [UIImage systemImageNamed:@"calendar"];
+        config.imageProperties.tintColor = UIColor.systemOrangeColor;
+    } else {
+        config.text = [entry[@"title"] length] ? entry[@"title"] : @"未命名日程";
+        config.image = [UIImage systemImageNamed:@"calendar.badge.clock"];
+        config.imageProperties.tintColor = UIColor.systemBlueColor;
+        NSString *time = @"全天";
+        if (![entry[@"allDay"] boolValue]) {
+            NSString *(^clock)(NSDate *) = ^NSString *(NSDate *date) {
+                NSString *key = CSCalendarMemoDateKey(date);
+                return [key isEqual:self.day] ? CSWeatherClock(date) :
+                    [NSString stringWithFormat:@"%@ %@", [key substringFromIndex:5], CSWeatherClock(date)];
+            };
+            time = [NSString stringWithFormat:@"%@ – %@", clock(entry[@"start"]), clock(entry[@"end"])];
+        }
+        NSString *name = [entry[@"calendar"] length] ? entry[@"calendar"] : @"系统日历";
+        NSMutableArray *lines = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@ · %@", time, name]];
+        if ([entry[@"location"] length]) [lines addObject:entry[@"location"]];
+        if ([entry[@"notes"] length]) [lines addObject:entry[@"notes"]];
+        config.secondaryText = [lines componentsJoinedByString:@"\n"];
+    }
+    cell.selectionStyle = permission ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    cell.accessoryType = permission ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+    cell.contentConfiguration = config;
+    return cell;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section == (NSInteger)self.sections.count) {
+    if (self.day && path.section == 0) return [self calendarCell:tableView path:path];
+    NSArray *memos = [self memosInSection:path.section];
+    if (!memos) {
         CSSettingTableViewCell *action = [tableView dequeueReusableCellWithIdentifier:CSSettingTableViewCell.reuseIdentifier forIndexPath:path];
         CSSettingItem *item = path.row ?
             [CSSettingItem actionItemWithTitle:@"全部备忘录" iconName:@"list.bullet.rectangle" iconColor:UIColor.systemOrangeColor] :
@@ -420,7 +655,12 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
         return action;
     }
     CSCalendarMemoCell *cell = [tableView dequeueReusableCellWithIdentifier:@"memo" forIndexPath:path];
-    NSDictionary *memo = self.sections[path.section][path.row];
+    NSDictionary *memo = memos[path.row];
+    NSMutableArray *detail = [NSMutableArray array];
+    if ([memo[@"time"] length]) [detail addObject:memo[@"time"]];
+    if ([memo[@"sourceName"] length]) [detail addObject:[@"来自 " stringByAppendingString:memo[@"sourceName"]]];
+    cell.detail.text = [detail componentsJoinedByString:@" · "];
+    cell.detail.hidden = !detail.count;
     BOOL done = [memo[@"completed"] boolValue];
     cell.body.attributedText = [[NSAttributedString alloc] initWithString:memo[@"content"] attributes:
         @{NSStrikethroughStyleAttributeName:@(done ? NSUnderlineStyleSingle : NSUnderlineStyleNone)}];
@@ -442,7 +682,12 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
     [tableView deselectRowAtIndexPath:path animated:YES];
     if (!self.store.isCurrent) return;
-    if (path.section < (NSInteger)self.sections.count) { [self editMemo:self.sections[path.section][path.row]]; return; }
+    if (self.day && path.section == 0) {
+        if (self.offerAccess && path.row == (NSInteger)self.dayEntries.count) [CSWeatherAccess requestEventsFrom:self];
+        return;
+    }
+    NSArray *memos = [self memosInSection:path.section];
+    if (memos) { [self editMemo:memos[path.row]]; return; }
     if (path.row == 0) { [self add]; return; }
     CSCalendarMemoListViewController *all = [[CSCalendarMemoListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     all.store = self.store;
@@ -466,8 +711,9 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
-    if (path.section >= (NSInteger)self.sections.count) return nil;
-    NSDictionary *memo = self.sections[path.section][path.row];
+    NSArray *memos = [self memosInSection:path.section];
+    if (!memos) return nil;
+    NSDictionary *memo = memos[path.row];
     UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"删除"
         handler:^(__unused UIContextualAction *action, __unused UIView *view, void (^completion)(BOOL)) {
             completion(NO);
@@ -480,8 +726,9 @@ static void CSMemoPresentSheet(UIViewController *presenter, UIViewController *ro
 
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path
                                     point:(CGPoint)point {
-    if (path.section >= (NSInteger)self.sections.count) return nil;
-    NSDictionary *memo = self.sections[path.section][path.row];
+    NSArray *memos = [self memosInSection:path.section];
+    if (!memos) return nil;
+    NSDictionary *memo = memos[path.row];
     return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(__unused NSArray *suggested) {
         UIAction *copy = [UIAction actionWithTitle:@"复制" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil
             handler:^(__unused UIAction *action) {
@@ -502,21 +749,12 @@ void CSCalendarPresentMemos(UIViewController *presenter, NSString *dateKey) {
         presenter.isBeingDismissed || presenter.isMovingFromParentViewController) return;
     CSCalendarMemoStore *store = [CSCalendarMemoStore currentStore];
     if (!store.isCurrent || (dateKey && !CSCalendarMemoDateFromKey(dateKey))) return;
-    UIViewController *root;
-    if (dateKey && ![store memosForDate:dateKey].count) {
-        CSCalendarMemoEditor *editor = [CSCalendarMemoEditor new];
-        editor.store = store;
-        editor.day = dateKey;
-        root = editor;
-    } else {
-        CSCalendarMemoListViewController *list = [[CSCalendarMemoListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-        list.store = store;
-        list.day = dateKey;
-        root = list;
-    }
+    CSCalendarMemoListViewController *root = [[CSCalendarMemoListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    root.store = store;
+    root.day = dateKey;
     if (!dateKey && presenter.navigationController) {
         if (presenter.navigationController.topViewController != presenter) return;
-        ((CSCalendarMemoListViewController *)root).settingsPage = YES;
+        root.settingsPage = YES;
         [presenter.navigationController pushViewController:root animated:YES];
         return;
     }

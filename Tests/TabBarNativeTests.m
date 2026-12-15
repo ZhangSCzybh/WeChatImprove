@@ -143,7 +143,11 @@ static NSProcessInfoThermalState testThermalState=NSProcessInfoThermalStateNomin
 #import "TabBarMaterialTests.h"
 #import "TabBarWeChatGlassTests.h"
 #import "TabBarStableUpdateTests.h"
+NSURL *tabBarResourceRoot;
 int main(int argc,const char *argv[]) { @autoreleasepool {
+    NSURL *base = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]] isDirectory:YES];
+    tabBarResourceRoot = [base URLByAppendingPathComponent:@"current/Library/Preferences/WeChatImprove" isDirectory:YES];
+    assert([NSFileManager.defaultManager createDirectoryAtURL:tabBarResourceRoot withIntermediateDirectories:YES attributes:nil error:nil]);
     NSString *suite=[@"com.wechatimprove.test.tabbar." stringByAppendingString:NSUUID.UUID.UUIDString];
     isolated=[[NSUserDefaults alloc] initWithSuiteName:suite];
     Method m=class_getClassMethod(NSUserDefaults.class,@selector(standardUserDefaults));
@@ -172,10 +176,17 @@ int main(int argc,const char *argv[]) { @autoreleasepool {
         [isolated removeObjectForKey:kTabBarBgColorAlphaKey];
         [isolated setBool:YES forKey:kTabBarStyleEnabledKey]; [isolated setBool:YES forKey:kTabBarHideTextKey];
         [isolated setObject:@"Renamed" forKey:kTabBarTextChatKey];
-        NSString *imagePath=[NSString stringWithUTF8String:argv[1]];
+        NSString *imagePath=[tabBarResourceRoot URLByAppendingPathComponent:@"tabbar_icon_chat.png"].path;
+        NSString *oldPath = [base URLByAppendingPathComponent:@"old/Library/Preferences/WeChatImprove/tabbar_icon_chat.png"].path;
+        [isolated setObject:oldPath forKey:kTabBarIconChatKey]; [CSTabBarPreferences reload];
+        assert(![CSTabBarPreferences hasRecoveredIcon]);
         [@"image" writeToFile:imagePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        [isolated setObject:imagePath forKey:kTabBarIconChatKey]; [CSTabBarPreferences reload];
+        assert([CSTabBarPreferences hasRecoveredIcon]);
+        [CSTabBarPreferences reload];
+        assert(![CSTabBarPreferences hasRecoveredIcon]);
         UIImage *loaded=[CSTabBarPreferences.current iconAtIndex:0 selected:NO];
+        assert([loaded.path isEqual:imagePath]);
+        [isolated setObject:imagePath.lastPathComponent forKey:kTabBarIconChatKey]; [CSTabBarPreferences reload];
         assert(loaded && loaded==[CSTabBarPreferences.current iconAtIndex:0 selected:YES]);
         assert(loaded==[CSTabBarPreferences.current iconAtIndex:0 selected:NO]);
 

@@ -130,6 +130,7 @@ static NSString * const CSTabBarPreferencesDidChange = @"com.wechat.enhance.tabb
 @property(nonatomic, copy) NSArray *titles, *icons, *selectedIcons;
 + (instancetype)current;
 + (void)reload;
++ (BOOL)hasRecoveredIcon;
 + (UIColor *)colorInDefaults:(NSUserDefaults *)defaults prefix:(NSString *)prefix;
 // Shared by preferences and settings previews. The resource identifier is its
 // persisted icon key; file metadata and explicit mutations form its generation.

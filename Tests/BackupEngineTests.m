@@ -2,7 +2,7 @@
 #import "CSBackupEngine.h"
 #import "CSBackupCodec.h"
 #import "CSBackupRegistry.h"
-#import "CSCalendarImagePreferences.h"
+#import "CSCalendarProfile.h"
 #import "CSUICleanPreferences.h"
 static NSUInteger checks;
 static void Check(BOOL ok,NSString *message){checks++;if(!ok){fprintf(stderr,"FAIL: %s\n",message.UTF8String);exit(1);}}
@@ -12,6 +12,7 @@ static NSDictionary *StandardField(NSDictionary *snapshot,NSString *key){
 }
 #import "BackupAppearanceTests.h"
 #import "BackupCalendarMemoTests.h"
+#import "BackupTimeMachineTests.h"
 static NSArray *RetiredGuardKeys(void){
  NSMutableArray *keys=[NSMutableArray array];
  for(NSString *identifier in @[@"bundle_info",@"vendor_id",@"device_report",@"fingerprint_data",@"risk_results",@"policy_completion",@"device_reports",@"safety_reports",@"behavior_reports",@"detection_reports",@"tls_trust",@"tls_pinning"])
@@ -194,7 +195,8 @@ static void CheckCalendarImageUpgrade(CSBackupEngine *engine, NSUserDefaults *st
     Check(preview && [engine prepare:preview error:&error],@"prepare beta22 restoration");
     NSMutableDictionary *journal=[[engine.store journal:&error] mutableCopy];
     Check([journal[@"calendarImageRegistryRevision"] isEqual:@1],@"new plans record calendar registry revision");
-    Check([journal[@"weatherRegistryRevision"] isEqual:@1],@"new plans record weather registry revision");
+    Check([journal[@"weatherRegistryRevision"] isEqual:@2],@"new plans record independent weather detail count");
+    [journal removeObjectForKey:@"coverRegistryRevision"];
     [journal removeObjectForKey:@"weatherRegistryRevision"];
     [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
     [journal removeObjectForKey:@"calendarImageRegistryRevision"];
@@ -207,6 +209,23 @@ static void CheckCalendarImageUpgrade(CSBackupEngine *engine, NSUserDefaults *st
     Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish beta22 restore");
     [standard removeObjectForKey:theme];
 
+    // A beta02 transaction hashed the homepage count, but not the newly introduced detail count.
+    NSPredicate *previousFields=[NSPredicate predicateWithFormat:@"key != %@",CSWeatherDetailCountKey];
+    [standard setInteger:2 forKey:CSWeatherCountKey];
+    source=[[engine capture:@"beta02" kind:@"manual" error:&error] mutableCopy];
+    source[@"fields"]=[source[@"fields"] filteredArrayUsingPredicate:previousFields];
+    [standard setInteger:1 forKey:CSWeatherCountKey];
+    preview=[engine preview:source modules:[NSSet setWithObject:@"calendar_image"] accounts:accounts error:&error];
+    Check(preview && [engine prepare:preview error:&error],@"prepare legacy weather restore");
+    journal=[[engine.store journal:&error] mutableCopy];
+    journal[@"weatherRegistryRevision"]=@1;
+    current=[engine capture:@"beta02 revision" kind:@"protection" error:&error];
+    journal[@"revision"]=[CSBackupCodec digest:@[[current[@"fields"] filteredArrayUsingPredicate:previousFields],current[@"assets"]]];
+    [standard setInteger:20 forKey:CSWeatherDetailCountKey];
+    Check([engine.store writeJournal:journal error:&error] && [engine applyPending:&error] &&
+          CSWeatherCount(standard)==2 && CSWeatherDetailCount(standard)==20,@"beta02 restore keeps the new detail count");
+    Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish beta02 restore");
+
     NSData *png=[[NSData alloc] initWithBase64EncodedString:@"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZcAAAAASUVORK5CYII=" options:0];
     NSURL *path=[engine.resourceRoot URLByAppendingPathComponent:@"banner.png"];
     Check([NSFileManager.defaultManager createDirectoryAtURL:engine.resourceRoot withIntermediateDirectories:YES attributes:nil error:&error],@"create banner fixture directory");
@@ -218,11 +237,11 @@ static void CheckCalendarImageUpgrade(CSBackupEngine *engine, NSUserDefaults *st
     [standard setInteger:26 forKey:CSCalendarBottomGapKey];
     [standard setInteger:0x3366aa forKey:CSCalendarTodayRGBKey];
     NSDictionary *weather=@{CSWeatherStyleKey:@2,CSWeatherSourceKey:@1,CSWeatherCityKey:@"杭州",
-                            CSWeatherCountKey:@1,CSWeatherAirKey:@NO,CSWeatherRemindKey:@NO,CSWeatherEnabledKey:@NO};
+                            CSWeatherCountKey:@1,CSWeatherDetailCountKey:@15,CSWeatherAirKey:@NO,CSWeatherRemindKey:@NO,CSWeatherEnabledKey:@NO};
     [standard setValuesForKeysWithDictionary:weather];
     NSDictionary *snapshot=[engine capture:@"calendar image" kind:@"manual" error:&error];
     Check([StandardField(snapshot,CSCalendarImagePathKey)[@"value"] hasPrefix:@"csbackup:"],@"snapshot embeds banner");
-    NSArray *keys=[@[CSCalendarImagePathKey,CSCalendarImageEnabledKey,CSCalendarEnabledKey,CSCalendarAboveKey,CSCalendarTopGapKey,CSCalendarBottomGapKey,CSCalendarTodayRGBKey] arrayByAddingObjectsFromArray:weather.allKeys];
+    NSArray *keys=[@[CSCalendarShowEventsKey,CSCalendarMessageMemoKey,CSCalendarRecognizeTimeKey,CSCalendarProfileKey(account),CSCalendarImagePathKey,CSCalendarImageEnabledKey,CSCalendarEnabledKey,CSCalendarAboveKey,CSCalendarTopGapKey,CSCalendarBottomGapKey,CSCalendarTodayRGBKey] arrayByAddingObjectsFromArray:weather.allKeys];
     for (NSString *key in keys) [standard removeObjectForKey:key];
     [NSFileManager.defaultManager removeItemAtURL:path error:NULL];
     preview=[engine preview:snapshot modules:[NSSet setWithObject:@"calendar_image"] accounts:accounts error:&error];
@@ -231,10 +250,12 @@ static void CheckCalendarImageUpgrade(CSBackupEngine *engine, NSUserDefaults *st
     Check(CSCalendarTopGap(standard,YES)==0 && CSCalendarBottomGap(standard)==26 && CSCalendarTodayRGB(standard)==0x3366aa,@"calendar appearance restored");
     Check([standard boolForKey:CSCalendarEnabledKey] && [standard boolForKey:CSCalendarImageEnabledKey] && !CSCalendarImageAbove(standard),
           @"restore both switches and explicit lower placement");
-    Check([[NSData dataWithContentsOfFile:[standard stringForKey:CSCalendarImagePathKey]] isEqual:png],@"recover original banner bytes");
+    Check(![[standard stringForKey:CSCalendarImagePathKey] isAbsolutePath] &&
+          [[NSData dataWithContentsOfURL:[engine.resourceRoot URLByAppendingPathComponent:[standard stringForKey:CSCalendarImagePathKey]]] isEqual:png],@"recover original banner bytes");
     Check([engine finishStartup:&error] && [engine confirmStartup:&error] && [engine applyPending:&error],@"finish calendar restore");
     Check([CSWeatherCity(standard) isEqual:@"杭州"] && CSWeatherStyle(standard)==2 && CSWeatherUsesEvents(standard) &&
-          CSWeatherCount(standard)==1 && !CSWeatherShowAir(standard) && !CSWeatherRemind(standard),@"weather appearance restored");
+          CSWeatherCount(standard)==1 && CSWeatherDetailCount(standard)==15 &&
+          !CSWeatherShowAir(standard) && !CSWeatherRemind(standard),@"weather appearance and independent counts restored");
     [standard setBool:YES forKey:CSWeatherEnabledKey];
     snapshot=[engine capture:@"conflicting switches" kind:@"manual" error:&error];
     [standard setBool:NO forKey:CSWeatherEnabledKey];
@@ -267,6 +288,7 @@ static void CheckBeta19AppearanceUpgrade(CSBackupEngine *engine, NSUserDefaults 
     Check(preview && !StandardField(preview,arrow) && [engine prepare:preview error:&error],@"beta19 theme excludes new switches");
     NSMutableDictionary *journal=[[engine.store journal:&error] mutableCopy];
     NSDictionary *current=[engine capture:@"before beta19 upgrade" kind:@"protection" error:&error];
+    [journal removeObjectForKey:@"coverRegistryRevision"];
     [journal removeObjectForKey:@"weatherRegistryRevision"];
     [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
     [journal removeObjectForKey:@"calendarImageRegistryRevision"];
@@ -398,6 +420,7 @@ static void CheckVideoParseRoundTrip(CSBackupEngine *engine, NSUserDefaults *sta
     NSMutableArray *beta12Fields = [FieldsThroughBeta19(current) mutableCopy];
     [beta12Fields removeObject:StandardField(current, @"com.wechat.enhance.tabbar_style.center_crystal_enabled")];
     [beta12Fields removeObject:StandardField(current, videoKey)];
+    [journal removeObjectForKey:@"coverRegistryRevision"];
     [journal removeObjectForKey:@"weatherRegistryRevision"];
     [journal removeObjectForKey:@"calendarMemoRegistryRevision"];
     [journal removeObjectForKey:@"calendarImageRegistryRevision"];
@@ -473,6 +496,7 @@ int main(void){@autoreleasepool{
  [standard setObject:stale forKey:icon];error=nil;
  NSDictionary *withoutIcon=[engine save:@"native tab icons" error:&error];
  Check(withoutIcon!=nil&&error==nil&&[withoutIcon[@"assets"] count]==0,@"complete backup succeeds with a stale optional tab icon path");
+ Check([[withoutIcon[@"warnings"] componentsJoinedByString:@" "] containsString:@"图片文件缺失"],@"missing optional images are explicitly reported to the user");
  Check([[standard objectForKey:icon] isEqual:stale],@"successful backup leaves current preferences unchanged");
  NSData *exported=[CSBackupCodec encode:withoutIcon error:&error];
  Check(exported.length>0,@"backup without custom tab images remains exportable");
@@ -527,6 +551,7 @@ int main(void){@autoreleasepool{
  CheckBeta19AppearanceUpgrade(engine,standard,account);
  CheckCalendarImageUpgrade(engine,standard,account);
  CheckCalendarMemoRestore(engine,standard,account);
+ CheckTimeMachineRestore(engine,standard,account);
  CheckAppearanceAndStatisticsRoundTrip(engine,standard,account);
  CheckRetiredGuardCompatibility(engine,standard,key);
  for(NSString *alias in defaults)[defaults[alias] removePersistentDomainForName:domains[alias]];

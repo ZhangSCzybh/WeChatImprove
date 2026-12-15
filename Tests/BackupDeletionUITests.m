@@ -4,6 +4,9 @@ static NSUInteger checks;
 #define CHECK(...) do {checks++;if(!(__VA_ARGS__)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#__VA_ARGS__);exit(1);}}while(0)
 
 #import "BackupTestUIKit.h"
+static NSString *const CSTimeJournalPrefix=@"com.wechat.enhance.time_machine.journal.";
+static BOOL rejectAuthentication;
+static void CSTimeAuthenticate(__unused UIViewController *host, void (^allowed)(void)){ if (!rejectAuthentication) allowed(); }
 
 typedef void (^CSBackupCompletion)(id,NSError *);
 @interface DeletionStore : NSObject
@@ -185,7 +188,26 @@ static void RecoveryRetry(void){
         CHECK(manager.recoveryRetries==1 && !manager.loads && !manager.removals && !manager.exports && !manager.metadataUpdates);
     }
 }
+static void ProtectedSnapshot(void){
+    NSDictionary *record=Record(NO,NO,NO);
+    CSBackupSettingsViewController *controller=Controller(record);
+    NSMutableDictionary *snapshot=[Snapshot() mutableCopy];
+    snapshot[@"fields"]=@[@{@"key":[CSTimeJournalPrefix stringByAppendingString:@"owner"],@"value":@"private text"}];
+    [controller showRecord:record snapshot:snapshot anchor:nil];
+    UIAlertController *menu=controller.presentedViewController;
+    CHECK([menu.message containsString:@"未加密的时光机私人记录"] && ![menu.message containsString:@"private text"]);
+    rejectAuthentication=YES;
+    [Action(menu,@"发送到文件传输助手") activate];
+    [Action(menu,@"导出到文件 / 分享") activate];
+    [controller showUnavailableRecord:Record(YES,NO,NO)];
+    [Action(controller.presentedViewController,@"导出原件 / 分享") activate];
+    CHECK(!manager.exports && !controller.sendSnapshot && !controller.busy);
+    rejectAuthentication=NO;
+    [Action(menu,@"导出到文件 / 分享") activate];
+    CHECK(manager.exports==1);
+}
 int main(void){@autoreleasepool{
+    ProtectedSnapshot();
     MenuAndConfirmation();DeleteFailure();OpenRecords();LegacySnapshotManagement();RecoveryRetry();
     printf("Backup deletion UI: %lu checks passed (real menus/load/confirmation/manager removal; in-memory Store)\n",(unsigned long)checks);
 }return 0;}

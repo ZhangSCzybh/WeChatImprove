@@ -3,6 +3,8 @@
 #import <objc/runtime.h>
 #import <sys/stat.h>
 #import "CSBackupStore.h"
+#import "CSBackupRegistry.h"
+#import "CSTimeJournalSchema.h"
 #import "CSBackupCodec.h"
 #import "CSBackupAssets.h"
 #import "CSBackupRestoreDiagnostics.h"
@@ -109,6 +111,7 @@ typedef void (^CSBackupCompletion)(id,NSError *);
 @implementation CSBackupManager
 + (instancetype)sharedManager{static CSBackupManager *manager;return manager?: (manager=[self new]);}
 - (instancetype)engine{return self;}
+- (NSDictionary *)currentContext{return @{@"account":account};}
 - (NSURL *)resourceRoot{return self.store.root;}
 - (BOOL)validateColors:(NSDictionary *)snapshot error:(__unused NSError **)error{
     if(switchDuringValidation)epoch++;
@@ -152,6 +155,65 @@ static void SendAndCheck(NSDictionary *snapshot) {
     NSString *longName=[@"🧰" stringByPaddingToLength:124 withString:@"🧰" startingAtIndex:0];
     CHECK([[page fileHelperFilename:longName] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<255);
 }
+static void CheckPrivateExports(NSDictionary *snapshot) {
+    CSBackupManager *manager=CSBackupManager.sharedManager;
+    NSMutableDictionary *private=snapshot.mutableCopy;
+    private[@"fields"]=@[@{@"domain":@"standard",@"key":CSTimeJournalKey(account),@"present":@YES,
+        @"value":@{@"chat":@[@{@"kind":@"saved",@"id":NSUUID.UUID.UUIDString,@"text":@"personal",@"date":@"2026-12-15"}]}}];
+    NSData *data=[CSBackupCodec encode:private error:NULL];
+    CHECK(data.length && [[CSBackupRegistry privateJournalOwner:private] isEqual:account]);
+    NSString *filename=@"private.wcbak";
+    NSDictionary *record=@{@"filename":filename};
+    NSURL *url=[manager.store.root URLByAppendingPathComponent:filename];
+    CHECK(CSBackupAtomicWrite(data,url,NULL));
+    NSString *initial=account;
+    __block NSUInteger blocked=0, allowed=0;
+    CSBackupCompletion deny=^(id result,NSError *error){ CHECK(!result && [error.localizedDescription containsString:@"原账号"]); blocked++; };
+    CSBackupCompletion permit=^(id result,NSError *error){
+        CHECK(result && !error);
+        if ([result isKindOfClass:NSURL.class]) {
+            CHECK([[NSData dataWithContentsOfURL:result] isEqual:data]);
+            CHECK([NSFileManager.defaultManager removeItemAtURL:result error:NULL]);
+        } else CHECK([result isEqual:data]);
+        allowed++;
+    };
+    account=@"foreign";
+    CSBackupSettingsViewController *page=[CSBackupSettingsViewController new];
+    [page confirmSendSnapshot:private name:@"private"];
+    CHECK(!page.presentedViewController && [page.feedback isEqual:@"暂时无法发送"] && !sends);
+    [manager encodeSnapshot:private completion:deny];
+    [manager exportSnapshot:private completion:deny];
+    [manager exportOriginal:record completion:deny];
+    account=initial;
+    suspended=YES;
+    [manager encodeSnapshot:private completion:deny];
+    suspended=NO;
+    manager.beforeCompletion=^{epoch++;};
+    [manager encodeSnapshot:private completion:deny];
+    manager.beforeCompletion=^{account=@"foreign";};
+    [manager exportSnapshot:private completion:deny];
+    account=initial;
+    manager.beforeCompletion=^{epoch++;};
+    [manager exportOriginal:record completion:deny];
+    CHECK(blocked==7 && !sends);
+    NSString *folder=[NSTemporaryDirectory() stringByAppendingPathComponent:@"WeChatImproveBackupExports"];
+    CHECK(![NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL].count);
+    [manager encodeSnapshot:private completion:permit];
+    [manager exportSnapshot:private completion:permit];
+    [manager exportOriginal:record completion:permit];
+    CHECK(allowed==3);
+    // Simulate a failed checksum and a truncated bplist in the original-file rescue menu.
+    NSMutableDictionary *damaged=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:NULL error:NULL];
+    damaged[@"name"]=@"damaged checksum";
+    NSData *raw=[NSPropertyListSerialization dataWithPropertyList:damaged format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    CHECK(CSBackupAtomicWrite(raw,url,NULL) && ![CSBackupCodec decode:raw error:NULL]);
+    account=@"foreign";
+    [manager exportOriginal:record completion:deny];
+    CHECK(CSBackupAtomicWrite([raw subdataWithRange:NSMakeRange(0,raw.length-32)],url,NULL));
+    [manager exportOriginal:record completion:deny];
+    account=initial;
+    CHECK(blocked==9 && [NSFileManager.defaultManager removeItemAtURL:url error:NULL]);
+}
 static NSArray *nativeItems;
 static CSBackupFileHelperMenu *Target(AppFileMessageCellView *cell) {
     NSArray *items=CSBackupRestoreMenuItems(cell,nativeItems);
@@ -185,6 +247,7 @@ int main(int argc,char **argv){@autoreleasepool{
         @"name":@"原始备份",@"createdAt":[NSDate dateWithTimeIntervalSince1970:150],@"kind":@"manual",
         @"source":@{@"account":account,@"installationID":@"test",@"pluginVersion":@"test"},
         @"fields":@[@{@"domain":@"legacy",@"key":@"roundAvatar",@"present":@NO}],@"assets":@{},@"warnings":@[]};
+    CheckPrivateExports(snapshot);
     SendAndCheck(snapshot);
     BaseMsgContentViewController *chat=[BaseMsgContentViewController new];
     chat.view.window=@YES;chat.navigationController.topViewController=chat;chat.getCurrentChatName=@"filehelper";

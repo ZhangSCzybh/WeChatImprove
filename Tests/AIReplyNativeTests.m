@@ -155,6 +155,10 @@ NSNotificationName const CSAIReplyDidChange=@"CSAIReplyDidChange";
 static CSAIReplyStore *testStore;
 static NSUInteger testEpoch=1;
 static BOOL allowed=YES;
+static BOOL timeEnabled;
+static NSUInteger timeOpens;
+NSArray *CSTimeDetailToken(NSString *chat) {return timeEnabled && chat.length ? @[chat,@(testEpoch)] : nil;}
+void CSTimeShowPortal(UIViewController *host,NSString *chat){if(host && chat.length) timeOpens++;}
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
 @implementation CSAIReplyManager
@@ -289,6 +293,23 @@ int main(int argc,const char **argv){@autoreleasepool{
     CSAIRefreshChatDetail(next);CHECK(localized.cells.count==4);toggle=localized.cells[1];unmentioned=localized.cells[2];preset=localized.cells[3];testEpoch++;
     CSAIRefreshChatDetail(next);CHECK(localized.cells.count==1);CHECK([next->m_tableViewInfo.sections isEqual:nativeSections]);
     ((void(*)(id,SEL,id))objc_msgSend)(toggle.target,toggle.action,control);((void(*)(id,SEL,id))objc_msgSend)(unmentioned.target,unmentioned.action,control);((void(*)(id,SEL))objc_msgSend)(preset.target,preset.action);CHECK(mutations==2 && unmentionedMutations==2 && pickerCalls==2);
+    timeEnabled=YES;
+    TestDetailPage *personal=[TestDetailPage new];
+    WCTableViewSectionManager *lookup=NativeSection(personal,@"查找聊天记录",@selector(onEditAndSearch));
+    personal->m_tableViewInfo.sections=[@[lookup] mutableCopy];
+    allowed=NO;
+    for (int i=0;i<4;i++) CSAIRefreshChatDetail(personal);
+    CHECK(lookup.cells.count==2 && [[lookup.cells[1] title] isEqual:@"时光机器"]);
+    WCTableViewCellManager *time=lookup.cells[1];
+    ((void(*)(id,SEL))objc_msgSend)(time.target,time.action);CHECK(timeOpens==1);
+    testEpoch++;((void(*)(id,SEL))objc_msgSend)(time.target,time.action);CHECK(timeOpens==1);
+    allowed=YES;
+    TestDetailPage *team=[TestDetailPage new];team.contact.m_nsUsrName=@"group@chatroom";
+    WCTableViewSectionManager *ts=NativeSection(team,@"查找聊天内容",@selector(onEditAndSearch));
+    team->m_tableViewInfo.sections=[@[ts] mutableCopy];
+    for (int i=0;i<5;i++) CSAIRefreshChatDetail(team);
+    CHECK(ts.cells.count==5 && [[ts.cells[1] title] isEqual:@"时光机器"] && [[ts.cells[2] title] isEqual:@"启用 AI 回复"]);
+    timeEnabled=NO;CSAIRefreshChatDetail(team);CHECK(ts.cells.count==4);
     // Exact visible-title fallback supports native versions with another action.
     TestDetailPage *fallback=[TestDetailPage new];fallback.contact.m_nsUsrName=@"fallback@chatroom";
     WCTableViewSectionManager *titleOnly=NativeSection(fallback,@"查找聊天内容",@selector(onMute));fallback->m_tableViewInfo.sections=[@[titleOnly,exitSection] mutableCopy];unsupportedSimpleUnmentioned=YES;CSAIRefreshChatDetail(fallback);unsupportedSimpleUnmentioned=NO;CHECK(titleOnly.cells.count==4);CHECK(fallback->m_tableViewInfo.sections.count==2);CHECK([((WCTableViewCellManager *)titleOnly.cells[2]).title isEqual:@"免 @ 回复"]);

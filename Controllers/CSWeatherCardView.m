@@ -331,7 +331,7 @@ typedef NS_ENUM(NSInteger, CSWeatherSection) {
         NSDictionary *item = items[i];
         CGFloat cy = y + h/2 + (i+.5-shown*.5)*step;
         CGFloat stripe = style == 0 ? 28 : 15;
-        CSWFill(CGRectMake(0,cy-stripe/2,3,stripe),1.5,CSCalendarColor([item[@"holiday"] boolValue] ? 0xff705b : colors[i]));
+        CSWFill(CGRectMake(0,cy-stripe/2,3,stripe),1.5,CSCalendarColor(colors[i]));
         if (style == 0) {
             CSWText(item[@"title"],10,cy-8,width-16,14,UIFontWeightSemibold,self.ink,NSTextAlignmentLeft);
             CSWText(item[@"time"],10,cy+9,width-16,11.5,UIFontWeightRegular,self.muted,NSTextAlignmentLeft);
@@ -561,10 +561,14 @@ typedef NS_ENUM(NSInteger, CSWeatherSection) {
     return _sections.count;
 }
 
+- (NSArray *)agendaItems {
+    return self.snapshot[@"detailItems"] ?: self.snapshot[@"items"];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch ([_sections[section] integerValue]) {
         case CSWeatherOverview: return _overview.count + (CSWNotice(self.snapshot).length > 0);
-        case CSWeatherItems: return MAX(1, [self.snapshot[@"items"] count]);
+        case CSWeatherItems: return MAX(1, self.agendaItems.count);
         default: return 1;
     }
 }
@@ -608,7 +612,7 @@ typedef NS_ENUM(NSInteger, CSWeatherSection) {
     }
     if (section==CSWeatherOverview || section==CSWeatherItems) {
         CSWeatherTextCell *cell=[tableView dequeueReusableCellWithIdentifier:@"weatherText" forIndexPath:path];
-        BOOL empty=section==CSWeatherItems && ![self.snapshot[@"items"] count];
+        BOOL empty=section==CSWeatherItems && !self.agendaItems.count;
         CSSettingItem *row;
         if (section==CSWeatherOverview) {
             BOOL alert=[self.snapshot[@"alert"] length] && ![self.snapshot[@"status"] length];
@@ -619,12 +623,11 @@ typedef NS_ENUM(NSInteger, CSWeatherSection) {
             row=[CSSettingItem itemWithTitle:self.snapshot[@"empty"] ?: @"近期暂无事项"
                 iconName:@"list.bullet.rectangle" iconColor:UIColor.secondaryLabelColor detail:nil];
         } else {
-            NSDictionary *item=self.snapshot[@"items"][path.row];
-            BOOL holiday=[item[@"holiday"] boolValue];
-            BOOL system=[self.snapshot[@"source"] isEqual:@"系统日历"];
+            NSDictionary *item=self.agendaItems[path.row];
+            BOOL system=[item[@"system"] boolValue] || [self.snapshot[@"source"] isEqual:@"系统日历"];
             row=[CSSettingItem itemWithTitle:item[@"title"]
-                iconName:holiday ? @"calendar" : system ? @"calendar.badge.clock" : @"list.bullet.rectangle"
-                iconColor:holiday ? UIColor.systemRedColor : system ? UIColor.systemBlueColor : UIColor.systemOrangeColor
+                iconName:system ? @"calendar.badge.clock" : @"list.bullet.rectangle"
+                iconColor:system ? UIColor.systemBlueColor : UIColor.systemOrangeColor
                 detail:item[@"time"]];
         }
         [cell displayItem:row muted:empty];
